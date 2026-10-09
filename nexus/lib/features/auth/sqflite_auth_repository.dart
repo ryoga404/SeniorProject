@@ -116,6 +116,7 @@ class SqfliteAuthRepository implements AuthRepository {
             'first_name': firstName,
             'student_number': number,
           });
+          break;
         case UserRole.teacher:
           await txn.insert('teacher_masters', {
             'user_id': id,
