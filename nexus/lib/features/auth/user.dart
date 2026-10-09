@@ -25,11 +25,11 @@ enum UserRole {
   /// この役割のユーザーが、[target] の役割のユーザーを作れるか
   bool canCreate(UserRole target) => creatableRoles.contains(target);
 
-  /// この役割のユーザーが作れる役割。管理者は教員、教員は学生だけ
+  /// この役割のユーザーが作れる役割。管理者は教員・学生、教員は学生だけ
   List<UserRole> get creatableRoles {
     switch (this) {
       case UserRole.admin:
-        return const [UserRole.teacher];
+        return const [UserRole.teacher, UserRole.student];
       case UserRole.teacher:
         return const [UserRole.student];
       case UserRole.student:
