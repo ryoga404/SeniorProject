@@ -1,0 +1,417 @@
+import 'package:flutter/material.dart';
+
+import '../subject/subject.dart';
+import '../subject/subject_repository.dart';
+import 'timetable_entry.dart';
+import 'timetable_repository.dart';
+
+/// コマの表示名（例: 10月5日（月） 1限）
+String timetableSlotLabel(DateTime date, int period) {
+  final day = TimetableDay.values[date.weekday - 1];
+  return '${date.month}月${date.day}日（${day.label}） $period限';
+}
+
+/// 閲覧用ポップアップ。登録済みの授業情報を表示する。
+Future<void> showTimetableDetailDialog(
+  BuildContext context,
+  TimetableEntry entry,
+) {
+  return showDialog<void>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: Text(timetableSlotLabel(entry.date, entry.period)),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (entry.isExam) const _ExamBadge(),
+            _InfoRow(label: '科目名', value: entry.subjectName),
+            _InfoRow(label: '担当教員', value: entry.teacher),
+            _InfoRow(label: '教室', value: entry.room),
+            _InfoRow(label: '連絡事項', value: entry.notice),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('閉じる'),
+        ),
+      ],
+    ),
+  );
+}
+
+/// 登録・編集用ダイアログ。[initial] があれば編集（削除も可能）、なければ新規登録。
+///
+/// 科目は、[subjectRepository]（科目機能）に登録済みのものから選ぶ。自由入力はできない。
+///
+/// 保存または削除に成功したら `true` を返して閉じる。
+Future<bool?> showTimetableEditDialog(
+  BuildContext context, {
+  required TimetableRepository repository,
+  required SubjectRepository subjectRepository,
+  required String classId,
+  required DateTime date,
+  required int period,
+  TimetableEntry? initial,
+}) {
+  return showDialog<bool>(
+    context: context,
+    builder: (context) => _TimetableEditDialog(
+      repository: repository,
+      subjectRepository: subjectRepository,
+      classId: classId,
+      date: date,
+      period: period,
+      initial: initial,
+    ),
+  );
+}
+
+/// 科目試験のコマを示す赤系のバッジ
+class _ExamBadge extends StatelessWidget {
+  const _ExamBadge();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+          decoration: BoxDecoration(
+            color: scheme.errorContainer,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.assignment_outlined,
+                  size: 16, color: scheme.onErrorContainer),
+              const SizedBox(width: 4),
+              Text(
+                '科目試験',
+                style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                      color: scheme.onErrorContainer,
+                      fontWeight: FontWeight.bold,
+                    ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _InfoRow extends StatelessWidget {
+  const _InfoRow({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            style: theme.textTheme.labelMedium
+                ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            value.isEmpty ? '—' : value,
+            style: theme.textTheme.bodyLarge,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TimetableEditDialog extends StatefulWidget {
+  const _TimetableEditDialog({
+    required this.repository,
+    required this.subjectRepository,
+    required this.classId,
+    required this.date,
+    required this.period,
+    this.initial,
+  });
+
+  final TimetableRepository repository;
+  final SubjectRepository subjectRepository;
+  final String classId;
+  final DateTime date;
+  final int period;
+  final TimetableEntry? initial;
+
+  @override
+  State<_TimetableEditDialog> createState() => _TimetableEditDialogState();
+}
+
+class _TimetableEditDialogState extends State<_TimetableEditDialog> {
+  final _formKey = GlobalKey<FormState>();
+  late final TextEditingController _teacherController;
+  late final TextEditingController _roomController;
+  late final TextEditingController _noticeController;
+  late bool _isExam;
+
+  /// 選択できる科目（科目機能に登録済みのもの）。読み込み中は null
+  List<Subject>? _subjects;
+
+  /// 選択中の科目ID。未選択なら null
+  String? _subjectId;
+
+  bool _busy = false;
+  String? _error;
+
+  bool get _isEdit => widget.initial != null;
+
+  @override
+  void initState() {
+    super.initState();
+    final initial = widget.initial;
+    _teacherController = TextEditingController(text: initial?.teacher ?? '');
+    _roomController = TextEditingController(text: initial?.room ?? '');
+    _noticeController = TextEditingController(text: initial?.notice ?? '');
+    _isExam = initial?.isExam ?? false;
+    _loadSubjects();
+  }
+
+  Future<void> _loadSubjects() async {
+    final subjects = await widget.subjectRepository.search(const SubjectQuery());
+    if (!mounted) return;
+    setState(() {
+      _subjects = subjects;
+      // 編集時、登録されている科目が消されていたら未選択に戻して選び直させる
+      final initialId = widget.initial?.subjectId;
+      _subjectId = subjects.any((s) => s.id == initialId) ? initialId : null;
+    });
+  }
+
+  Widget _buildSubjectField(ThemeData theme) {
+    final subjects = _subjects;
+    if (subjects == null) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 16),
+        child: LinearProgressIndicator(),
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        DropdownButtonFormField<String>(
+          key: const ValueKey('subject_field'),
+          initialValue: _subjectId,
+          isExpanded: true,
+          decoration: const InputDecoration(
+            labelText: '科目',
+            border: OutlineInputBorder(),
+          ),
+          items: [
+            for (final s in subjects)
+              DropdownMenuItem<String>(
+                value: s.id,
+                child: Text(
+                  '${s.name}（${s.id}）',
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+          ],
+          onChanged: _busy || subjects.isEmpty
+              ? null
+              : (id) => setState(() => _subjectId = id),
+          validator: (v) => v == null ? '科目を選択してください' : null,
+        ),
+        if (subjects.isEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(
+              '登録済みの科目がありません\nホームの「科目」で科目を登録すると選べます',
+              style: theme.textTheme.bodySmall
+                  ?.copyWith(color: theme.colorScheme.error),
+            ),
+          ),
+      ],
+    );
+  }
+
+  @override
+  void dispose() {
+    _teacherController.dispose();
+    _roomController.dispose();
+    _noticeController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    if (_busy) return;
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+    final subject = _subjects?.where((s) => s.id == _subjectId).firstOrNull;
+    if (subject == null) return;
+
+    final entry = TimetableEntry(
+      classId: widget.classId,
+      date: widget.date,
+      period: widget.period,
+      subjectId: subject.id,
+      subjectName: subject.name,
+      teacher: _teacherController.text.trim(),
+      room: _roomController.text.trim(),
+      notice: _noticeController.text.trim(),
+      isExam: _isExam,
+    );
+
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await widget.repository.save(entry);
+      if (!mounted) return;
+      Navigator.of(context).pop(true);
+    } on TimetableRepositoryException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = e.message;
+      });
+    }
+  }
+
+  Future<void> _delete() async {
+    if (_busy) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('授業の削除'),
+        content: Text(
+          '${timetableSlotLabel(widget.date, widget.period)}の'
+          '「${widget.initial?.subjectName ?? ''}」を削除しますか？',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('キャンセル'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('削除する'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await widget.repository
+          .delete(widget.classId, widget.date, widget.period);
+      if (!mounted) return;
+      Navigator.of(context).pop(true);
+    } on TimetableRepositoryException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = e.message;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return AlertDialog(
+      title: Text(timetableSlotLabel(widget.date, widget.period)),
+      content: SingleChildScrollView(
+        child: Form(
+          key: _formKey,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _buildSubjectField(theme),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: _teacherController,
+                decoration: const InputDecoration(
+                  labelText: '担当教員',
+                  border: OutlineInputBorder(),
+                ),
+                textInputAction: TextInputAction.next,
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: _roomController,
+                decoration: const InputDecoration(
+                  labelText: '教室',
+                  border: OutlineInputBorder(),
+                ),
+                textInputAction: TextInputAction.next,
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: _noticeController,
+                decoration: const InputDecoration(
+                  labelText: '連絡事項',
+                  alignLabelWithHint: true,
+                  border: OutlineInputBorder(),
+                ),
+                minLines: 3,
+                maxLines: 5,
+                keyboardType: TextInputType.multiline,
+              ),
+              const SizedBox(height: 4),
+              SwitchListTile(
+                key: const ValueKey('exam_switch'),
+                contentPadding: EdgeInsets.zero,
+                title: const Text('科目試験'),
+                subtitle: const Text('オンにすると時間割で赤い色で表示されます'),
+                value: _isExam,
+                activeThumbColor: theme.colorScheme.error,
+                onChanged: _busy ? null : (v) => setState(() => _isExam = v),
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: 12),
+                Text(
+                  _error!,
+                  style: theme.textTheme.bodyMedium
+                      ?.copyWith(color: theme.colorScheme.error),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        if (_isEdit)
+          TextButton(
+            onPressed: _busy ? null : _delete,
+            style: TextButton.styleFrom(foregroundColor: theme.colorScheme.error),
+            child: const Text('削除'),
+          ),
+        TextButton(
+          onPressed: _busy ? null : () => Navigator.of(context).pop(false),
+          child: const Text('キャンセル'),
+        ),
+        FilledButton(
+          onPressed: _busy ? null : _save,
+          child: Text(_isEdit ? '更新する' : '登録する'),
+        ),
+      ],
+    );
+  }
+}

@@ -1,0 +1,297 @@
+import 'package:flutter/material.dart';
+
+import '../school_class/school_class.dart';
+import 'class_room.dart';
+import 'class_room_repository.dart';
+import 'local_file_service.dart';
+
+/// アップロードボタンをテストで探すためのキー
+const Key kUploadButtonKey = ValueKey('class_room_upload_button');
+
+/// クラスルームのファイル画面。さまざまな種類のファイルをアップロードして共有できる。
+///
+/// - アップロード: 端末のファイル選択ダイアログから複数まとめて選べる（1件 50MB まで）
+/// - ダウンロード: 一覧のファイルを端末に保存する
+/// - 削除: 確認のうえ削除する
+///
+/// アップロードした人は、ログイン中のユーザー名（ログインしていないときは [kSystemUserName]）。
+class ClassRoomFilesScreen extends StatefulWidget {
+  const ClassRoomFilesScreen({
+    super.key,
+    required this.schoolClass,
+    required this.repository,
+    required this.fileService,
+    this.authorName = kSystemUserName,
+  });
+
+  final SchoolClass schoolClass;
+  final ClassRoomRepository repository;
+  final LocalFileService fileService;
+
+  /// アップロードする人の名前（ログイン中のユーザー名。ログインしていないときは [kSystemUserName]）
+  final String authorName;
+
+  @override
+  State<ClassRoomFilesScreen> createState() => _ClassRoomFilesScreenState();
+}
+
+class _ClassRoomFilesScreenState extends State<ClassRoomFilesScreen> {
+  List<ClassFile> _files = const [];
+  bool _loading = true;
+  String? _loadError;
+
+  /// アップロード・ダウンロード中（二重操作を防ぐ）
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final files = await widget.repository.files(widget.schoolClass.id);
+      if (!mounted) return;
+      setState(() {
+        _files = files;
+        _loading = false;
+        _loadError = null;
+      });
+    } on ClassRoomException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _loadError = e.message;
+      });
+    }
+  }
+
+  void _showMessage(String message) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _upload() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final picked = await widget.fileService.pickFiles();
+      var uploaded = 0;
+      final errors = <String>[];
+
+      for (final file in picked) {
+        try {
+          // 大きいファイルは、読み込む前にサイズで弾く
+          validateFileInput(
+            name: file.name,
+            uploader: widget.authorName,
+            size: file.size,
+          );
+          final bytes = await file.readBytes();
+          await widget.repository.addFile(
+            classId: widget.schoolClass.id,
+            name: file.name,
+            bytes: bytes,
+            uploader: widget.authorName,
+          );
+          uploaded++;
+        } on ClassRoomException catch (e) {
+          errors.add(e.message);
+        } catch (_) {
+          errors.add('ファイル「${file.name}」を読み込めませんでした');
+        }
+      }
+
+      if (!mounted) return;
+      if (picked.isNotEmpty) await _load();
+      if (!mounted) return;
+      if (errors.isNotEmpty) {
+        final head = uploaded > 0 ? '$uploaded件をアップロードしました。\n' : '';
+        _showMessage('$head${errors.join('\n')}');
+      } else if (uploaded > 0) {
+        _showMessage('$uploaded件をアップロードしました');
+      }
+    } catch (_) {
+      if (mounted) _showMessage('ファイルを選べませんでした');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _download(ClassFile file) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final bytes = await widget.repository.readFile(file.id);
+      final saved = await widget.fileService.saveFile(file.name, bytes);
+      if (mounted && saved) _showMessage('「${file.name}」を保存しました');
+    } on ClassRoomException catch (e) {
+      if (mounted) {
+        _showMessage(e.message);
+        await _load();
+      }
+    } catch (_) {
+      if (mounted) _showMessage('「${file.name}」を保存できませんでした');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _delete(ClassFile file) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('ファイルを削除'),
+        content: Text('「${file.name}」を削除しますか？'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('キャンセル'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('削除する'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await widget.repository.deleteFile(file.id);
+    } on ClassRoomException catch (e) {
+      if (mounted) _showMessage(e.message);
+    }
+    if (mounted) await _load();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: Text('ファイル ・ ${widget.schoolClass.name}'),
+        bottom: _busy
+            ? const PreferredSize(
+                preferredSize: Size.fromHeight(2),
+                child: LinearProgressIndicator(minHeight: 2),
+              )
+            : null,
+      ),
+      floatingActionButton: FloatingActionButton.extended(
+        key: kUploadButtonKey,
+        onPressed: _busy ? null : _upload,
+        icon: const Icon(Icons.upload_file),
+        label: const Text('アップロード'),
+      ),
+      body: _buildBody(),
+    );
+  }
+
+  Widget _buildBody() {
+    if (_loading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    final error = _loadError;
+    if (error != null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text(error, textAlign: TextAlign.center),
+        ),
+      );
+    }
+    if (_files.isEmpty) {
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.all(24),
+          child: Text(
+            'まだファイルがありません\n「アップロード」から追加できます',
+            textAlign: TextAlign.center,
+          ),
+        ),
+      );
+    }
+
+    return ListView.separated(
+      padding: const EdgeInsets.only(bottom: 88),
+      itemCount: _files.length,
+      separatorBuilder: (_, __) => const Divider(height: 1),
+      itemBuilder: (context, index) {
+        final file = _files[index];
+        return ListTile(
+          leading: Icon(_iconFor(file.name)),
+          title: Text(file.name, maxLines: 2, overflow: TextOverflow.ellipsis),
+          subtitle: Text(
+            '${formatFileSize(file.size)} ・ ${file.uploader} ・ '
+            '${formatClassRoomDateTime(file.uploadedAt)}',
+          ),
+          onTap: _busy ? null : () => _download(file),
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              IconButton(
+                tooltip: 'ダウンロード',
+                icon: const Icon(Icons.download_outlined),
+                onPressed: _busy ? null : () => _download(file),
+              ),
+              IconButton(
+                tooltip: '削除',
+                icon: const Icon(Icons.delete_outline),
+                onPressed: _busy ? null : () => _delete(file),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  /// 拡張子からファイルの種類に合うアイコンを選ぶ
+  static IconData _iconFor(String name) {
+    final dot = name.lastIndexOf('.');
+    final ext = dot < 0 ? '' : name.substring(dot + 1).toLowerCase();
+    switch (ext) {
+      case 'pdf':
+        return Icons.picture_as_pdf_outlined;
+      case 'png':
+      case 'jpg':
+      case 'jpeg':
+      case 'gif':
+      case 'webp':
+      case 'bmp':
+        return Icons.image_outlined;
+      case 'mp4':
+      case 'mov':
+      case 'avi':
+      case 'mkv':
+      case 'webm':
+        return Icons.movie_outlined;
+      case 'mp3':
+      case 'wav':
+      case 'm4a':
+      case 'flac':
+        return Icons.audiotrack_outlined;
+      case 'zip':
+      case '7z':
+      case 'rar':
+      case 'tar':
+      case 'gz':
+        return Icons.folder_zip_outlined;
+      case 'xls':
+      case 'xlsx':
+      case 'csv':
+        return Icons.table_chart_outlined;
+      case 'ppt':
+      case 'pptx':
+        return Icons.slideshow_outlined;
+      case 'doc':
+      case 'docx':
+      case 'txt':
+      case 'md':
+        return Icons.description_outlined;
+      default:
+        return Icons.insert_drive_file_outlined;
+    }
+  }
+}

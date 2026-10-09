@@ -1,0 +1,31 @@
+/// 修業年限の上限（入力チェック用の暫定値）
+const int kMaxCourseYears = 6;
+
+/// 学科（ER図: 学科）
+class Course {
+  const Course({required this.id, required this.name, required this.years});
+
+  /// 学科ID
+  final String id;
+
+  /// 学科名
+  final String name;
+
+  /// 修業年限（年）。クラスの学年は 1 〜 この値の範囲になる
+  final int years;
+
+  @override
+  bool operator ==(Object other) {
+    return identical(this, other) ||
+        other is Course &&
+            other.id == id &&
+            other.name == name &&
+            other.years == years;
+  }
+
+  @override
+  int get hashCode => Object.hash(id, name, years);
+
+  @override
+  String toString() => 'Course(id: $id, name: $name, years: $years)';
+}
