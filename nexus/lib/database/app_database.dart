@@ -210,6 +210,7 @@ CREATE TABLE timetable_entries (
       case TargetPlatform.windows:
         sqfliteFfiInit();
         databaseFactory = databaseFactoryFfi;
+        break;
       case TargetPlatform.android:
       case TargetPlatform.iOS:
       case TargetPlatform.macOS:
