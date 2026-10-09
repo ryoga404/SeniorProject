@@ -13,8 +13,13 @@ String subjectsToCsv(Iterable<Subject> subjects) {
 }
 
 String _escape(String value) {
-  if (RegExp(r'[",\r\n]').hasMatch(value)) {
-    return '"${value.replaceAll('"', '""')}"';
+  // Prefix formula-like cells before CSV quoting so spreadsheets treat them as text.
+  // Include leading whitespace and BOM, which some spreadsheet apps ignore.
+  final safeValue = RegExp(r'^[\s\uFEFF]*[=+\-@]').hasMatch(value)
+      ? "'$value"
+      : value;
+  if (RegExp(r'[",\r\n]').hasMatch(safeValue)) {
+    return '"${safeValue.replaceAll('"', '""')}"';
   }
-  return value;
+  return safeValue;
 }
