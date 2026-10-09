@@ -1,29 +1,171 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 
-import 'features/subject/subject_list_screen.dart';
+import 'database/app_database.dart';
+import 'features/auth/auth_session.dart';
+import 'features/auth/login_screen.dart';
+import 'features/auth/sqflite_auth_repository.dart';
+import 'features/class_room/class_room_repository.dart';
+import 'features/class_room/local_file_service.dart';
+import 'features/class_room/sqflite_class_room_repository.dart';
+import 'features/school_class/class_repository.dart';
+import 'features/school_class/sqflite_class_repository.dart';
+import 'features/settings/feature_settings.dart';
 import 'features/subject/subject_repository.dart';
 import 'features/subject/subject_sample_data.dart';
+import 'features/timetable/sqflite_timetable_repository.dart';
+import 'features/timetable/timetable_repository.dart';
+import 'features/timetable/timetable_viewer.dart';
+import 'home_screen.dart';
 
-void main() {
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  // 機能の有効／無効は端末に保存されているものを復元する
+  final featureSettings = await FeatureSettings.load();
+  // クラス・学科・時間割は端末内のSQLite（sqflite）に保存する
+  AppDatabase.initializeFactory();
+  final database = await AppDatabase.open();
+  final classRepository = SqfliteClassRepository(database);
+  // クラスルームの連絡事項は DB、共有ファイルの中身は DB と同じ場所のフォルダに保存する
+  final classRoomRepository = SqfliteClassRoomRepository(
+    database,
+    filesDirectory: Directory(await AppDatabase.filesDirectory()),
+  );
+  // 科目は DB 接続が決まるまでメモリ上で動かす。時間割と同じインスタンスを共有し、
+  // 科目機能に登録した科目だけを時間割に入れられるようにする
+  final subjectRepository = InMemorySubjectRepository(seed: sampleSubjects);
+  // ユーザー（ログイン・ユーザー作成）も同じDBに保存する。ユーザーがいなければ初期管理者の作成から始める
+  final session = AuthSession(SqfliteAuthRepository(database));
+  await session.initialize();
+
   runApp(
     NexusApp(
-      // DB接続が決まるまではメモリ上のサンプルデータで動かす
-      subjectRepository: InMemorySubjectRepository(seed: sampleSubjects),
+      session: session,
+      featureSettings: featureSettings,
+      classRepository: classRepository,
+      classRoomRepository: classRoomRepository,
+      subjectRepository: subjectRepository,
+      // 時間割は、クラス機能で登録したクラス・科目機能で登録した科目にしか作れない
+      timetableRepository:
+          SqfliteTimetableRepository(database, subjectRepository),
+      // ログイン・ロールが決まるまでは全クラスを表示する。
+      // 絞り込みの動作確認は、例えば次のように差し替える（IDは登録したクラスIDに合わせる）:
+      //   学生: const TimetableViewer.student(classIds: {'IS1A-2026'})
+      //   教員: const TimetableViewer.teacher(name: '山田太郎')
+      timetableViewer: const TimetableViewer.everyone(),
     ),
   );
 }
 
 class NexusApp extends StatelessWidget {
-  const NexusApp({super.key, required this.subjectRepository});
+  /// [classRepository] を省略するとメモリ上のクラス保存先を使う。
+  /// [timetableRepository] を省略したときの時間割は、その [classRepository] に
+  /// 登録されたクラス、[subjectRepository] に登録された科目にだけ作れる。
+  factory NexusApp({
+    Key? key,
+    required SubjectRepository subjectRepository,
+    TimetableRepository? timetableRepository,
+    ClassRepository? classRepository,
+    ClassRoomRepository? classRoomRepository,
+    LocalFileService localFileService = const FilePickerLocalFileService(),
+    bool canEditTimetable = true,
+    TimetableViewer timetableViewer = const TimetableViewer.everyone(),
+    FeatureSettings? featureSettings,
+    AuthSession? session,
+  }) {
+    final classes = classRepository ?? InMemoryClassRepository();
+    return NexusApp._(
+      key: key,
+      subjectRepository: subjectRepository,
+      timetableRepository: timetableRepository ??
+          InMemoryTimetableRepository(
+            classRepository: classes,
+            subjectRepository: subjectRepository,
+          ),
+      classRepository: classes,
+      classRoomRepository: classRoomRepository ??
+          InMemoryClassRoomRepository(classRepository: classes),
+      localFileService: localFileService,
+      canEditTimetable: canEditTimetable,
+      timetableViewer: timetableViewer,
+      featureSettings: featureSettings,
+      session: session,
+    );
+  }
+
+  const NexusApp._({
+    super.key,
+    required this.subjectRepository,
+    required this.timetableRepository,
+    required this.classRepository,
+    required this.classRoomRepository,
+    required this.localFileService,
+    required this.canEditTimetable,
+    required this.timetableViewer,
+    required this.featureSettings,
+    required this.session,
+  });
 
   final SubjectRepository subjectRepository;
+  final TimetableRepository timetableRepository;
+
+  /// クラス・学科の保存先。時間割はここに登録されたクラスにだけ作れる。
+  final ClassRepository classRepository;
+
+  /// クラスルーム（掲示板・ファイル）の保存先。クラス機能で登録したクラスにしか使えない。
+  final ClassRoomRepository classRoomRepository;
+
+  /// クラスルームのファイルを選んでアップロード・保存する端末側の窓口
+  final LocalFileService localFileService;
+
+  /// 時間割の登録・編集を許可するか。ユーザロール対応までは全員 true。
+  final bool canEditTimetable;
+
+  /// 時間割を見る人（学生・教員）。ユーザロール対応までは全クラス対象。
+  final TimetableViewer timetableViewer;
+
+  /// 機能の有効／無効。省略するとメモリ上のみ（保存しない）で全機能が有効。
+  final FeatureSettings? featureSettings;
+
+  /// ログイン状態。渡すとログイン画面から始まる。省略するとログインなしでホームを開く。
+  final AuthSession? session;
 
   @override
   Widget build(BuildContext context) {
+    Widget homeFor() => HomeScreen(
+          subjectRepository: subjectRepository,
+          timetableRepository: timetableRepository,
+          classRepository: classRepository,
+          classRoomRepository: classRoomRepository,
+          localFileService: localFileService,
+          canEditTimetable: canEditTimetable,
+          timetableViewer: timetableViewer,
+          featureSettings: featureSettings,
+          session: session,
+        );
+
+    final auth = session;
     return MaterialApp(
       title: 'NEXUS',
       theme: ThemeData(colorSchemeSeed: Colors.indigo, useMaterial3: true),
-      home: SubjectListScreen(repository: subjectRepository),
+      home: auth == null
+          ? homeFor()
+          : ListenableBuilder(
+              listenable: auth,
+              builder: (context, _) {
+                if (!auth.ready) {
+                  return const Scaffold(
+                    body: Center(child: CircularProgressIndicator()),
+                  );
+                }
+                // ログインしていない間はログイン画面（ユーザーがいないときは初期管理者の作成）
+                if (auth.currentUser == null) {
+                  return LoginScreen(session: auth);
+                }
+                return homeFor();
+              },
+            ),
     );
   }
 }

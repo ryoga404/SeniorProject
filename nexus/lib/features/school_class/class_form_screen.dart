@@ -1,0 +1,291 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import 'class_repository.dart';
+import 'course.dart';
+import 'course_dialog.dart';
+import 'school_class.dart';
+
+/// クラスの作成フォーム。
+///
+/// 入力項目は クラスID・年度・学科・学年・クラス名。
+/// 学科は登録済みの中から選び、足りなければその場で追加できる。
+/// 学年は選んだ学科の修業年限までしか選べない。
+/// 保存に成功すると `true` を返して閉じる。
+class ClassFormScreen extends StatefulWidget {
+  const ClassFormScreen({super.key, required this.repository});
+
+  final ClassRepository repository;
+
+  @override
+  State<ClassFormScreen> createState() => _ClassFormScreenState();
+}
+
+class _ClassFormScreenState extends State<ClassFormScreen> {
+  final _formKey = GlobalKey<FormState>();
+  final _idController = TextEditingController();
+  final _yearController =
+      TextEditingController(text: '${currentSchoolYear()}');
+  final _nameController = TextEditingController();
+
+  List<Course> _courses = const [];
+  bool _loading = true;
+  String? _courseId;
+  int _grade = 1;
+
+  /// 学科を追加した直後など、プログラム側で選択を変えたときにドロップダウンを作り直す番号
+  int _courseFieldVersion = 0;
+
+  bool _saving = false;
+  String? _idError;
+  String? _nameError;
+
+  Course? get _course => _courses.where((c) => c.id == _courseId).firstOrNull;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadCourses();
+  }
+
+  @override
+  void dispose() {
+    _idController.dispose();
+    _yearController.dispose();
+    _nameController.dispose();
+    super.dispose();
+  }
+
+  /// [select] を渡すと、読み込み後にその学科を選ぶ
+  Future<void> _loadCourses({String? select}) async {
+    final courses = await widget.repository.courses();
+    if (!mounted) return;
+    setState(() {
+      _courses = courses;
+      _loading = false;
+      if (select != null) {
+        _courseId = select;
+        _courseFieldVersion++;
+      }
+      _grade = _gradeWithinCourse(_grade);
+    });
+  }
+
+  /// 選んでいる学科の修業年限を超えないように学年を直す
+  int _gradeWithinCourse(int grade) {
+    final years = _course?.years;
+    if (years == null) return grade;
+    return grade > years ? years : grade;
+  }
+
+  Future<void> _addCourse() async {
+    final course = await showCourseDialog(
+      context,
+      repository: widget.repository,
+    );
+    if (course != null && mounted) await _loadCourses(select: course.id);
+  }
+
+  String? _required(String? value, String label) {
+    if (value == null || value.trim().isEmpty) return '$labelを入力してください';
+    return null;
+  }
+
+  String? _validateYear(String? value) {
+    final year = int.tryParse((value ?? '').trim());
+    if (year == null || year < kMinSchoolYear || year > kMaxSchoolYear) {
+      return '年度は$kMinSchoolYear〜$kMaxSchoolYearの西暦で入力してください';
+    }
+    return null;
+  }
+
+  Future<void> _save() async {
+    if (_saving) return;
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+    final course = _course;
+    if (course == null) return;
+
+    final schoolClass = SchoolClass(
+      id: _idController.text.trim(),
+      year: int.parse(_yearController.text.trim()),
+      courseId: course.id,
+      grade: _grade,
+      name: _nameController.text.trim(),
+    );
+
+    setState(() {
+      _saving = true;
+      _idError = null;
+      _nameError = null;
+    });
+
+    try {
+      await widget.repository.create(schoolClass);
+      if (!mounted) return;
+      Navigator.of(context).pop(true);
+    } on DuplicateClassException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _idError = e.message;
+      });
+      _formKey.currentState?.validate();
+    } on DuplicateClassNameException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _nameError = e.message;
+      });
+      _formKey.currentState?.validate();
+    } on ClassRepositoryException catch (e) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(e.message)));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('クラスの作成')),
+      body: SafeArea(
+        child: _loading
+            ? const Center(child: CircularProgressIndicator())
+            : Form(
+                key: _formKey,
+                child: ListView(
+                  padding: const EdgeInsets.all(16),
+                  children: [
+                    TextFormField(
+                      key: const ValueKey('class_id'),
+                      controller: _idController,
+                      decoration: const InputDecoration(
+                        labelText: 'クラスID',
+                        border: OutlineInputBorder(),
+                      ),
+                      textInputAction: TextInputAction.next,
+                      autovalidateMode: AutovalidateMode.onUserInteraction,
+                      onChanged: (_) {
+                        if (_idError != null) setState(() => _idError = null);
+                      },
+                      validator: (v) => _idError ?? _required(v, 'クラスID'),
+                    ),
+                    const SizedBox(height: 16),
+                    TextFormField(
+                      key: const ValueKey('class_year'),
+                      controller: _yearController,
+                      decoration: const InputDecoration(
+                        labelText: '年度（西暦）',
+                        border: OutlineInputBorder(),
+                      ),
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [
+                        FilteringTextInputFormatter.digitsOnly,
+                        LengthLimitingTextInputFormatter(4),
+                      ],
+                      textInputAction: TextInputAction.next,
+                      validator: _validateYear,
+                    ),
+                    const SizedBox(height: 16),
+                    ..._buildCourseField(context),
+                    const SizedBox(height: 24),
+                    ..._buildGradeField(context),
+                    const SizedBox(height: 24),
+                    TextFormField(
+                      key: const ValueKey('class_name'),
+                      controller: _nameController,
+                      decoration: const InputDecoration(
+                        labelText: 'クラス名',
+                        border: OutlineInputBorder(),
+                      ),
+                      textInputAction: TextInputAction.done,
+                      onChanged: (_) {
+                        if (_nameError != null) {
+                          setState(() => _nameError = null);
+                        }
+                      },
+                      validator: (v) => _nameError ?? _required(v, 'クラス名'),
+                    ),
+                    const SizedBox(height: 32),
+                    FilledButton(
+                      onPressed: _saving ? null : _save,
+                      child: const Text('登録する'),
+                    ),
+                  ],
+                ),
+              ),
+      ),
+    );
+  }
+
+  List<Widget> _buildCourseField(BuildContext context) {
+    final theme = Theme.of(context);
+    return [
+      DropdownButtonFormField<String>(
+        key: ValueKey('class_course_$_courseFieldVersion'),
+        initialValue: _courseId,
+        decoration: const InputDecoration(
+          labelText: '学科',
+          border: OutlineInputBorder(),
+        ),
+        items: [
+          for (final course in _courses)
+            DropdownMenuItem<String>(
+              value: course.id,
+              child: Text('${course.name}（${course.id}）'),
+            ),
+        ],
+        onChanged: _courses.isEmpty
+            ? null
+            : (value) => setState(() {
+                  _courseId = value;
+                  _grade = _gradeWithinCourse(_grade);
+                }),
+        validator: (value) => value == null ? '学科を選んでください' : null,
+      ),
+      if (_courses.isEmpty)
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Text(
+            'まだ学科がありません。「学科を追加」から登録してください',
+            style: theme.textTheme.bodySmall
+                ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+          ),
+        ),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: TextButton.icon(
+          onPressed: _addCourse,
+          icon: const Icon(Icons.add),
+          label: const Text('学科を追加'),
+        ),
+      ),
+    ];
+  }
+
+  List<Widget> _buildGradeField(BuildContext context) {
+    final theme = Theme.of(context);
+    final course = _course;
+    return [
+      Text('学年', style: theme.textTheme.labelLarge),
+      const SizedBox(height: 8),
+      if (course == null)
+        Text(
+          '学科を選ぶと学年を選べます',
+          style: theme.textTheme.bodySmall
+              ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+        )
+      else
+        SegmentedButton<int>(
+          segments: [
+            for (var g = 1; g <= course.years; g++)
+              ButtonSegment<int>(value: g, label: Text('$g年')),
+          ],
+          selected: {_grade},
+          onSelectionChanged: (selection) =>
+              setState(() => _grade = selection.first),
+        ),
+    ];
+  }
+}
