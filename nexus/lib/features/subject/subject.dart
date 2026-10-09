@@ -1,0 +1,131 @@
+/// 最大学年。仕様書に記載がないため暫定値。
+const int kMaxGrade = 4;
+
+/// 開講学期（ER図: Term = 前期/後期）
+enum Term {
+  firstHalf('前期'),
+  secondHalf('後期');
+
+  const Term(this.label);
+
+  /// 画面表示用の名称
+  final String label;
+}
+
+/// 授業科目（ER図: Subject）
+///
+/// 担当教員との紐づけ（TeachSubject）は別エンティティのため、ここには含めない。
+class Subject {
+  const Subject({
+    required this.id,
+    required this.name,
+    required this.term,
+    required this.grade,
+    required this.department,
+  });
+
+  /// 科目ID（SubjectID）
+  final String id;
+
+  /// 科目名
+  final String name;
+
+  /// 前期/後期
+  final Term term;
+
+  /// 学年
+  final int grade;
+
+  /// 学科名
+  final String department;
+
+  /// 科目IDは変更できないため、IDを除く項目のみコピー可能。
+  Subject copyWith({
+    String? name,
+    Term? term,
+    int? grade,
+    String? department,
+  }) {
+    return Subject(
+      id: id,
+      name: name ?? this.name,
+      term: term ?? this.term,
+      grade: grade ?? this.grade,
+      department: department ?? this.department,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return identical(this, other) ||
+        other is Subject &&
+            other.id == id &&
+            other.name == name &&
+            other.term == term &&
+            other.grade == grade &&
+            other.department == department;
+  }
+
+  @override
+  int get hashCode => Object.hash(id, name, term, grade, department);
+
+  @override
+  String toString() =>
+      'Subject(id: $id, name: $name, term: ${term.label}, grade: $grade, department: $department)';
+}
+
+/// 授業科目の検索条件。未指定（null / 空文字）の項目は絞り込みに使わない。
+class SubjectQuery {
+  const SubjectQuery({
+    this.keyword = '',
+    this.term,
+    this.grade,
+    this.department,
+  });
+
+  /// 科目ID・科目名・学科名のいずれかに部分一致（大文字小文字は区別しない）
+  final String keyword;
+  final Term? term;
+  final int? grade;
+  final String? department;
+
+  SubjectQuery withKeyword(String value) => SubjectQuery(
+        keyword: value,
+        term: term,
+        grade: grade,
+        department: department,
+      );
+
+  SubjectQuery withTerm(Term? value) => SubjectQuery(
+        keyword: keyword,
+        term: value,
+        grade: grade,
+        department: department,
+      );
+
+  SubjectQuery withGrade(int? value) => SubjectQuery(
+        keyword: keyword,
+        term: term,
+        grade: value,
+        department: department,
+      );
+
+  SubjectQuery withDepartment(String? value) => SubjectQuery(
+        keyword: keyword,
+        term: term,
+        grade: grade,
+        department: value,
+      );
+
+  bool matches(Subject subject) {
+    if (term != null && subject.term != term) return false;
+    if (grade != null && subject.grade != grade) return false;
+    if (department != null && subject.department != department) return false;
+
+    final word = keyword.trim().toLowerCase();
+    if (word.isEmpty) return true;
+    return subject.id.toLowerCase().contains(word) ||
+        subject.name.toLowerCase().contains(word) ||
+        subject.department.toLowerCase().contains(word);
+  }
+}
