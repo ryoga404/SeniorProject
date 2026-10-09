@@ -1,15 +1,22 @@
 import 'package:flutter/foundation.dart';
 
 import 'auth_repository.dart';
+import 'otp.dart';
 import 'user.dart';
 
 /// ログイン状態。アプリが起動している間だけ保持する（アプリを閉じるとログアウト）。
 ///
+/// ログインは「メールアドレス + 認証コード」。コードの発行・確認は [AuthRepository]、
+/// メールの送信は [OtpSender] が行う。パスワードはログインには使わない。
+///
 /// 変更すると通知されるので、画面は [ListenableBuilder] で購読する。
 class AuthSession extends ChangeNotifier {
-  AuthSession(this.repository);
+  /// [sender] を省略すると、コードをデバッグコンソールに出すだけの開発用になる
+  AuthSession(this.repository, {OtpSender? sender})
+      : sender = sender ?? const DebugOtpSender();
 
   final AuthRepository repository;
+  final OtpSender sender;
 
   AppUser? _currentUser;
   bool _ready = false;
@@ -31,13 +38,37 @@ class AuthSession extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// ログインする。失敗すると [AuthException]
-  Future<void> login(String email, String password) async {
-    _currentUser = await repository.login(email: email, password: password);
+  /// 認証コードの送信先の候補（伏せ字）。複数あればログイン画面で選ばせる
+  Future<List<LoginDestination>> loginDestinations(String email) =>
+      repository.loginDestinations(email);
+
+  /// 認証コードを発行して、選んだ送信先にメールで送る。失敗すると [AuthException]。
+  ///
+  /// 登録のないアドレスでも、登録の有無が分からないよう何も送らずに成功として返す。
+  Future<void> sendLoginCode(String email, EmailKind kind) async {
+    final issued = await repository.issueLoginCode(email: email, kind: kind);
+    if (issued == null) return;
+    try {
+      await sender.send(to: issued.to, code: issued.code);
+    } catch (e, stack) {
+      debugPrint('[認証コード] メール送信に失敗: $e\n$stack');
+      // 送れなかったコードを未使用で残すと、再送の間隔制限ですぐにやり直せない
+      await repository.discardLoginCode(email);
+      if (e is AuthException) rethrow;
+      throw const OtpSendException();
+    }
+  }
+
+  /// 認証コードを確認してログインする。失敗すると [AuthException]
+  Future<void> verifyLoginCode(String email, String code) async {
+    _currentUser = await repository.verifyLoginCode(email: email, code: code);
     notifyListeners();
   }
 
-  /// 初期管理者を作り、そのままログインする。失敗すると [AuthException]
+  /// 初期管理者を作り、そのままログインする。失敗すると [AuthException]。
+  ///
+  /// ユーザーが1人もいないときだけ使える。初期設定はメール送信の準備（サーバーの用意）より前に
+  /// 進められるよう、ここだけはコードなしでログインする。
   Future<void> setUpAdmin(String email, String password) async {
     _currentUser = await repository.createInitialAdmin(
       email: email,
