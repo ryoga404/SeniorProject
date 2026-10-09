@@ -27,7 +27,10 @@ class AppDatabase {
   /// 4: クラスルーム（class_posts / class_files）を追加。既存データは残してテーブルを足すだけ
   /// 5: class_posts にタイトル（title）を追加。既存データは残す
   /// 6: ユーザー関連（users / 学生・教員の個人情報 / ワンタイムパスワード / タグ）を追加。既存データは残す
-  static const int version = 6;
+  /// 7: ログインをメールアドレス + 認証コード（ワンタイムパスワード）に変更。
+  ///    メールアドレスを複数登録できる user_emails を追加し、one_time_passwords に間違い回数（attempts）を追加。
+  ///    既存データは残し、既存ユーザーのメールアドレスは user_emails に移す
+  static const int version = 7;
   static const String fileName = 'nexus.db';
 
   /// ユーザー関連のテーブル・索引（version 6 で追加。新規作成と 5 → 6 の移行で共用）。
@@ -106,9 +109,11 @@ CREATE TABLE one_time_passwords (
   used_at     TEXT,
   expires_at  TEXT NOT NULL,
   is_used     INTEGER NOT NULL DEFAULT 0 CHECK (is_used IN (0, 1)),
+  attempts    INTEGER NOT NULL DEFAULT 0,
   user_id     TEXT NOT NULL REFERENCES users (user_id)
 )''',
     'CREATE INDEX idx_otp_user ON one_time_passwords (user_id)',
+    ..._emailSchema,
     '''
 CREATE TABLE tags (
   tag_id TEXT PRIMARY KEY,
@@ -121,6 +126,21 @@ CREATE TABLE user_tags (
   user_id TEXT NOT NULL REFERENCES users (user_id),
   PRIMARY KEY (tag_id, user_id)
 )''',
+  ];
+
+  /// メールアドレス（user_emails）のテーブル・索引（version 7 で追加。新規作成と 6 → 7 の移行で共用）。
+  ///
+  /// ログインは「登録しているどのメールアドレスでも入口になり、認証コードの送り先を選べる」。
+  /// アドレスは大文字小文字を区別せず、ユーザーをまたいで重複しない。
+  /// kind: login（管理者・移行前からあるユーザー）/ school1 / school2 / contact
+  static const List<String> _emailSchema = [
+    '''
+CREATE TABLE user_emails (
+  email   TEXT PRIMARY KEY COLLATE NOCASE,
+  user_id TEXT NOT NULL REFERENCES users (user_id),
+  kind    TEXT NOT NULL CHECK (kind IN ('login', 'school1', 'school2', 'contact'))
+)''',
+    'CREATE INDEX idx_user_emails_user ON user_emails (user_id)',
   ];
 
   /// クラスルームのテーブル・索引（version 4 で追加、version 5 でタイトル列を追加。
@@ -186,6 +206,7 @@ CREATE TABLE timetable_entries (
 
   /// テーブルを作り直すときに消す順番（外部キーの子 → 親）
   static const List<String> _tablesToDrop = [
+    'user_emails',
     'user_tags',
     'tags',
     'one_time_passwords',
@@ -278,9 +299,21 @@ CREATE TABLE timetable_entries (
       );
     }
     if (oldVersion < 6) {
+      // ユーザー関連は最新の列構成（attempts・user_emails あり）で作るので、これで version 7 まで完了する
       for (final statement in _userSchema) {
         await db.execute(statement);
       }
+    } else if (oldVersion < 7) {
+      await db.execute(
+        'ALTER TABLE one_time_passwords ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0',
+      );
+      for (final statement in _emailSchema) {
+        await db.execute(statement);
+      }
+      // 既存のユーザーは、登録時のメールアドレスを「ログイン用」として引き継ぐ
+      await db.execute(
+        "INSERT INTO user_emails (email, user_id, kind) SELECT email, user_id, 'login' FROM users",
+      );
     }
   }
 

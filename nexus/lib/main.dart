@@ -4,7 +4,10 @@ import 'package:flutter/material.dart';
 
 import 'database/app_database.dart';
 import 'features/auth/auth_session.dart';
+import 'features/auth/http_otp_sender.dart';
 import 'features/auth/login_screen.dart';
+import 'features/auth/otp.dart';
+import 'features/auth/smtp_otp_sender.dart';
 import 'features/auth/sqflite_auth_repository.dart';
 import 'features/class_room/class_room_repository.dart';
 import 'features/class_room/local_file_service.dart';
@@ -18,6 +21,37 @@ import 'features/timetable/sqflite_timetable_repository.dart';
 import 'features/timetable/timetable_repository.dart';
 import 'features/timetable/timetable_viewer.dart';
 import 'home_screen.dart';
+
+/// 認証コードのメールを送るサーバー（`server/`）の送信URL。省略するとサーバーは使わず、
+/// アプリからGmailへ直接送る（[SmtpOtpSender]）。
+/// サーバー経由にするときは `--dart-define=OTP_ENDPOINT=http://127.0.0.1:8000/send-otp` のように指定する。
+const String _otpEndpoint = String.fromEnvironment('OTP_ENDPOINT');
+
+/// サーバーを呼ぶためのAPIキー（サーバー側の `OTP_API_KEY` と同じ値）。
+/// `--dart-define=OTP_API_KEY=...` で変えられる。既定はデモ用（サーバー側のデモ用の既定値と同じ）。
+const String _otpApiKey = String.fromEnvironment(
+  'OTP_API_KEY',
+  defaultValue: 'nexus-demo-key',
+);
+
+/// `--dart-define=OTP_DEBUG=true` のときだけ、メールを送らずコードをコンソールに出す開発用にする。
+const bool _otpDebug = bool.fromEnvironment('OTP_DEBUG');
+
+/// 認証コードの送信役を決める。
+///
+/// 以前は何も渡していなかったため、既定の開発用（コードをコンソールに出すだけ）になり、
+/// メールが一切送られなかった。通常は必ず実際にメールを送る。
+/// 送れなかったときは送ったふりをせず、ログイン画面に送信失敗として表示される。
+OtpSender _createOtpSender() {
+  if (_otpDebug) return const DebugOtpSender();
+  if (_otpEndpoint.isNotEmpty) {
+    return HttpOtpSender(
+      endpoint: Uri.parse(_otpEndpoint),
+      apiKey: _otpApiKey,
+    );
+  }
+  return SmtpOtpSender();
+}
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -36,7 +70,10 @@ Future<void> main() async {
   // 科目機能に登録した科目だけを時間割に入れられるようにする
   final subjectRepository = InMemorySubjectRepository(seed: sampleSubjects);
   // ユーザー（ログイン・ユーザー作成）も同じDBに保存する。ユーザーがいなければ初期管理者の作成から始める
-  final session = AuthSession(SqfliteAuthRepository(database));
+  final session = AuthSession(
+    SqfliteAuthRepository(database),
+    sender: _createOtpSender(),
+  );
   await session.initialize();
 
   runApp(

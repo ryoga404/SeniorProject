@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'auth_repository.dart';
 import 'user.dart';
@@ -8,6 +9,14 @@ const Key kNewUserLastNameKey = ValueKey('new_user_last_name');
 const Key kNewUserFirstNameKey = ValueKey('new_user_first_name');
 const Key kNewUserLastKanaKey = ValueKey('new_user_last_kana');
 const Key kNewUserFirstKanaKey = ValueKey('new_user_first_kana');
+const Key kNewUserGenderKey = ValueKey('new_user_gender');
+const Key kNewUserBirthDateKey = ValueKey('new_user_birth_date');
+const Key kNewUserAddressKey = ValueKey('new_user_address');
+const Key kNewUserPhone1Key = ValueKey('new_user_phone1');
+const Key kNewUserPhone2Key = ValueKey('new_user_phone2');
+const Key kNewUserSchoolEmail1Key = ValueKey('new_user_school_email1');
+const Key kNewUserSchoolEmail2Key = ValueKey('new_user_school_email2');
+const Key kNewUserContactEmailKey = ValueKey('new_user_contact_email');
 const Key kNewUserNumberKey = ValueKey('new_user_number');
 const Key kNewUserEmailKey = ValueKey('new_user_email');
 const Key kNewUserPasswordKey = ValueKey('new_user_password');
@@ -43,10 +52,18 @@ class _UserCreateScreenState extends State<UserCreateScreen> {
   final _lastKana = TextEditingController();
   final _firstKana = TextEditingController();
   final _number = TextEditingController();
+  final _address = TextEditingController();
+  final _birthDate = TextEditingController();
+  final _phone1 = TextEditingController();
+  final _phone2 = TextEditingController();
+  final _schoolEmail1 = TextEditingController();
+  final _schoolEmail2 = TextEditingController();
+  final _contactEmail = TextEditingController();
   final _email = TextEditingController();
   final _password = TextEditingController();
 
   late UserRole _role;
+  String _gender = '';
   bool _obscure = true;
   bool _saving = false;
   String? _emailError;
@@ -58,6 +75,34 @@ class _UserCreateScreenState extends State<UserCreateScreen> {
 
   String get _numberLabel => _role == UserRole.student ? '学籍番号' : '教員番号';
 
+  /// 入力欄すべて（破棄・クリアをまとめて行うため）
+  List<TextEditingController> get _controllers => [
+        _lastName,
+        _firstName,
+        _lastKana,
+        _firstKana,
+        _number,
+        _address,
+        _birthDate,
+        _phone1,
+        _phone2,
+        _schoolEmail1,
+        _schoolEmail2,
+        _contactEmail,
+        _email,
+        _password,
+      ];
+
+  /// 入力チェック関数を、フォームの validator が返すエラーメッセージ（問題なしなら null）に変える
+  String? _check(void Function() validate) {
+    try {
+      validate();
+    } on InvalidUserInputException catch (e) {
+      return e.message;
+    }
+    return null;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -67,15 +112,7 @@ class _UserCreateScreenState extends State<UserCreateScreen> {
 
   @override
   void dispose() {
-    for (final c in [
-      _lastName,
-      _firstName,
-      _lastKana,
-      _firstKana,
-      _number,
-      _email,
-      _password,
-    ]) {
+    for (final c in _controllers) {
       c.dispose();
     }
     super.dispose();
@@ -99,28 +136,31 @@ class _UserCreateScreenState extends State<UserCreateScreen> {
         user: NewUser(
           role: _role,
           email: _email.text,
-          password: _password.text,
+          password: _role.usesPassword ? _password.text : '',
           lastName: _lastName.text,
           firstName: _firstName.text,
           lastNameKana: _lastKana.text,
           firstNameKana: _firstKana.text,
           number: _number.text,
+          gender: _gender,
+          address: _address.text,
+          birthDate: _birthDate.text,
+          schoolEmail1: _schoolEmail1.text,
+          schoolEmail2: _schoolEmail2.text,
+          phone1: _phone1.text,
+          phone2: _phone2.text,
+          contactEmail: _contactEmail.text,
         ),
       );
       if (!mounted) return;
       _formKey.currentState?.reset();
-      for (final c in [
-        _lastName,
-        _firstName,
-        _lastKana,
-        _firstKana,
-        _number,
-        _email,
-        _password,
-      ]) {
+      for (final c in _controllers) {
         c.clear();
       }
-      setState(() => _saving = false);
+      setState(() {
+        _gender = '';
+        _saving = false;
+      });
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
@@ -174,9 +214,12 @@ class _UserCreateScreenState extends State<UserCreateScreen> {
 
     return Form(
       key: _formKey,
-      child: ListView(
+      // 項目が多いので、すべて確実に構築されるよう ListView ではなく Column をスクロールさせる
+      child: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
-        children: [
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
           Text('作成するユーザーの役割', style: theme.textTheme.labelLarge),
           const SizedBox(height: 8),
           if (_roles.length == 1)
@@ -194,6 +237,8 @@ class _UserCreateScreenState extends State<UserCreateScreen> {
               onSelectionChanged: (selection) => setState(() {
                 _role = selection.first;
                 _numberError = null;
+                // パスワードを持たない役割に切り替えたとき、入力済みのものを残さない
+                if (!_role.usesPassword) _password.clear();
               }),
             ),
           const SizedBox(height: 4),
@@ -243,9 +288,11 @@ class _UserCreateScreenState extends State<UserCreateScreen> {
                     controller: _lastKana,
                     textInputAction: TextInputAction.next,
                     decoration: const InputDecoration(
-                      labelText: '姓（フリガナ）',
+                      labelText: 'せい（ふりがな）',
                       border: OutlineInputBorder(),
                     ),
+                    validator: (v) =>
+                        _check(() => validateKana(v ?? '', 'せい（ふりがな）')),
                   ),
                 ),
                 const SizedBox(width: 12),
@@ -255,9 +302,11 @@ class _UserCreateScreenState extends State<UserCreateScreen> {
                     controller: _firstKana,
                     textInputAction: TextInputAction.next,
                     decoration: const InputDecoration(
-                      labelText: '名（フリガナ）',
+                      labelText: 'めい（ふりがな）',
                       border: OutlineInputBorder(),
                     ),
+                    validator: (v) =>
+                        _check(() => validateKana(v ?? '', 'めい（ふりがな）')),
                   ),
                 ),
               ],
@@ -276,6 +325,120 @@ class _UserCreateScreenState extends State<UserCreateScreen> {
               },
               validator: (v) => _numberError ?? _required(v, _numberLabel),
             ),
+            const SizedBox(height: 20),
+            Text('性別（任意）', style: theme.textTheme.labelLarge),
+            const SizedBox(height: 8),
+            SegmentedButton<String>(
+              key: kNewUserGenderKey,
+              showSelectedIcon: false,
+              segments: [
+                const ButtonSegment<String>(value: '', label: Text('未回答')),
+                for (final g in kGenderOptions)
+                  ButtonSegment<String>(value: g, label: Text(g)),
+              ],
+              selected: {_gender},
+              onSelectionChanged: (selection) =>
+                  setState(() => _gender = selection.first),
+            ),
+            const SizedBox(height: 16),
+            TextFormField(
+              key: kNewUserBirthDateKey,
+              controller: _birthDate,
+              keyboardType: TextInputType.number,
+              textInputAction: TextInputAction.next,
+              inputFormatters: [
+                FilteringTextInputFormatter.digitsOnly,
+                LengthLimitingTextInputFormatter(8),
+              ],
+              decoration: const InputDecoration(
+                labelText: '生年月日（8桁・例: 20050401）',
+                border: OutlineInputBorder(),
+              ),
+              validator: (v) => _check(() => validateBirthDate(v ?? '')),
+            ),
+            const SizedBox(height: 16),
+            TextFormField(
+              key: kNewUserAddressKey,
+              controller: _address,
+              textInputAction: TextInputAction.next,
+              decoration: const InputDecoration(
+                labelText: '住所（住民票に登録されている所在地）',
+                border: OutlineInputBorder(),
+              ),
+              validator: (v) => _check(() => validateAddress(v ?? '')),
+            ),
+            const SizedBox(height: 16),
+            TextFormField(
+              key: kNewUserPhone1Key,
+              controller: _phone1,
+              keyboardType: TextInputType.phone,
+              textInputAction: TextInputAction.next,
+              decoration: const InputDecoration(
+                labelText: '電話番号①（固定電話・任意）',
+                border: OutlineInputBorder(),
+              ),
+              validator: (v) => _check(
+                () => validatePhone(v ?? '', '電話番号①', required: false),
+              ),
+            ),
+            const SizedBox(height: 16),
+            TextFormField(
+              key: kNewUserPhone2Key,
+              controller: _phone2,
+              keyboardType: TextInputType.phone,
+              textInputAction: TextInputAction.next,
+              decoration: const InputDecoration(
+                labelText: '電話番号②（携帯電話）',
+                border: OutlineInputBorder(),
+              ),
+              validator: (v) => _check(
+                () => validatePhone(v ?? '', '電話番号②', required: true),
+              ),
+            ),
+            const SizedBox(height: 16),
+            TextFormField(
+              key: kNewUserSchoolEmail1Key,
+              controller: _schoolEmail1,
+              keyboardType: TextInputType.emailAddress,
+              textInputAction: TextInputAction.next,
+              decoration: const InputDecoration(
+                labelText: '学校配布メールアドレス①（Microsoft・任意）',
+                border: OutlineInputBorder(),
+              ),
+              validator: (v) => _check(
+                () => validateOptionalEmail(v ?? '', '学校配布メールアドレス①'),
+              ),
+            ),
+            const SizedBox(height: 16),
+            if (_role == UserRole.student) ...[
+              TextFormField(
+                key: kNewUserSchoolEmail2Key,
+                controller: _schoolEmail2,
+                keyboardType: TextInputType.emailAddress,
+                textInputAction: TextInputAction.next,
+                decoration: const InputDecoration(
+                  labelText: '学校配布メールアドレス②（Google・任意）',
+                  border: OutlineInputBorder(),
+                ),
+                validator: (v) => _check(
+                  () => validateOptionalEmail(v ?? '', '学校配布メールアドレス②'),
+                ),
+              ),
+              const SizedBox(height: 16),
+            ],
+            TextFormField(
+              key: kNewUserContactEmailKey,
+              controller: _contactEmail,
+              keyboardType: TextInputType.emailAddress,
+              textInputAction: TextInputAction.next,
+              decoration: const InputDecoration(
+                labelText: '連絡用メールアドレス（個人・任意）',
+                border: OutlineInputBorder(),
+              ),
+              validator: (v) => _check(
+                () => validateOptionalEmail(v ?? '', '連絡用メールアドレス'),
+              ),
+            ),
             const SizedBox(height: 16),
           ],
           TextFormField(
@@ -284,7 +447,7 @@ class _UserCreateScreenState extends State<UserCreateScreen> {
             keyboardType: TextInputType.emailAddress,
             textInputAction: TextInputAction.next,
             decoration: const InputDecoration(
-              labelText: 'メールアドレス（ログインID）',
+              labelText: 'メールアドレス（ログインID・認証コードの送り先）',
               border: OutlineInputBorder(),
             ),
             onChanged: (_) {
@@ -301,40 +464,49 @@ class _UserCreateScreenState extends State<UserCreateScreen> {
             },
           ),
           const SizedBox(height: 16),
-          TextFormField(
-            key: kNewUserPasswordKey,
-            controller: _password,
-            obscureText: _obscure,
-            textInputAction: TextInputAction.done,
-            decoration: InputDecoration(
-              labelText: '初期パスワード（$kMinPasswordLength文字以上）',
-              border: const OutlineInputBorder(),
-              suffixIcon: IconButton(
-                tooltip: _obscure ? '表示する' : '隠す',
-                icon: Icon(
-                  _obscure
-                      ? Icons.visibility_outlined
-                      : Icons.visibility_off_outlined,
+          if (_role.usesPassword)
+            TextFormField(
+              key: kNewUserPasswordKey,
+              controller: _password,
+              obscureText: _obscure,
+              textInputAction: TextInputAction.done,
+              decoration: InputDecoration(
+                labelText: '初期パスワード（$kMinPasswordLength文字以上・情報変更時の本人確認用）',
+                border: const OutlineInputBorder(),
+                suffixIcon: IconButton(
+                  tooltip: _obscure ? '表示する' : '隠す',
+                  icon: Icon(
+                    _obscure
+                        ? Icons.visibility_outlined
+                        : Icons.visibility_off_outlined,
+                  ),
+                  onPressed: () => setState(() => _obscure = !_obscure),
                 ),
-                onPressed: () => setState(() => _obscure = !_obscure),
               ),
+              validator: (value) {
+                try {
+                  validatePassword(value ?? '');
+                } on InvalidUserInputException catch (e) {
+                  return e.message;
+                }
+                return null;
+              },
+            )
+          else
+            Text(
+              '学生はパスワードなしで、メールアドレスだけで登録します。'
+              'ログインは、メールで届く認証コードで行います',
+              style: theme.textTheme.bodySmall
+                  ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
             ),
-            validator: (value) {
-              try {
-                validatePassword(value ?? '');
-              } on InvalidUserInputException catch (e) {
-                return e.message;
-              }
-              return null;
-            },
-          ),
           const SizedBox(height: 32),
           FilledButton(
             key: kNewUserSubmitKey,
             onPressed: _saving ? null : _save,
             child: const Text('作成する'),
           ),
-        ],
+          ],
+        ),
       ),
     );
   }

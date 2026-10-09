@@ -38,6 +38,8 @@ dependencies:
   path: ^1.9.0
   # クラスルームでローカルファイルを選んでアップロード・保存する
   file_picker: ^10.3.0
+  # 認証コードのメールを、アプリから SMTP（Gmail）へ直接送る
+  mailer: ^6.1.2
 
   # The following adds the Cupertino Icons font to your application.
   # Use with the CupertinoIcons class for iOS style icons.
