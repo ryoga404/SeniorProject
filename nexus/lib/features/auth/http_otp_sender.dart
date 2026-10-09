@@ -27,8 +27,9 @@ class HttpOtpSender implements OtpSender {
       request.headers.set('X-API-Key', apiKey);
       request.add(utf8.encode(jsonEncode({'to': to, 'code': code})));
       // メール送信（SMTP）に数秒かかることがあるので、余裕を持たせる
-      final response =
-          await request.close().timeout(const Duration(seconds: 30));
+      final response = await request.close().timeout(
+        const Duration(seconds: 30),
+      );
       final body = await response.transform(utf8.decoder).join();
       if (response.statusCode != 200) {
         debugPrint(

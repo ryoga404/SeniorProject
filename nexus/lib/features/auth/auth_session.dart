@@ -13,7 +13,7 @@ import 'user.dart';
 class AuthSession extends ChangeNotifier {
   /// [sender] を省略すると、コードをデバッグコンソールに出すだけの開発用になる
   AuthSession(this.repository, {OtpSender? sender})
-      : sender = sender ?? const DebugOtpSender();
+    : sender = sender ?? const DebugOtpSender();
 
   final AuthRepository repository;
   final OtpSender sender;
@@ -41,6 +41,11 @@ class AuthSession extends ChangeNotifier {
   /// 認証コードの送信先の候補（伏せ字）。複数あればログイン画面で選ばせる
   Future<List<LoginDestination>> loginDestinations(String email) =>
       repository.loginDestinations(email);
+
+  Future<void> loginWithEmail(String email) async {
+    _currentUser = await repository.loginWithEmail(email);
+    notifyListeners();
+  }
 
   /// 認証コードを発行して、選んだ送信先にメールで送る。失敗すると [AuthException]。
   ///

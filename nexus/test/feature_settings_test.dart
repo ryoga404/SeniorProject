@@ -57,7 +57,7 @@ void main() {
 
     expect(
       settings.enabledFeatures,
-      [AppFeature.subject, AppFeature.schoolClass],
+      [AppFeature.subject, AppFeature.schoolClass, AppFeature.applications],
     );
   });
 }

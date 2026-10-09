@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'features/auth/auth_session.dart';
 import 'features/auth/user.dart';
 import 'features/auth/user_create_screen.dart';
+import 'features/application/application_repository.dart';
+import 'features/application/application_screen.dart';
 import 'features/class_room/class_room.dart';
 import 'features/class_room/class_room_repository.dart';
 import 'features/class_room/class_room_screen.dart';
@@ -29,6 +31,7 @@ class HomeScreen extends StatefulWidget {
     required this.timetableRepository,
     required this.classRepository,
     required this.classRoomRepository,
+    this.applicationRepository,
     this.localFileService = const FilePickerLocalFileService(),
     this.canEditTimetable = true,
     this.timetableViewer = const TimetableViewer.everyone(),
@@ -42,6 +45,7 @@ class HomeScreen extends StatefulWidget {
 
   /// クラスルーム（掲示板・ファイル）の保存先
   final ClassRoomRepository classRoomRepository;
+  final ApplicationRepository? applicationRepository;
 
   /// クラスルームのファイルを選んでアップロード・保存する端末側の窓口
   final LocalFileService localFileService;
@@ -118,13 +122,20 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
         );
+      case AppFeature.applications:
+        if (widget.session == null || widget.applicationRepository == null) {
+          return const Scaffold(body: Center(child: Text('申請機能にはログインが必要です')));
+        }
+        return ApplicationScreen(
+          repository: widget.applicationRepository!,
+          session: widget.session!,
+        );
     }
   }
 
   void _openFeature(AppFeature feature) {
-    Navigator.of(context).push<void>(
-      MaterialPageRoute(builder: (_) => _screenFor(feature)),
-    );
+    Navigator.of(context)
+        .push<void>(MaterialPageRoute(builder: (_) => _screenFor(feature)));
   }
 
   void _openSettings() {
@@ -230,11 +241,7 @@ class _HomeScreenState extends State<HomeScreen> {
             onTap: _openSettings,
           ),
           if (user != null)
-            _HomeTab(
-              icon: Icons.logout,
-              label: 'ログアウト',
-              onTap: _confirmLogout,
-            ),
+            _HomeTab(icon: Icons.logout, label: 'ログアウト', onTap: _confirmLogout),
         ],
       ),
     );

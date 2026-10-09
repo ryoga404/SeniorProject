@@ -150,7 +150,7 @@ void main() {
     // 画面外に出ないよう検索で1件に絞ってから開く
     await tester.enterText(find.byType(TextField), '卒業研究');
     await tester.pumpAndSettle();
-    await tester.tap(find.text('卒業研究'));
+    await tester.tap(find.widgetWithText(ListTile, '卒業研究'));
     await tester.pumpAndSettle();
     expect(find.text('授業科目の確認'), findsOneWidget);
 

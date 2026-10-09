@@ -32,8 +32,7 @@ class InvalidCredentialsException extends AuthException {
 
 /// 認証コードが違う・期限切れ・使用済み・間違えすぎ（どれかは教えない）
 class InvalidLoginCodeException extends AuthException {
-  const InvalidLoginCodeException()
-      : super('認証コードが違うか、有効期限が切れています');
+  const InvalidLoginCodeException() : super('認証コードが違うか、有効期限が切れています');
 }
 
 /// 認証コードを続けて発行しようとした
@@ -44,11 +43,11 @@ class OtpTooSoonException extends AuthException {
 /// 認証コードのメールを送れなかった。[reason] を渡すと、原因と対処をログイン画面にも出せる
 class OtpSendException extends AuthException {
   const OtpSendException([String? reason])
-      : super(
-          reason == null
-              ? '認証コードを送信できませんでした。時間をおいてもう一度お試しください'
-              : '認証コードを送信できませんでした。$reason',
-        );
+    : super(
+        reason == null
+            ? '認証コードを送信できませんでした。時間をおいてもう一度お試しください'
+            : '認証コードを送信できませんでした。$reason',
+      );
 }
 
 /// 入力内容が正しくない（空・形式違い・短すぎるなど）
@@ -59,25 +58,24 @@ class InvalidUserInputException extends AuthException {
 /// 同じメールアドレスのユーザーが既にいる
 class DuplicateEmailException extends AuthException {
   const DuplicateEmailException(String email)
-      : super('メールアドレス「$email」は既に登録されています');
+    : super('メールアドレス「$email」は既に登録されています');
 }
 
 /// 同じ学籍番号・教員番号のユーザーが既にいる
 class DuplicateUserNumberException extends AuthException {
   const DuplicateUserNumberException(String number)
-      : super('番号「$number」は既に登録されています');
+    : super('番号「$number」は既に登録されています');
 }
 
 /// 自分と同じか上の役割のユーザーは作れない
 class UserPermissionDeniedException extends AuthException {
   UserPermissionDeniedException(UserRole creator, UserRole target)
-      : super('${creator.label}は${target.label}を作成できません');
+    : super('${creator.label}は${target.label}を作成できません');
 }
 
 /// 初期管理者は、ユーザーが1人もいないときだけ作れる
 class InitialSetupAlreadyDoneException extends AuthException {
-  const InitialSetupAlreadyDoneException()
-      : super('初期設定はすでに完了しています');
+  const InitialSetupAlreadyDoneException() : super('初期設定はすでに完了しています');
 }
 
 /// 新しく作るユーザーの入力内容
@@ -199,8 +197,11 @@ void validateNewUser(NewUser user) {
 
   _requireText(user.lastName, '姓', kMaxNameLength);
   _requireText(user.firstName, '名', kMaxNameLength);
-  _requireText(user.number, user.role == UserRole.student ? '学籍番号' : '教員番号',
-      kMaxNumberLength);
+  _requireText(
+    user.number,
+    user.role == UserRole.student ? '学籍番号' : '教員番号',
+    kMaxNumberLength,
+  );
   validateKana(user.lastNameKana, 'せい（ふりがな）');
   validateKana(user.firstNameKana, 'めい（ふりがな）');
   validateGender(user.gender);
@@ -214,9 +215,7 @@ void validateNewUser(NewUser user) {
   }
   validateOptionalEmail(user.contactEmail, '連絡用メールアドレス');
   if (user.emails.isEmpty) {
-    throw const InvalidUserInputException(
-      kAtLeastOneEmailMessage,
-    );
+    throw const InvalidUserInputException(kAtLeastOneEmailMessage);
   }
 }
 
@@ -268,9 +267,7 @@ void validateBirthDate(String value, {DateTime? today}) {
     throw const InvalidUserInputException('生年月日を入力してください');
   }
   if (!RegExp(r'^[0-9]{8}$').hasMatch(text)) {
-    throw const InvalidUserInputException(
-      '生年月日は半角数字8桁（例: 20050401）で入力してください',
-    );
+    throw const InvalidUserInputException('生年月日は半角数字8桁（例: 20050401）で入力してください');
   }
   final year = int.parse(text.substring(0, 4));
   final month = int.parse(text.substring(4, 6));
@@ -334,9 +331,8 @@ void _requireText(String value, String label, int max) {
 /// 保存用のパスワードのハッシュ。パスワードを持たない役割（学生）は空文字を保存する。
 ///
 /// 空文字は [HashingPassword.verify] で必ず不一致になるので、本人確認に使われることはない。
-String passwordHashFor(NewUser user) => user.role.usesPassword
-    ? HashingPassword.hashForStorage(user.password)
-    : '';
+String passwordHashFor(NewUser user) =>
+    user.role.usesPassword ? HashingPassword.hashForStorage(user.password) : '';
 
 /// 固有識別子を新しく作る
 String newUserId() {
@@ -376,6 +372,9 @@ abstract class AuthRepository {
   ///
   /// 登録のないアドレスは [InvalidCredentialsException]（「ログインできません」）。
   Future<List<LoginDestination>> loginDestinations(String email);
+
+  /// 開発用のOTP省略ログイン。通常のログインでは呼び出さない。
+  Future<AppUser> loginWithEmail(String email);
 
   /// 認証コードを発行して返す。送るのは呼び出し側（[OtpSender]）。
   ///
@@ -417,7 +416,7 @@ abstract class AuthRepository {
 class InMemoryAuthRepository implements AuthRepository {
   /// [now] はテスト用（認証コードの期限・再送間隔の確認に使う）
   InMemoryAuthRepository({DateTime Function()? now})
-      : _now = now ?? DateTime.now;
+    : _now = now ?? DateTime.now;
 
   final DateTime Function() _now;
   final Map<String, _StoredUser> _users = {};
@@ -441,7 +440,9 @@ class InMemoryAuthRepository implements AuthRepository {
     required String password,
   }) async {
     if (_users.isNotEmpty) throw const InitialSetupAlreadyDoneException();
-    return _add(NewUser(role: UserRole.admin, email: email, password: password));
+    return _add(
+      NewUser(role: UserRole.admin, email: email, password: password),
+    );
   }
 
   @override
@@ -477,11 +478,7 @@ class InMemoryAuthRepository implements AuthRepository {
           : '${input.lastName.trim()} ${input.firstName.trim()}',
       number: input.role == UserRole.admin ? null : number,
     );
-    _users[user.id] = _StoredUser(
-      user,
-      passwordHashFor(input),
-      emails,
-    );
+    _users[user.id] = _StoredUser(user, passwordHashFor(input), emails);
     return user;
   }
 
@@ -498,6 +495,13 @@ class InMemoryAuthRepository implements AuthRepository {
           matchesInput: e.address.toLowerCase() == typed.toLowerCase(),
         ),
     ];
+  }
+
+  @override
+  Future<AppUser> loginWithEmail(String email) async {
+    final stored = _byEmail(email);
+    if (stored == null) throw const InvalidCredentialsException();
+    return stored.user;
   }
 
   @override

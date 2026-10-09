@@ -24,12 +24,13 @@ class EmailJsOtpSender implements OtpSender {
     Uri? endpoint,
     http.Client? client,
     DateTime Function()? now,
-  })  : endpoint = endpoint ?? defaultEndpoint,
-        _client = client ?? http.Client(),
-        now = now ?? DateTime.now;
+  }) : endpoint = endpoint ?? defaultEndpoint,
+       _client = client ?? http.Client(),
+       now = now ?? DateTime.now;
 
-  static final Uri defaultEndpoint =
-      Uri.parse('https://api.emailjs.com/api/v1.0/email/send');
+  static final Uri defaultEndpoint = Uri.parse(
+    'https://api.emailjs.com/api/v1.0/email/send',
+  );
 
   final String serviceId;
   final String templateId;
@@ -82,9 +83,7 @@ class EmailJsOtpSender implements OtpSender {
       rethrow;
     } catch (e) {
       debugPrint('[メール送信] EmailJS に接続できませんでした: $e');
-      throw const OtpSendException(
-        'EmailJS に接続できません。ネットワーク接続を確認してください',
-      );
+      throw const OtpSendException('EmailJS に接続できません。ネットワーク接続を確認してください');
     }
   }
 

@@ -32,10 +32,7 @@ class WebOtpSender implements OtpSender {
       final response = await _client
           .post(
             endpoint,
-            headers: {
-              'Content-Type': 'application/json',
-              'X-API-Key': apiKey,
-            },
+            headers: {'Content-Type': 'application/json', 'X-API-Key': apiKey},
             body: jsonEncode({'to': to, 'code': code}),
           )
           // メール送信（SMTP）に数秒かかることがあるので、余裕を持たせる

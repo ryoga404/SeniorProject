@@ -1,0 +1,765 @@
+import 'package:flutter/material.dart';
+
+import '../auth/auth_session.dart';
+import '../auth/user.dart';
+import 'application.dart';
+import 'application_detail_screen.dart';
+import 'application_repository.dart';
+import 'classroom_status_screen.dart';
+
+class ApplicationScreen extends StatefulWidget {
+  const ApplicationScreen({
+    super.key,
+    required this.repository,
+    required this.session,
+  });
+
+  final ApplicationRepository repository;
+  final AuthSession session;
+
+  @override
+  State<ApplicationScreen> createState() => _ApplicationScreenState();
+}
+
+class _ApplicationScreenState extends State<ApplicationScreen> {
+  List<StudentApplication> _applications = const [];
+  bool _loading = true;
+
+  bool get _isReviewer => widget.session.currentUser?.role != UserRole.student;
+
+  @override
+  void initState() {
+    super.initState();
+    _reload();
+  }
+
+  Future<void> _reload() async {
+    final user = widget.session.currentUser;
+    if (user == null) return;
+    setState(() => _loading = true);
+    final applications = await widget.repository.find(
+      applicantUserId: _isReviewer ? null : user.id,
+      pendingOnly: false,
+    );
+    if (!mounted) return;
+    setState(() {
+      _applications = applications;
+      _loading = false;
+    });
+  }
+
+  Future<void> _openForm([StudentApplication? application]) async {
+    final user = widget.session.currentUser;
+    if (user == null) return;
+    final result = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => ApplicationFormScreen(
+          repository: widget.repository,
+          applicantUserId: user.id,
+          applicantName: user.displayName,
+          application: application,
+        ),
+      ),
+    );
+    if (result == true) {
+      _reload();
+    }
+  }
+
+  Future<void> _review(StudentApplication application, bool approve) async {
+    final reviewer = widget.session.currentUser;
+    if (reviewer == null) return;
+    final reason = approve ? '' : await _askReason();
+    if (!approve && reason == null) return;
+    try {
+      if (approve) {
+        await widget.repository.approve(
+          applicationId: application.id,
+          reviewerUserId: reviewer.id,
+        );
+      } else {
+        await widget.repository.reject(
+          applicationId: application.id,
+          reviewerUserId: reviewer.id,
+          reason: reason!,
+        );
+      }
+      _reload();
+    } on ApplicationPermissionException catch (error) {
+      _showError(error.message);
+    }
+  }
+
+  void _openDetail(StudentApplication application) {
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => ApplicationDetailScreen(application: application),
+      ),
+    );
+  }
+
+  Future<String?> _askReason() async {
+    final controller = TextEditingController();
+    final result = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('却下理由'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          maxLines: 3,
+          decoration: const InputDecoration(labelText: '理由（任意）'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('キャンセル'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, controller.text),
+            child: const Text('却下'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    return result;
+  }
+
+  void _showError(String message) {
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return DefaultTabController(
+      length: 2,
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('各種申請'),
+          bottom: _isReviewer
+              ? const TabBar(
+                  tabs: [
+                    Tab(text: '申請一覧'),
+                    Tab(text: '教室使用状況'),
+                  ],
+                )
+              : null,
+        ),
+        floatingActionButton: _isReviewer
+            ? null
+            : FloatingActionButton.extended(
+                onPressed: _openForm,
+                icon: const Icon(Icons.add),
+                label: const Text('申請作成'),
+              ),
+        body: _loading
+            ? const Center(child: CircularProgressIndicator())
+            : _isReviewer
+            ? TabBarView(
+                children: [
+                  _buildApplicationList(),
+                  ClassroomStatusScreen(
+                    repository: widget.repository,
+                    creatorUserId: widget.session.currentUser!.id,
+                  ),
+                ],
+              )
+            : _buildApplicationList(),
+      ),
+    );
+  }
+
+  Widget _buildApplicationList() {
+    return _applications.isEmpty
+        ? const Center(child: Text('申請はありません'))
+        : RefreshIndicator(
+            onRefresh: _reload,
+            child: ListView.builder(
+              padding: const EdgeInsets.all(16),
+              itemCount: _applications.length,
+              itemBuilder: (context, index) {
+                final application = _applications[index];
+                return _ApplicationTile(
+                  application: application,
+                  reviewer: _isReviewer,
+                  onTap: () => _openDetail(application),
+                  onEdit: application.canApplicantEdit && !_isReviewer
+                      ? () => _openForm(application)
+                      : null,
+                  onApprove:
+                      application.status == ApplicationStatus.pending &&
+                          _isReviewer
+                      ? () => _review(application, true)
+                      : null,
+                  onReject:
+                      application.status == ApplicationStatus.pending &&
+                          _isReviewer
+                      ? () => _review(application, false)
+                      : null,
+                );
+              },
+            ),
+          );
+  }
+}
+
+class _ApplicationTile extends StatelessWidget {
+  const _ApplicationTile({
+    required this.application,
+    required this.reviewer,
+    required this.onTap,
+    this.onEdit,
+    this.onApprove,
+    this.onReject,
+  });
+
+  final StudentApplication application;
+  final bool reviewer;
+  final VoidCallback onTap;
+  final VoidCallback? onEdit;
+  final VoidCallback? onApprove;
+  final VoidCallback? onReject;
+
+  @override
+  Widget build(BuildContext context) {
+    final statusColor = switch (application.status) {
+      ApplicationStatus.pending => Colors.orange,
+      ApplicationStatus.approved => Colors.green,
+      ApplicationStatus.rejected => Colors.red,
+    };
+    return Card(
+      child: ListTile(
+        onTap: onTap,
+        title: Text(
+          application.title.isEmpty ? application.typeLabel : application.title,
+        ),
+        subtitle: Text(
+          [
+            application.typeLabel,
+            application.status.label,
+            if (application.rejectionReason.isNotEmpty)
+              '理由: ${application.rejectionReason}',
+          ].join(' / '),
+        ),
+        leading: Icon(Icons.description_outlined, color: statusColor),
+        trailing: reviewer
+            ? Wrap(
+                spacing: 4,
+                children: [
+                  if (onApprove != null)
+                    IconButton(
+                      tooltip: '承認',
+                      onPressed: onApprove,
+                      icon: const Icon(Icons.check),
+                    ),
+                  if (onReject != null)
+                    IconButton(
+                      tooltip: '却下',
+                      onPressed: onReject,
+                      icon: const Icon(Icons.close),
+                    ),
+                ],
+              )
+            : onEdit == null
+            ? null
+            : IconButton(
+                tooltip: '編集',
+                onPressed: onEdit,
+                icon: const Icon(Icons.edit_outlined),
+              ),
+      ),
+    );
+  }
+}
+
+class ApplicationFormScreen extends StatefulWidget {
+  const ApplicationFormScreen({
+    super.key,
+    required this.repository,
+    required this.applicantUserId,
+    required this.applicantName,
+    this.application,
+  });
+
+  final ApplicationRepository repository;
+  final String applicantUserId;
+  final String applicantName;
+  final StudentApplication? application;
+
+  @override
+  State<ApplicationFormScreen> createState() => _ApplicationFormScreenState();
+}
+
+class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
+  late String _type;
+  late final TextEditingController _absenceDate;
+  late final TextEditingController _absenceDays;
+  late final TextEditingController _lateDate;
+  late final TextEditingController _lateArrival;
+  late final TextEditingController _earlyLeaveDate;
+  late final TextEditingController _earlyLeaveTime;
+  late final TextEditingController _reason;
+  late final Map<String, TextEditingController> _fields;
+  List<ApplicationClassroom> _classrooms = const [];
+  String? _classroomId;
+  bool _saving = false;
+
+  String get _applicantName => widget.applicantName;
+
+  String get _inputDate => _formatDate(DateTime.now());
+
+  @override
+  void initState() {
+    super.initState();
+    _type = widget.application?.type ?? ApplicationType.all.first.value;
+    final payload = widget.application?.payload ?? const <String, String>{};
+    _absenceDate = TextEditingController(text: payload['absenceDate']);
+    _absenceDays = TextEditingController(text: payload['absenceDays']);
+    _lateDate = TextEditingController(text: payload['lateDate']);
+    _lateArrival = TextEditingController(text: payload['lateArrival']);
+    _earlyLeaveDate = TextEditingController(text: payload['earlyLeaveDate']);
+    _earlyLeaveTime = TextEditingController(text: payload['earlyLeaveTime']);
+    _reason = TextEditingController(text: payload['reason']);
+    _fields = {
+      for (final key in [
+        'purpose',
+        'jobNumber',
+        'companyName',
+        'requiredDocuments',
+        'ticketType',
+        'route',
+        'periodStart',
+        'periodEnd',
+        'ticketCount',
+        'desiredJob',
+        'implementationDate',
+        'documents',
+        'notes',
+        'setCount',
+        'className',
+        'attendanceNumber',
+        'studentNumber',
+        'age',
+      ])
+        key: TextEditingController(text: payload[key]),
+    };
+    _classroomId = payload['classroomId'];
+    _loadClassrooms();
+  }
+
+  Future<void> _loadClassrooms() async {
+    final classrooms = await widget.repository.classrooms();
+    if (!mounted) return;
+    setState(() => _classrooms = classrooms);
+  }
+
+  @override
+  void dispose() {
+    _absenceDate.dispose();
+    _absenceDays.dispose();
+    _lateDate.dispose();
+    _lateArrival.dispose();
+    _earlyLeaveDate.dispose();
+    _earlyLeaveTime.dispose();
+    _reason.dispose();
+    for (final controller in _fields.values) {
+      controller.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    final payload = _payload();
+    if (payload == null) {
+      return;
+    }
+    setState(() => _saving = true);
+    try {
+      await widget.repository.submit(
+        applicantUserId: widget.applicantUserId,
+        type: _type,
+        applicationId: widget.application?.id,
+        payload: payload,
+      );
+      if (mounted) Navigator.pop(context, true);
+    } on ApplicationPermissionException catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(error.message)));
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Map<String, String>? _payload() {
+    String requiredValue(TextEditingController controller, String label) {
+      final value = controller.text.trim();
+      if (value.isEmpty) {
+        throw FormatException('$labelを入力してください');
+      }
+      return value;
+    }
+
+    try {
+      final payload = <String, String>{
+        'applicantName': _applicantName,
+        'inputDate': _inputDate,
+      };
+      switch (_type) {
+        case 'absence':
+          payload['absenceDate'] = requiredValue(_absenceDate, '欠席日');
+          payload['absenceDays'] = requiredValue(_absenceDays, '欠席日数');
+          payload['reason'] = requiredValue(_reason, '理由');
+        case 'late':
+          payload['lateDate'] = requiredValue(_lateDate, '遅刻日');
+          payload['lateArrival'] = requiredValue(_lateArrival, '入室時刻');
+          payload['reason'] = requiredValue(_reason, '理由');
+        case 'early_leave':
+          payload['earlyLeaveDate'] = requiredValue(_earlyLeaveDate, '早退日');
+          payload['earlyLeaveTime'] = requiredValue(_earlyLeaveTime, '退室時刻');
+          payload['reason'] = requiredValue(_reason, '理由');
+        case 'classroom':
+          final classroomId = _classroomId;
+          if (classroomId == null) {
+            throw const FormatException('教室を選択してください');
+          }
+          payload['classroomId'] = classroomId;
+          payload['usageDate'] = requiredValue(
+            _fields['implementationDate']!,
+            '使用日',
+          );
+          final startTime = requiredValue(_fields['periodStart']!, '開始時間');
+          final endTime = requiredValue(_fields['periodEnd']!, '終了時間');
+          final startMinute = _timeToMinutes(startTime);
+          final endMinute = _timeToMinutes(endTime);
+          if (startMinute == null ||
+              endMinute == null ||
+              endMinute <= startMinute) {
+            throw const FormatException('開始・終了時刻を正しく入力してください');
+          }
+          payload['startMinute'] = '$startMinute';
+          payload['endMinute'] = '$endMinute';
+          payload['purpose'] = requiredValue(_fields['purpose']!, '使用目的');
+        case 'certificate':
+          payload['jobNumber'] = _fields['jobNumber']!.text.trim();
+          payload['companyName'] = requiredValue(
+            _fields['companyName']!,
+            '会社名',
+          );
+          payload['requiredDocuments'] = requiredValue(
+            _fields['requiredDocuments']!,
+            '必要書類',
+          );
+        case 'commuting_pass':
+          for (final entry in {
+            'className': 'クラス',
+            'attendanceNumber': '番号',
+            'studentNumber': '学籍番号',
+            'age': '年齢',
+            'ticketType': '乗車券種類',
+            'route': '使用区間',
+            'periodStart': '使用開始日',
+            'periodEnd': '使用終了日',
+            'ticketCount': '使用枚数',
+            'purpose': '使用目的',
+          }.entries) {
+            payload[entry.key] = requiredValue(
+              _fields[entry.key]!,
+              entry.value,
+            );
+          }
+        case 'company_event':
+          payload['jobNumber'] = _fields['jobNumber']!.text.trim();
+          for (final entry in {
+            'className': 'クラス',
+            'attendanceNumber': '番号',
+            'companyName': '会社名',
+            'desiredJob': '希望職種名',
+            'purpose': '希望内容',
+            'implementationDate': '実施日',
+            'documents': '提出書類',
+            'notes': '備考',
+          }.entries) {
+            payload[entry.key] = requiredValue(
+              _fields[entry.key]!,
+              entry.value,
+            );
+          }
+        case 'resume':
+          payload['className'] = requiredValue(_fields['className']!, 'クラス');
+          payload['attendanceNumber'] = requiredValue(
+            _fields['attendanceNumber']!,
+            '番号',
+          );
+          payload['setCount'] = requiredValue(_fields['setCount']!, 'セット数');
+        case 'name_tag':
+          payload['className'] = requiredValue(_fields['className']!, 'クラス');
+          payload['attendanceNumber'] = requiredValue(
+            _fields['attendanceNumber']!,
+            '番号',
+          );
+        default:
+          payload['details'] = requiredValue(_reason, '申請内容');
+      }
+      return payload;
+    } on FormatException catch (error) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(error.message)));
+      return null;
+    }
+  }
+
+  Widget _field(
+    TextEditingController controller,
+    String label, {
+    String? hint,
+    TextInputType? keyboardType,
+    bool readOnly = false,
+    VoidCallback? onTap,
+  }) {
+    return TextField(
+      controller: controller,
+      enabled: !_saving,
+      readOnly: readOnly,
+      onTap: onTap,
+      keyboardType: keyboardType,
+      decoration: InputDecoration(labelText: label, hintText: hint),
+    );
+  }
+
+  Widget _dateField(TextEditingController controller, String label) {
+    return _field(
+      controller,
+      label,
+      readOnly: true,
+      onTap: () => _pickDate(controller),
+    );
+  }
+
+  Widget _timeField(TextEditingController controller, String label) {
+    return _field(
+      controller,
+      label,
+      readOnly: true,
+      onTap: () => _pickTime(controller),
+    );
+  }
+
+  Future<void> _pickDate(TextEditingController controller) async {
+    final selected = await showDatePicker(
+      context: context,
+      firstDate: DateTime(2000),
+      lastDate: DateTime(2100),
+      initialDate: DateTime.tryParse(controller.text) ?? DateTime.now(),
+    );
+    if (selected == null) return;
+    controller.text = _formatDate(selected);
+  }
+
+  Future<void> _pickTime(TextEditingController controller) async {
+    final selected = await showTimePicker(
+      context: context,
+      initialTime:
+          _parseTime(controller.text) ?? const TimeOfDay(hour: 9, minute: 0),
+    );
+    if (selected == null) return;
+    controller.text =
+        '${selected.hour.toString().padLeft(2, '0')}:${selected.minute.toString().padLeft(2, '0')}';
+  }
+
+  int? _timeToMinutes(String value) {
+    final parts = value.split(':');
+    if (parts.length != 2) return null;
+    final hour = int.tryParse(parts[0]);
+    final minute = int.tryParse(parts[1]);
+    if (hour == null || minute == null || hour > 23 || minute > 59) return null;
+    return hour * 60 + minute;
+  }
+
+  TimeOfDay? _parseTime(String value) {
+    final minutes = _timeToMinutes(value);
+    return minutes == null
+        ? null
+        : TimeOfDay(hour: minutes ~/ 60, minute: minutes % 60);
+  }
+
+  Widget _typeFields() {
+    switch (_type) {
+      case 'absence':
+        return Column(
+          children: [
+            _dateField(_absenceDate, '欠席日'),
+            const SizedBox(height: 16),
+            _field(
+              _absenceDays,
+              '欠席日数',
+              hint: '例: 2日間',
+              keyboardType: TextInputType.number,
+            ),
+            const SizedBox(height: 16),
+            _field(_reason, '理由'),
+          ],
+        );
+      case 'late':
+        return Column(
+          children: [
+            _dateField(_lateDate, '遅刻日'),
+            const SizedBox(height: 16),
+            _timeField(_lateArrival, '入室'),
+            const SizedBox(height: 16),
+            _field(_reason, '理由'),
+          ],
+        );
+      case 'early_leave':
+        return Column(
+          children: [
+            _dateField(_earlyLeaveDate, '早退日'),
+            const SizedBox(height: 16),
+            _timeField(_earlyLeaveTime, '退室'),
+            const SizedBox(height: 16),
+            _field(_reason, '理由'),
+          ],
+        );
+      case 'classroom':
+        return Column(
+          children: [
+            DropdownButtonFormField<String>(
+              initialValue: _classroomId,
+              decoration: const InputDecoration(labelText: '教室'),
+              items: [
+                for (final classroom in _classrooms)
+                  DropdownMenuItem(
+                    value: classroom.id,
+                    child: Text(classroom.name),
+                  ),
+              ],
+              onChanged: _saving
+                  ? null
+                  : (value) => setState(() => _classroomId = value),
+            ),
+            const SizedBox(height: 16),
+            _dateField(_fields['implementationDate']!, '使用日'),
+            const SizedBox(height: 16),
+            _timeField(_fields['periodStart']!, '開始時間'),
+            const SizedBox(height: 16),
+            _timeField(_fields['periodEnd']!, '終了時間'),
+            const SizedBox(height: 16),
+            _field(_fields['purpose']!, '使用目的'),
+          ],
+        );
+      case 'certificate':
+        return Column(
+          children: [
+            _field(_fields['jobNumber']!, '求人番号（任意）'),
+            const SizedBox(height: 16),
+            _field(_fields['companyName']!, '会社名'),
+            const SizedBox(height: 16),
+            _field(_fields['requiredDocuments']!, '必要書類・必要通数'),
+          ],
+        );
+      case 'commuting_pass':
+        return _fieldsColumn(const [
+          ('className', 'クラス'),
+          ('attendanceNumber', '番号'),
+          ('studentNumber', '学籍番号'),
+          ('age', '年齢'),
+          ('ticketType', '乗車券種類（片道・往復・周遊）'),
+          ('route', '使用区間'),
+          ('periodStart', '使用開始日'),
+          ('periodEnd', '使用終了日'),
+          ('ticketCount', '使用枚数'),
+          ('purpose', '使用目的'),
+        ]);
+      case 'company_event':
+        return _fieldsColumn(const [
+          ('className', 'クラス'),
+          ('attendanceNumber', '番号'),
+          ('jobNumber', '求人番号'),
+          ('companyName', '会社名'),
+          ('desiredJob', '希望職種名'),
+          ('purpose', '希望内容'),
+          ('implementationDate', '実施日'),
+          ('documents', '提出書類'),
+          ('notes', '備考'),
+        ]);
+      case 'resume':
+        return _fieldsColumn(const [
+          ('className', 'クラス'),
+          ('attendanceNumber', '番号'),
+          ('setCount', 'セット数'),
+        ]);
+      case 'name_tag':
+        return _fieldsColumn(const [
+          ('className', 'クラス'),
+          ('attendanceNumber', '番号'),
+        ]);
+      default:
+        return _field(_reason, '申請内容', hint: '申請内容を入力してください');
+    }
+  }
+
+  Widget _fieldsColumn(List<(String, String)> fields) {
+    return Column(
+      children: [
+        for (var index = 0; index < fields.length; index++) ...[
+          if ({
+            'periodStart',
+            'periodEnd',
+            'implementationDate',
+          }.contains(fields[index].$1))
+            _dateField(_fields[fields[index].$1]!, fields[index].$2)
+          else
+            _field(_fields[fields[index].$1]!, fields[index].$2),
+          if (index < fields.length - 1) const SizedBox(height: 16),
+        ],
+      ],
+    );
+  }
+
+  String _formatDate(DateTime date) =>
+      '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: Text(widget.application == null ? '申請作成' : '申請編集')),
+      body: ListView(
+        padding: const EdgeInsets.all(24),
+        children: [
+          DropdownButtonFormField<String>(
+            initialValue: _type,
+            decoration: const InputDecoration(labelText: '申請種類'),
+            items: [
+              for (final type in ApplicationType.all)
+                DropdownMenuItem(value: type.value, child: Text(type.label)),
+            ],
+            onChanged: _saving
+                ? null
+                : (value) => setState(() => _type = value!),
+          ),
+          const SizedBox(height: 16),
+          InputDecorator(
+            decoration: const InputDecoration(labelText: '氏名'),
+            child: Text(_applicantName),
+          ),
+          const SizedBox(height: 16),
+          InputDecorator(
+            decoration: const InputDecoration(labelText: '入力日'),
+            child: Text(_inputDate),
+          ),
+          const SizedBox(height: 16),
+          _typeFields(),
+          const SizedBox(height: 24),
+          FilledButton.icon(
+            onPressed: _saving ? null : _submit,
+            icon: const Icon(Icons.send_outlined),
+            label: Text(widget.application == null ? '提出' : '編集して再提出'),
+          ),
+        ],
+      ),
+    );
+  }
+}

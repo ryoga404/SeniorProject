@@ -50,7 +50,8 @@ class SmtpOtpSender implements OtpSender {
       ..from = Address(user, fromName)
       ..recipients.add(to)
       ..subject = '【NEXUS】ログイン認証コード'
-      ..text = 'NEXUS のログイン認証コードです。\n\n'
+      ..text =
+          'NEXUS のログイン認証コードです。\n\n'
           '    $code\n\n'
           '${kOtpLifetime.inMinutes}分以内にアプリに入力してください。\n'
           'このメールに心当たりがない場合は、何もせずに破棄してください。\n';
