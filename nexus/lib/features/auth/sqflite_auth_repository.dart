@@ -161,15 +161,7 @@ LIMIT 1''',
   Future<List<LoginDestination>> loginDestinations(String email) async {
     final typed = email.trim();
     final user = await _userByEmail(_db, typed);
-    if (user == null) {
-      return [
-        LoginDestination(
-          kind: EmailKind.contact,
-          masked: maskEmail(typed),
-          matchesInput: true,
-        ),
-      ];
-    }
+    if (user == null) throw const InvalidCredentialsException();
     final rows = await _db.query(
       'user_emails',
       where: 'user_id = ?',

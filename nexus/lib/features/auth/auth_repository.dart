@@ -25,9 +25,9 @@ class AuthException implements Exception {
   String toString() => message;
 }
 
-/// ログインできなかった（登録内容が壊れているなど）
+/// ログインできなかった（登録のないメールアドレス、登録内容が壊れているなど）
 class InvalidCredentialsException extends AuthException {
-  const InvalidCredentialsException() : super('ログインできませんでした');
+  const InvalidCredentialsException() : super('ログインできません');
 }
 
 /// 認証コードが違う・期限切れ・使用済み・間違えすぎ（どれかは教えない）
@@ -41,10 +41,14 @@ class OtpTooSoonException extends AuthException {
   OtpTooSoonException(int seconds) : super('認証コードは$seconds秒後に再送できます');
 }
 
-/// 認証コードのメールを送れなかった
+/// 認証コードのメールを送れなかった。[reason] を渡すと、原因と対処をログイン画面にも出せる
 class OtpSendException extends AuthException {
-  const OtpSendException()
-      : super('認証コードを送信できませんでした。時間をおいてもう一度お試しください');
+  const OtpSendException([String? reason])
+      : super(
+          reason == null
+              ? '認証コードを送信できませんでした。時間をおいてもう一度お試しください'
+              : '認証コードを送信できませんでした。$reason',
+        );
 }
 
 /// 入力内容が正しくない（空・形式違い・短すぎるなど）
@@ -337,7 +341,9 @@ String passwordHashFor(NewUser user) => user.role.usesPassword
 /// 固有識別子を新しく作る
 String newUserId() {
   final time = DateTime.now().microsecondsSinceEpoch.toRadixString(36);
-  final random = Random.secure().nextInt(1 << 32).toRadixString(36);
+  // 1 << 32 と書くと、Web（JavaScript）ではビット演算が 32bit のため 0 になり、
+  // nextInt が RangeError になる。数値リテラル（2^32）で指定する
+  final random = Random.secure().nextInt(4294967296).toRadixString(36);
   return 'U$time$random';
 }
 
@@ -368,7 +374,7 @@ abstract class AuthRepository {
 
   /// 認証コードの送信先の候補（伏せ字）。[email] は、そのユーザーが登録しているどのアドレスでもよい。
   ///
-  /// 登録のないアドレスでも、登録の有無が分からないよう、入力されたアドレス1件だけを返す。
+  /// 登録のないアドレスは [InvalidCredentialsException]（「ログインできません」）。
   Future<List<LoginDestination>> loginDestinations(String email);
 
   /// 認証コードを発行して返す。送るのは呼び出し側（[OtpSender]）。
@@ -376,7 +382,7 @@ abstract class AuthRepository {
   /// - [email]: ログイン画面で入力されたアドレス
   /// - [kind]: コードを送るアドレスの種類（そのユーザーが登録しているもの）
   ///
-  /// 登録のないアドレスのときは null（呼び出し側は何も送らず、成功したように見せる）。
+  /// 登録のないアドレスのときは null（呼び出し側 [AuthSession] が「ログインできません」にする）。
   /// 未使用のコードが残っていて間隔が短いときは [OtpTooSoonException]。
   /// 古い未使用のコードは、新しく発行すると使えなくなる。
   Future<IssuedCode?> issueLoginCode({
@@ -483,15 +489,7 @@ class InMemoryAuthRepository implements AuthRepository {
   Future<List<LoginDestination>> loginDestinations(String email) async {
     final typed = email.trim();
     final stored = _byEmail(typed);
-    if (stored == null) {
-      return [
-        LoginDestination(
-          kind: EmailKind.contact,
-          masked: maskEmail(typed),
-          matchesInput: true,
-        ),
-      ];
-    }
+    if (stored == null) throw const InvalidCredentialsException();
     return [
       for (final e in stored.emails)
         LoginDestination(
