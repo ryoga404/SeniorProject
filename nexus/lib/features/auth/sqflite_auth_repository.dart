@@ -13,7 +13,7 @@ import 'user.dart';
 /// 途中で失敗したら users だけが残ることはない。
 class SqfliteAuthRepository implements AuthRepository {
   SqfliteAuthRepository(this._db, {DateTime Function()? now})
-      : _now = now ?? DateTime.now;
+    : _now = now ?? DateTime.now;
 
   final Database _db;
   final DateTime Function() _now;
@@ -135,8 +135,9 @@ class SqfliteAuthRepository implements AuthRepository {
       id: id,
       email: primaryEmail,
       role: input.role,
-      displayName:
-          input.role == UserRole.admin ? primaryEmail : '$lastName $firstName',
+      displayName: input.role == UserRole.admin
+          ? primaryEmail
+          : '$lastName $firstName',
       number: input.role == UserRole.admin ? null : number,
     );
   }
@@ -178,6 +179,13 @@ LIMIT 1''',
               (row['email']! as String).toLowerCase() == typed.toLowerCase(),
         ),
     ];
+  }
+
+  @override
+  Future<AppUser> loginWithEmail(String email) async {
+    final user = await _userByEmail(_db, email);
+    if (user == null) throw const InvalidCredentialsException();
+    return _loadUser(user);
   }
 
   @override
@@ -354,7 +362,10 @@ ORDER BY s.student_number''');
   /// ふりがなはひらがなにそろえ、電話番号はハイフンを除く。生年月日は8桁（例: 20050401）のまま保存する。
   /// 学校配布メールアドレス②は学生のマスタにしか列が無いので、教員では使わない。
   /// ログインに使うメールアドレスは、別に user_emails にも入れる（ログインの入口を1か所で引くため）。
-  Map<String, Object?> _masterColumns(NewUser input, {required bool isStudent}) {
+  Map<String, Object?> _masterColumns(
+    NewUser input, {
+    required bool isStudent,
+  }) {
     return {
       'last_name': input.lastName.trim(),
       'first_name': input.firstName.trim(),

@@ -1,0 +1,270 @@
+import 'package:flutter/material.dart';
+
+import 'application.dart';
+import 'application_repository.dart';
+
+class ClassroomStatusScreen extends StatefulWidget {
+  const ClassroomStatusScreen({
+    super.key,
+    required this.repository,
+    required this.creatorUserId,
+  });
+
+  final ApplicationRepository repository;
+  final String creatorUserId;
+
+  @override
+  State<ClassroomStatusScreen> createState() => _ClassroomStatusScreenState();
+}
+
+class _ClassroomStatusScreenState extends State<ClassroomStatusScreen> {
+  static const _weekRange = 520;
+  static const _firstHour = 8;
+  static const _lastHour = 20;
+  final PageController _weekController = PageController(
+    initialPage: _weekRange,
+  );
+  List<ApplicationClassroom> _classrooms = const [];
+  List<StudentApplication> _approved = const [];
+  bool _loading = true;
+  int _weekPage = _weekRange;
+  String? _selectedClassroomId;
+
+  DateTime get _weekStart =>
+      _monday(DateTime.now()).add(Duration(days: (_weekPage - _weekRange) * 7));
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _weekController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    final classrooms = await widget.repository.classrooms();
+    final applications = await widget.repository.find();
+    if (!mounted) return;
+    setState(() {
+      _classrooms = classrooms;
+      _approved = [
+        for (final application in applications)
+          if (application.status == ApplicationStatus.approved &&
+              application.type == 'classroom')
+            application,
+      ];
+      _selectedClassroomId ??= classrooms.isEmpty ? null : classrooms.first.id;
+      _loading = false;
+    });
+  }
+
+  Future<void> _addClassroom() async {
+    final controller = TextEditingController();
+    final name = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('利用可能教室を登録'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: const InputDecoration(labelText: '教室名'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('キャンセル'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, controller.text),
+            child: const Text('登録'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (name == null || !mounted) return;
+    try {
+      final classroom = await widget.repository.addClassroom(
+        name: name,
+        createdBy: widget.creatorUserId,
+      );
+      await _load();
+      if (mounted) setState(() => _selectedClassroomId = classroom.id);
+    } on ApplicationPermissionException catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(error.message)));
+      }
+    }
+  }
+
+  StudentApplication? _applicationAt(DateTime date, int hour) {
+    final classroomId = _selectedClassroomId;
+    if (classroomId == null) return null;
+    for (final application in _approved) {
+      final payload = application.payload;
+      final start = _startMinute(payload);
+      final end = _endMinute(payload);
+      if (payload['classroomId'] == classroomId &&
+          payload['usageDate'] == _dateKey(date) &&
+          start != null &&
+          end != null &&
+          hour * 60 < end &&
+          (hour + 1) * 60 > start) {
+        return application;
+      }
+    }
+    return null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) return const Center(child: CircularProgressIndicator());
+    return Column(
+      children: [
+        _buildToolbar(),
+        Expanded(
+          child: _classrooms.isEmpty
+              ? const Center(child: Text('利用可能な教室がありません'))
+              : PageView.builder(
+                  controller: _weekController,
+                  onPageChanged: (page) => setState(() => _weekPage = page),
+                  itemBuilder: (_, _) => _buildWeekGrid(),
+                ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildToolbar() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
+      child: Row(
+        children: [
+          DropdownButton<String>(
+            value: _selectedClassroomId,
+            hint: const Text('教室'),
+            items: [
+              for (final classroom in _classrooms)
+                DropdownMenuItem(
+                  value: classroom.id,
+                  child: Text(classroom.name),
+                ),
+            ],
+            onChanged: (value) => setState(() => _selectedClassroomId = value),
+          ),
+          IconButton(
+            tooltip: '教室を登録',
+            onPressed: _addClassroom,
+            icon: const Icon(Icons.add_business_outlined),
+          ),
+          const Spacer(),
+          IconButton(
+            tooltip: '前の週',
+            onPressed: () => _weekController.previousPage(
+              duration: const Duration(milliseconds: 200),
+              curve: Curves.easeOut,
+            ),
+            icon: const Icon(Icons.chevron_left),
+          ),
+          Text(_weekLabel(_weekStart)),
+          IconButton(
+            tooltip: '次の週',
+            onPressed: () => _weekController.nextPage(
+              duration: const Duration(milliseconds: 200),
+              curve: Curves.easeOut,
+            ),
+            icon: const Icon(Icons.chevron_right),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildWeekGrid() {
+    return SingleChildScrollView(
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Table(
+          defaultColumnWidth: const FixedColumnWidth(112),
+          border: TableBorder.all(color: Colors.black12),
+          children: [
+            TableRow(
+              children: [
+                const SizedBox(
+                  width: 56,
+                  height: 44,
+                  child: Center(child: Text('時間')),
+                ),
+                for (var day = 0; day < 7; day++)
+                  SizedBox(
+                    height: 44,
+                    child: Center(
+                      child: Text(
+                        _dayLabel(_weekStart.add(Duration(days: day))),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            for (var hour = _firstHour; hour < _lastHour; hour++)
+              TableRow(
+                children: [
+                  SizedBox(height: 56, child: Center(child: Text('$hour:00'))),
+                  for (var day = 0; day < 7; day++)
+                    _buildCell(_weekStart.add(Duration(days: day)), hour),
+                ],
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCell(DateTime date, int hour) {
+    final application = _applicationAt(date, hour);
+    return Container(
+      height: 56,
+      color: application == null
+          ? null
+          : Theme.of(context).colorScheme.primaryContainer,
+      padding: const EdgeInsets.all(4),
+      child: application == null
+          ? null
+          : Text(
+              application.payload['applicantName'] ?? '使用中',
+              overflow: TextOverflow.ellipsis,
+            ),
+    );
+  }
+
+  DateTime _monday(DateTime date) =>
+      DateTime(date.year, date.month, date.day - (date.weekday - 1));
+
+  String _dateKey(DateTime date) =>
+      '${date.year.toString().padLeft(4, '0')}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
+
+  String _weekLabel(DateTime monday) =>
+      '${monday.month}/${monday.day} - ${monday.add(const Duration(days: 6)).month}/${monday.add(const Duration(days: 6)).day}';
+
+  String _dayLabel(DateTime date) =>
+      '${date.month}/${date.day}\n${const ['月', '火', '水', '木', '金', '土', '日'][0 + date.weekday - 1]}';
+
+  int? _startMinute(Map<String, String> payload) {
+    final minute = int.tryParse(payload['startMinute'] ?? '');
+    if (minute != null) return minute;
+    final hour = int.tryParse(payload['startHour'] ?? '');
+    return hour == null ? null : hour * 60;
+  }
+
+  int? _endMinute(Map<String, String> payload) {
+    final minute = int.tryParse(payload['endMinute'] ?? '');
+    if (minute != null) return minute;
+    final hour = int.tryParse(payload['endHour'] ?? '');
+    return hour == null ? null : hour * 60;
+  }
+}

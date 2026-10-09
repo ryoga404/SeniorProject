@@ -8,7 +8,8 @@ import 'package:flutter/material.dart';
 enum AppFeature {
   timetable(label: '時間割', icon: Icons.calendar_month_outlined),
   subject(label: '科目', icon: Icons.menu_book_outlined),
-  schoolClass(label: 'クラス', icon: Icons.groups_outlined);
+  schoolClass(label: 'クラス', icon: Icons.groups_outlined),
+  applications(label: '各種申請', icon: Icons.description_outlined);
 
   const AppFeature({required this.label, required this.icon});
 

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'auth_repository.dart';
+import 'auth_dev_config.dart';
 import 'auth_session.dart';
 import 'otp.dart';
 import 'user.dart';
@@ -106,8 +107,9 @@ class _LoginScreenState extends State<LoginScreen> {
       case _Step.email:
         await _run(_lookup);
       case _Step.choose:
-        final destination =
-            _destinations.firstWhere((d) => d.kind == _selected);
+        final destination = _destinations.firstWhere(
+          (d) => d.kind == _selected,
+        );
         await _run(() => _sendCode(destination));
       case _Step.code:
         await _run(
@@ -118,6 +120,10 @@ class _LoginScreenState extends State<LoginScreen> {
 
   /// 送信先の候補を調べる。1つだけならそのまま送り、複数なら選ばせる
   Future<void> _lookup() async {
+    if (kEmailOnlyLoginForDevelopment) {
+      await widget.session.loginWithEmail(_email.text);
+      return;
+    }
     final list = await widget.session.loginDestinations(_email.text);
     if (!mounted) return;
     if (list.length == 1) {
@@ -145,14 +151,10 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _resend() => _run(
-        () => _sendCode(
-          LoginDestination(
-            kind: _sentKind!,
-            masked: _sentTo,
-            matchesInput: false,
-          ),
-        ),
-      );
+    () => _sendCode(
+      LoginDestination(kind: _sentKind!, masked: _sentTo, matchesInput: false),
+    ),
+  );
 
   void _backToEmail() {
     setState(() {
@@ -201,8 +203,9 @@ class _LoginScreenState extends State<LoginScreen> {
                     Text(
                       'NEXUS',
                       textAlign: TextAlign.center,
-                      style: theme.textTheme.headlineMedium
-                          ?.copyWith(fontWeight: FontWeight.bold),
+                      style: theme.textTheme.headlineMedium?.copyWith(
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
                     const SizedBox(height: 24),
                     Text(
@@ -219,10 +222,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       ),
                     ),
                     const SizedBox(height: 20),
-                    if (setup)
-                      ..._setupFields()
-                    else
-                      ..._loginFields(theme),
+                    if (setup) ..._setupFields() else ..._loginFields(theme),
                     if (_error != null) ...[
                       const SizedBox(height: 12),
                       Text(
@@ -341,8 +341,7 @@ class _LoginScreenState extends State<LoginScreen> {
           prefixIcon: Icon(Icons.lock_outline),
           border: OutlineInputBorder(),
         ),
-        validator: (value) =>
-            value != _password.text ? 'パスワードが一致しません' : null,
+        validator: (value) => value != _password.text ? 'パスワードが一致しません' : null,
       ),
     ];
   }

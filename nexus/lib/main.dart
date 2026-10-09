@@ -13,6 +13,9 @@ import 'features/auth/otp.dart';
 import 'features/auth/smtp_otp_sender.dart';
 import 'features/auth/sqflite_auth_repository.dart';
 import 'features/auth/web_otp_sender.dart';
+import 'features/application/sqflite_application_repository.dart';
+import 'features/application/application_repository.dart';
+import 'features/application/in_memory_application_repository.dart';
 import 'features/class_room/class_room_repository.dart';
 import 'features/class_room/local_file_service.dart';
 import 'features/class_room/sqflite_class_room_repository.dart';
@@ -74,10 +77,7 @@ OtpSender _createOtpSender() {
     );
   }
   if (_otpEndpoint.isNotEmpty) {
-    return HttpOtpSender(
-      endpoint: Uri.parse(_otpEndpoint),
-      apiKey: _otpApiKey,
-    );
+    return HttpOtpSender(endpoint: Uri.parse(_otpEndpoint), apiKey: _otpApiKey);
   }
   return SmtpOtpSender();
 }
@@ -94,8 +94,9 @@ Future<void> main() async {
   // Web はフォルダを使えない（Directory を作るだけで例外になる）ので、中身も DB に保存する
   final classRoomRepository = SqfliteClassRoomRepository(
     database,
-    filesDirectory:
-        kIsWeb ? null : Directory(await AppDatabase.filesDirectory()),
+    filesDirectory: kIsWeb
+        ? null
+        : Directory(await AppDatabase.filesDirectory()),
   );
   // 科目は DB 接続が決まるまでメモリ上で動かす。時間割と同じインスタンスを共有し、
   // 科目機能に登録した科目だけを時間割に入れられるようにする
@@ -113,10 +114,13 @@ Future<void> main() async {
       featureSettings: featureSettings,
       classRepository: classRepository,
       classRoomRepository: classRoomRepository,
+      applicationRepository: SqfliteApplicationRepository(database),
       subjectRepository: subjectRepository,
       // 時間割は、クラス機能で登録したクラス・科目機能で登録した科目にしか作れない
-      timetableRepository:
-          SqfliteTimetableRepository(database, subjectRepository),
+      timetableRepository: SqfliteTimetableRepository(
+        database,
+        subjectRepository,
+      ),
       // ログイン・ロールが決まるまでは全クラスを表示する。
       // 絞り込みの動作確認は、例えば次のように差し替える（IDは登録したクラスIDに合わせる）:
       //   学生: const TimetableViewer.student(classIds: {'IS1A-2026'})
@@ -136,6 +140,7 @@ class NexusApp extends StatelessWidget {
     TimetableRepository? timetableRepository,
     ClassRepository? classRepository,
     ClassRoomRepository? classRoomRepository,
+    ApplicationRepository? applicationRepository,
     LocalFileService localFileService = const FilePickerLocalFileService(),
     bool canEditTimetable = true,
     TimetableViewer timetableViewer = const TimetableViewer.everyone(),
@@ -146,14 +151,18 @@ class NexusApp extends StatelessWidget {
     return NexusApp._(
       key: key,
       subjectRepository: subjectRepository,
-      timetableRepository: timetableRepository ??
+      timetableRepository:
+          timetableRepository ??
           InMemoryTimetableRepository(
             classRepository: classes,
             subjectRepository: subjectRepository,
           ),
       classRepository: classes,
-      classRoomRepository: classRoomRepository ??
+      classRoomRepository:
+          classRoomRepository ??
           InMemoryClassRoomRepository(classRepository: classes),
+      applicationRepository:
+          applicationRepository ?? InMemoryApplicationRepository(),
       localFileService: localFileService,
       canEditTimetable: canEditTimetable,
       timetableViewer: timetableViewer,
@@ -168,6 +177,7 @@ class NexusApp extends StatelessWidget {
     required this.timetableRepository,
     required this.classRepository,
     required this.classRoomRepository,
+    required this.applicationRepository,
     required this.localFileService,
     required this.canEditTimetable,
     required this.timetableViewer,
@@ -183,6 +193,8 @@ class NexusApp extends StatelessWidget {
 
   /// クラスルーム（掲示板・ファイル）の保存先。クラス機能で登録したクラスにしか使えない。
   final ClassRoomRepository classRoomRepository;
+
+  final ApplicationRepository applicationRepository;
 
   /// クラスルームのファイルを選んでアップロード・保存する端末側の窓口
   final LocalFileService localFileService;
@@ -202,16 +214,17 @@ class NexusApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     Widget homeFor() => HomeScreen(
-          subjectRepository: subjectRepository,
-          timetableRepository: timetableRepository,
-          classRepository: classRepository,
-          classRoomRepository: classRoomRepository,
-          localFileService: localFileService,
-          canEditTimetable: canEditTimetable,
-          timetableViewer: timetableViewer,
-          featureSettings: featureSettings,
-          session: session,
-        );
+      subjectRepository: subjectRepository,
+      timetableRepository: timetableRepository,
+      classRepository: classRepository,
+      classRoomRepository: classRoomRepository,
+      applicationRepository: applicationRepository,
+      localFileService: localFileService,
+      canEditTimetable: canEditTimetable,
+      timetableViewer: timetableViewer,
+      featureSettings: featureSettings,
+      session: session,
+    );
 
     final auth = session;
     return MaterialApp(

@@ -29,7 +29,9 @@ class AppDatabase {
   /// 7: ログインをメールアドレス + 認証コード（ワンタイムパスワード）に変更。
   ///    メールアドレスを複数登録できる user_emails を追加し、one_time_passwords に間違い回数（attempts）を追加。
   ///    既存データは残し、既存ユーザーのメールアドレスは user_emails に移す
-  static const int version = 7;
+  /// 8: 学生の各種申請と教師の承認・却下を追加
+  /// 9: 教室使用申請と利用可能教室を追加
+  static const int version = 9;
   static const String fileName = 'nexus.db';
 
   /// ユーザー関連のテーブル・索引（version 6 で追加。新規作成と 5 → 6 の移行で共用）。
@@ -142,6 +144,33 @@ CREATE TABLE user_emails (
     'CREATE INDEX idx_user_emails_user ON user_emails (user_id)',
   ];
 
+  /// 申請は種類ごとの入力値を JSON で保持し、状態遷移はこのテーブルで一元管理する。
+  static const List<String> _applicationSchema = [
+    '''
+CREATE TABLE application_classrooms (
+  classroom_id TEXT PRIMARY KEY,
+  name         TEXT NOT NULL UNIQUE,
+  enabled      INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+  created_at   TEXT NOT NULL,
+  created_by   TEXT NOT NULL REFERENCES users (user_id)
+)''',
+    '''
+CREATE TABLE applications (
+  application_id   TEXT PRIMARY KEY,
+  applicant_user_id TEXT NOT NULL REFERENCES users (user_id),
+  type              TEXT NOT NULL,
+  payload           TEXT NOT NULL,
+  status            TEXT NOT NULL CHECK (status IN ('pending', 'approved', 'rejected')),
+  submitted_at      TEXT NOT NULL,
+  updated_at        TEXT NOT NULL,
+  reviewer_user_id  TEXT REFERENCES users (user_id),
+  reviewed_at       TEXT,
+  rejection_reason  TEXT NOT NULL DEFAULT ''
+)''',
+    'CREATE INDEX idx_applications_applicant ON applications (applicant_user_id, updated_at)',
+    'CREATE INDEX idx_applications_status ON applications (status, updated_at)',
+  ];
+
   /// クラスルームのテーブル・索引（version 4 で追加、version 5 でタイトル列を追加。
   /// 新規作成と 3 → 5 の移行で共用）
   static const List<String> _roomSchema = [
@@ -201,10 +230,13 @@ CREATE TABLE timetable_entries (
     'CREATE INDEX idx_timetable_entries_date ON timetable_entries (date)',
     ..._roomSchema,
     ..._userSchema,
+    ..._applicationSchema,
   ];
 
   /// テーブルを作り直すときに消す順番（外部キーの子 → 親）
   static const List<String> _tablesToDrop = [
+    'applications',
+    'application_classrooms',
     'user_emails',
     'user_tags',
     'tags',
@@ -243,8 +275,7 @@ CREATE TABLE timetable_entries (
   /// テストでは `path: inMemoryDatabasePath` と `factory` を渡す。
   static Future<Database> open({String? path, DatabaseFactory? factory}) async {
     final dbFactory = factory ?? databaseFactory;
-    final dbPath =
-        path ?? p.join(await dbFactory.getDatabasesPath(), fileName);
+    final dbPath = path ?? p.join(await dbFactory.getDatabasesPath(), fileName);
     return dbFactory.openDatabase(
       dbPath,
       options: OpenDatabaseOptions(
@@ -306,6 +337,17 @@ CREATE TABLE timetable_entries (
         "INSERT INTO user_emails (email, user_id, kind) SELECT email, user_id, 'login' FROM users",
       );
     }
+    if (oldVersion < 8) {
+      for (final statement in _applicationSchema) {
+        await db.execute(statement);
+      }
+    } else if (oldVersion < 9) {
+      for (final statement in _applicationSchema) {
+        if (statement.startsWith('CREATE TABLE application_classrooms')) {
+          await db.execute(statement);
+        }
+      }
+    }
   }
 
   /// 古いビルドに戻した場合も、列構成が合わないので作り直す。
@@ -313,8 +355,7 @@ CREATE TABLE timetable_entries (
     Database db,
     int oldVersion,
     int newVersion,
-  ) =>
-      _reset(db);
+  ) => _reset(db);
 
   static Future<void> _reset(Database db) async {
     for (final table in _tablesToDrop) {
