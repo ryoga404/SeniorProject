@@ -1,14 +1,18 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
 import 'database/app_database.dart';
 import 'features/auth/auth_session.dart';
+import 'features/auth/emailjs_config.dart';
+import 'features/auth/emailjs_otp_sender.dart';
 import 'features/auth/http_otp_sender.dart';
 import 'features/auth/login_screen.dart';
 import 'features/auth/otp.dart';
 import 'features/auth/smtp_otp_sender.dart';
 import 'features/auth/sqflite_auth_repository.dart';
+import 'features/auth/web_otp_sender.dart';
 import 'features/class_room/class_room_repository.dart';
 import 'features/class_room/local_file_service.dart';
 import 'features/class_room/sqflite_class_room_repository.dart';
@@ -37,13 +41,38 @@ const String _otpApiKey = String.fromEnvironment(
 /// `--dart-define=OTP_DEBUG=true` のときだけ、メールを送らずコードをコンソールに出す開発用にする。
 const bool _otpDebug = bool.fromEnvironment('OTP_DEBUG');
 
+/// Web（ブラウザ）で `OTP_ENDPOINT` を省略したときの、メール送信サーバーの送信URL。
+/// `server/send_otp_server.py` を既定の設定で起動した場合のアドレス。
+const String _defaultWebOtpEndpoint = 'http://127.0.0.1:8000/send-otp';
+
 /// 認証コードの送信役を決める。
 ///
 /// 以前は何も渡していなかったため、既定の開発用（コードをコンソールに出すだけ）になり、
 /// メールが一切送られなかった。通常は必ず実際にメールを送る。
 /// 送れなかったときは送ったふりをせず、ログイン画面に送信失敗として表示される。
+///
+/// - Linux など: 既定はアプリから Gmail（SMTP）へ直接送る。`OTP_ENDPOINT` を指定するとサーバー経由
+/// - Web: ブラウザは SMTP（生のTCP接続）を開けない。`emailjs_config.dart` に EmailJS の設定があれば
+///   サーバーなしで EmailJS 経由（[EmailJsOtpSender]）、無ければサーバー経由（[WebOtpSender]。
+///   `server/send_otp_server.py` を先に起動しておく）
+/// - `OTP_DEBUG=true`: どちらでもメールを送らず、コードをコンソールに出す開発用
 OtpSender _createOtpSender() {
   if (_otpDebug) return const DebugOtpSender();
+  if (kIsWeb) {
+    if (isEmailJsConfigured) {
+      return EmailJsOtpSender(
+        serviceId: kEmailJsServiceId,
+        templateId: kEmailJsTemplateId,
+        publicKey: kEmailJsPublicKey,
+      );
+    }
+    return WebOtpSender(
+      endpoint: Uri.parse(
+        _otpEndpoint.isNotEmpty ? _otpEndpoint : _defaultWebOtpEndpoint,
+      ),
+      apiKey: _otpApiKey,
+    );
+  }
   if (_otpEndpoint.isNotEmpty) {
     return HttpOtpSender(
       endpoint: Uri.parse(_otpEndpoint),
@@ -61,10 +90,12 @@ Future<void> main() async {
   AppDatabase.initializeFactory();
   final database = await AppDatabase.open();
   final classRepository = SqfliteClassRepository(database);
-  // クラスルームの連絡事項は DB、共有ファイルの中身は DB と同じ場所のフォルダに保存する
+  // クラスルームの連絡事項は DB、共有ファイルの中身は DB と同じ場所のフォルダに保存する。
+  // Web はフォルダを使えない（Directory を作るだけで例外になる）ので、中身も DB に保存する
   final classRoomRepository = SqfliteClassRoomRepository(
     database,
-    filesDirectory: Directory(await AppDatabase.filesDirectory()),
+    filesDirectory:
+        kIsWeb ? null : Directory(await AppDatabase.filesDirectory()),
   );
   // 科目は DB 接続が決まるまでメモリ上で動かす。時間割と同じインスタンスを共有し、
   // 科目機能に登録した科目だけを時間割に入れられるようにする

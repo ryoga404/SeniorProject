@@ -1,8 +1,7 @@
-import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
-import 'package:sqflite_common_ffi/sqflite_ffi.dart'
-    show databaseFactoryFfi, sqfliteFfiInit;
+
+import 'database_factory_init.dart';
 
 /// アプリのSQLiteデータベース（sqflite）。
 ///
@@ -222,23 +221,15 @@ CREATE TABLE timetable_entries (
     'courses',
   ];
 
-  /// Linux / Windows では標準の sqflite が動かないため、FFI 版に切り替える。
-  /// Android / iOS / macOS では何もしない。アプリ起動時（[open] の前）に1回呼ぶ。
-  static void initializeFactory() {
-    if (kIsWeb) return;
-    switch (defaultTargetPlatform) {
-      case TargetPlatform.linux:
-      case TargetPlatform.windows:
-        sqfliteFfiInit();
-        databaseFactory = databaseFactoryFfi;
-        break;
-      case TargetPlatform.android:
-      case TargetPlatform.iOS:
-      case TargetPlatform.macOS:
-      case TargetPlatform.fuchsia:
-        break;
-    }
-  }
+  /// 実行環境に合わせて sqflite を初期化する。アプリ起動時（[open] の前）に1回呼ぶ。
+  ///
+  /// - Linux / Windows: FFI 版に切り替える（標準の sqflite は動かない）
+  /// - Web: WebAssembly 版（データはブラウザ内に保存。初回は
+  ///   `dart run sqflite_common_ffi_web:setup` が必要）
+  /// - Android / iOS / macOS: 何もしない
+  ///
+  /// 実際の切り替えは database_factory_init.dart（条件付きエクスポート）を参照。
+  static void initializeFactory() => initializeDatabaseFactory();
 
   /// クラスルームの共有ファイルの中身を保存するフォルダのパス。DBファイルと同じ場所に置く。
   static Future<String> filesDirectory({DatabaseFactory? factory}) async {

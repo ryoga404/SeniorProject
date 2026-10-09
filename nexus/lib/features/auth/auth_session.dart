@@ -44,10 +44,10 @@ class AuthSession extends ChangeNotifier {
 
   /// 認証コードを発行して、選んだ送信先にメールで送る。失敗すると [AuthException]。
   ///
-  /// 登録のないアドレスでも、登録の有無が分からないよう何も送らずに成功として返す。
+  /// 登録のないアドレスは何も送らず [InvalidCredentialsException]（「ログインできません」）。
   Future<void> sendLoginCode(String email, EmailKind kind) async {
     final issued = await repository.issueLoginCode(email: email, kind: kind);
-    if (issued == null) return;
+    if (issued == null) throw const InvalidCredentialsException();
     try {
       await sender.send(to: issued.to, code: issued.code);
     } catch (e, stack) {

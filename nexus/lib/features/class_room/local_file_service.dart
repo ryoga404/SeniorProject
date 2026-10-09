@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 
 /// 端末のファイル選択ダイアログで選ばれたファイル。
 ///
@@ -40,22 +41,45 @@ abstract class LocalFileService {
 /// `file_picker` を使った実装。
 ///
 /// Linux では `zenity` か `kdialog` が必要（無いとダイアログが開かない）。
+///
+/// Web（ブラウザ）ではファイルのパスがない（`PlatformFile.path` に触ると例外になる）ので、
+/// 選んだ時点で中身をメモリに読み込んで渡す。保存はブラウザのダウンロードになる。
 class FilePickerLocalFileService implements LocalFileService {
   const FilePickerLocalFileService();
 
   @override
   Future<List<PickedLocalFile>> pickFiles() async {
-    final result = await FilePicker.platform.pickFiles(allowMultiple: true);
+    final result = await FilePicker.platform.pickFiles(
+      allowMultiple: true,
+      withData: kIsWeb,
+    );
     if (result == null) return const [];
-    return [
-      for (final file in result.files)
-        if (file.path != null)
+
+    final picked = <PickedLocalFile>[];
+    for (final file in result.files) {
+      if (kIsWeb) {
+        final bytes = file.bytes;
+        if (bytes == null) continue;
+        picked.add(
           PickedLocalFile(
             name: file.name,
             size: file.size,
-            readBytes: () => File(file.path!).readAsBytes(),
+            readBytes: () async => bytes,
           ),
-    ];
+        );
+      } else {
+        final path = file.path;
+        if (path == null) continue;
+        picked.add(
+          PickedLocalFile(
+            name: file.name,
+            size: file.size,
+            readBytes: () => File(path).readAsBytes(),
+          ),
+        );
+      }
+    }
+    return picked;
   }
 
   @override
@@ -65,6 +89,8 @@ class FilePickerLocalFileService implements LocalFileService {
       fileName: name,
       bytes: bytes,
     );
+    // ブラウザは bytes を渡すとダウンロードが始まる（保存先のパスは返らない）
+    if (kIsWeb) return true;
     if (path == null) return false;
     // モバイルは bytes を渡すだけで保存される。デスクトップは保存先のパスだけが返るので自分で書く
     if (!Platform.isAndroid && !Platform.isIOS) {

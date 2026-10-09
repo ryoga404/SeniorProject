@@ -65,7 +65,8 @@ DEMO_SMTP_PASSWORD = "icuj qyxe wlko tlsn"
 
 API_KEY = os.environ.get("OTP_API_KEY", DEMO_OTP_API_KEY)
 SMTP_HOST = os.environ.get("SMTP_HOST", "smtp.gmail.com")
-SMTP_PORT = int(os.environ.get("SMTP_PORT", "587"))
+# 既定は465（SSL直結）。Linux版アプリ（SmtpOtpSender）と同じ。587（STARTTLS）は、465で繋がらないときの予備
+SMTP_PORT = int(os.environ.get("SMTP_PORT", "465"))
 SMTP_USER = os.environ.get("SMTP_USER", DEMO_SMTP_USER)
 # Gmail のアプリパスワードは、表示上スペース区切り(例: abcd efgh ijkl mnop)。スペースは除く
 SMTP_PASSWORD = os.environ.get("SMTP_PASSWORD", DEMO_SMTP_PASSWORD).replace(" ", "")
@@ -73,6 +74,23 @@ MAIL_FROM = os.environ.get("MAIL_FROM", SMTP_USER)
 MAIL_FROM_NAME = os.environ.get("MAIL_FROM_NAME", "NEXUS")
 HOST = os.environ.get("HOST", "127.0.0.1")
 PORT = int(os.environ.get("PORT", "8000"))
+
+# 【デモ用】TLS証明書を検証するか。既定は検証しない（検証に失敗しても送る）。
+# Linux版アプリ（SmtpOtpSender の SMTP_STRICT_TLS）と同じ既定にしてある。学校・職場のネットワークや
+# セキュリティソフトがTLS通信を差し替えていると、検証に失敗して（CERTIFICATE_VERIFY_FAILED）
+# メールが送れなくなるため。本番では SMTP_STRICT_TLS=true にして検証を有効にすること。
+SMTP_STRICT_TLS = os.environ.get("SMTP_STRICT_TLS", "").strip().lower() in ("1", "true", "yes")
+
+# ブラウザ（Web版アプリ）からの呼び出しを許可する送信元（Origin）。
+# 既定は localhost / 127.0.0.1（任意のポート）だけ。ほかの送信元を許可するときは、
+# カンマ区切りで CORS_ALLOWED_ORIGINS に指定する（例: https://nexus.example.com）。
+# これはブラウザが守る仕組みで、curl などブラウザ以外の呼び出しは API キーで守る。
+LOCAL_ORIGIN_PATTERN = re.compile(r"^https?://(localhost|127\.0\.0\.1)(:[0-9]+)?$")
+EXTRA_ALLOWED_ORIGINS = {
+    origin.strip()
+    for origin in os.environ.get("CORS_ALLOWED_ORIGINS", "").split(",")
+    if origin.strip()
+}
 
 _last_sent: dict[str, float] = {}
 _last_sent_lock = threading.Lock()
@@ -92,17 +110,43 @@ def build_message(to: str, code: str) -> EmailMessage:
     return message
 
 
-def send_mail(message: EmailMessage) -> None:
+def make_ssl_context() -> ssl.SSLContext:
     context = ssl.create_default_context()
-    if SMTP_PORT == 465:
-        with smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, timeout=20, context=context) as smtp:
+    if not SMTP_STRICT_TLS:
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+    return context
+
+
+def send_via_port(message: EmailMessage, port: int) -> None:
+    context = make_ssl_context()
+    if port == 465:
+        with smtplib.SMTP_SSL(SMTP_HOST, port, timeout=20, context=context) as smtp:
             smtp.login(SMTP_USER, SMTP_PASSWORD)
             smtp.send_message(message)
         return
-    with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=20) as smtp:
+    with smtplib.SMTP(SMTP_HOST, port, timeout=20) as smtp:
         smtp.starttls(context=context)
         smtp.login(SMTP_USER, SMTP_PASSWORD)
         smtp.send_message(message)
+
+
+def send_mail(message: EmailMessage) -> None:
+    """設定したポートで送る。接続できなかったときだけ、もう一方のポート（465 / 587）を試す。
+
+    認証エラーや宛先の拒否は、ポートを変えても直らないので、そのまま呼び出し元に投げる。
+    """
+    ports = [SMTP_PORT] + [p for p in (465, 587) if p != SMTP_PORT]
+    last_error: Exception | None = None
+    for port in ports:
+        try:
+            send_via_port(message, port)
+            return
+        except (OSError, smtplib.SMTPConnectError, smtplib.SMTPServerDisconnected) as e:
+            log(f"ポート{port}でGmailに接続できませんでした: {type(e).__name__}: {e}")
+            last_error = e
+    assert last_error is not None
+    raise last_error
 
 
 def too_soon(to: str) -> bool:
@@ -119,16 +163,47 @@ def too_soon(to: str) -> bool:
     return False
 
 
+def forget_recent(to: str) -> None:
+    """送信に失敗した宛先の間隔制限を解除する（送れていないのに、すぐにやり直せないようにしない）。"""
+    with _last_sent_lock:
+        _last_sent.pop(to.lower(), None)
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "NexusOtp/1.0"
+
+    def _allowed_origin(self) -> str:
+        """リクエストの Origin が許可したものならその値、そうでなければ空文字。"""
+        origin = self.headers.get("Origin", "")
+        if origin and (LOCAL_ORIGIN_PATTERN.match(origin) or origin in EXTRA_ALLOWED_ORIGINS):
+            return origin
+        return ""
+
+    def _send_cors_headers(self) -> None:
+        origin = self._allowed_origin()
+        if not origin:
+            return
+        self.send_header("Access-Control-Allow-Origin", origin)
+        self.send_header("Vary", "Origin")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-API-Key")
+        self.send_header("Access-Control-Max-Age", "600")
 
     def _reply(self, status: HTTPStatus, body: dict) -> None:
         data = json.dumps(body, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
+        self._send_cors_headers()
         self.end_headers()
         self.wfile.write(data)
+
+    def do_OPTIONS(self) -> None:  # noqa: N802
+        # ブラウザが POST の前に送る確認（プリフライト）。許可しない Origin には CORS ヘッダーを付けない
+        self.send_response(HTTPStatus.NO_CONTENT)
+        self._send_cors_headers()
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def do_GET(self) -> None:  # noqa: N802
         if self.path == "/health":
@@ -174,11 +249,17 @@ class Handler(BaseHTTPRequestHandler):
             send_mail(build_message(to, code))
         except smtplib.SMTPAuthenticationError as e:
             log(f"SMTP認証に失敗しました（SMTP_USER / SMTP_PASSWORD を確認）: {e}")
+            forget_recent(to)
             self._reply(HTTPStatus.BAD_GATEWAY, {"error": "smtp authentication failed"})
             return
         except (smtplib.SMTPException, OSError) as e:
             log(f"メール送信に失敗しました: {type(e).__name__}: {e}")
-            self._reply(HTTPStatus.BAD_GATEWAY, {"error": "send failed"})
+            forget_recent(to)
+            # 原因の種類（例外の名前）だけ返す。Web版は画面に出せないので、ブラウザのコンソールで分かるように
+            self._reply(
+                HTTPStatus.BAD_GATEWAY,
+                {"error": "send failed", "reason": type(e).__name__},
+            )
             return
 
         log(f"認証コードを送信しました → {to}")  # コードそのものはログに残さない

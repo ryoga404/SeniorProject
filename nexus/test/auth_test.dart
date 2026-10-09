@@ -510,11 +510,21 @@ void main() {
       expect(session.currentUser?.displayName, '山田 太郎');
     });
 
-    test('登録のないアドレスには何も送らず、成功したように見せる', () async {
+    test('登録のないアドレスには何も送らず、「ログインできません」になる', () async {
       final sender = _CapturingSender();
       final session = AuthSession(InMemoryAuthRepository(), sender: sender);
 
-      await session.sendLoginCode('none@example.com', EmailKind.contact);
+      await expectLater(
+        session.loginDestinations('none@example.com'),
+        throwsA(isA<InvalidCredentialsException>()),
+      );
+      await expectLater(
+        session.sendLoginCode('none@example.com', EmailKind.contact),
+        throwsA(
+          isA<InvalidCredentialsException>()
+              .having((e) => e.message, 'message', 'ログインできません'),
+        ),
+      );
 
       expect(sender.sent, isEmpty);
     });
@@ -644,6 +654,20 @@ void main() {
 
       expect(find.text('時間割'), findsOneWidget);
       expect(find.textContaining('山田 太郎'), findsOneWidget);
+    });
+
+    testWidgets('登録のないメールアドレスでは「ログインできません」と出て、コード入力には進まない', (tester) async {
+      final repo = InMemoryAuthRepository();
+      await repo.createUser(creatorRole: UserRole.teacher, user: _student());
+      await pumpApp(tester, repo);
+
+      await tester.enterText(find.byKey(kLoginEmailKey), 'none@example.com');
+      await tester.tap(find.byKey(kLoginSubmitKey));
+      await tester.pumpAndSettle();
+
+      expect(find.text('ログインできません'), findsOneWidget);
+      expect(find.byKey(kLoginCodeKey), findsNothing);
+      expect(sender.sent, isEmpty);
     });
 
     testWidgets('認証コードが違うとエラーが出る', (tester) async {
