@@ -1,0 +1,160 @@
+import 'package:flutter/material.dart';
+
+import 'subject.dart';
+import 'subject_form_screen.dart';
+import 'subject_repository.dart';
+
+/// 授業科目の確認画面。編集・削除への入口も兼ねる。
+class SubjectDetailScreen extends StatefulWidget {
+  const SubjectDetailScreen({
+    super.key,
+    required this.repository,
+    required this.subjectId,
+  });
+
+  final SubjectRepository repository;
+  final String subjectId;
+
+  @override
+  State<SubjectDetailScreen> createState() => _SubjectDetailScreenState();
+}
+
+class _SubjectDetailScreenState extends State<SubjectDetailScreen> {
+  Subject? _subject;
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final subject = await widget.repository.findById(widget.subjectId);
+    if (!mounted) return;
+    setState(() {
+      _subject = subject;
+      _loading = false;
+    });
+  }
+
+  Future<void> _edit() async {
+    final subject = _subject;
+    if (subject == null) return;
+    await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => SubjectFormScreen(
+          repository: widget.repository,
+          initial: subject,
+        ),
+      ),
+    );
+    if (!mounted) return;
+    await _load();
+  }
+
+  Future<void> _delete() async {
+    final subject = _subject;
+    if (subject == null) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('授業科目の削除'),
+        content: Text('「${subject.name}」を削除しますか？\nこの操作は元に戻せません。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('キャンセル'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('削除する'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    try {
+      await widget.repository.delete(subject.id);
+    } on SubjectRepositoryException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(e.message)));
+      return;
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text('「${subject.name}」を削除しました')));
+    Navigator.of(context).pop();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final subject = _subject;
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('授業科目の確認'),
+        actions: [
+          if (subject != null) ...[
+            IconButton(
+              tooltip: '編集',
+              icon: const Icon(Icons.edit_outlined),
+              onPressed: _edit,
+            ),
+            IconButton(
+              tooltip: '削除',
+              icon: const Icon(Icons.delete_outline),
+              onPressed: _delete,
+            ),
+          ],
+        ],
+      ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : subject == null
+              ? const Center(child: Text('この科目は存在しません'))
+              : ListView(
+                  padding: const EdgeInsets.all(16),
+                  children: [
+                    _InfoRow(label: '科目ID', value: subject.id),
+                    _InfoRow(label: '科目名', value: subject.name),
+                    _InfoRow(label: '学科名', value: subject.department),
+                    _InfoRow(label: '学期', value: subject.term.label),
+                    _InfoRow(label: '学年', value: '${subject.grade}年'),
+                  ],
+                ),
+    );
+  }
+}
+
+class _InfoRow extends StatelessWidget {
+  const _InfoRow({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 88,
+            child: Text(
+              label,
+              style: theme.textTheme.bodyMedium
+                  ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+            ),
+          ),
+          Expanded(child: Text(value, style: theme.textTheme.bodyLarge)),
+        ],
+      ),
+    );
+  }
+}

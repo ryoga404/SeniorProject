@@ -1,0 +1,20 @@
+import 'subject.dart';
+
+/// 授業科目をCSV文字列に変換する（授業科目出力機能用）。
+///
+/// 1行目はヘッダー。カンマ・ダブルクォート・改行を含む値はRFC 4180に従ってエスケープする。
+String subjectsToCsv(Iterable<Subject> subjects) {
+  final rows = <List<String>>[
+    ['科目ID', '科目名', '学期', '学年', '学科名'],
+    for (final s in subjects)
+      [s.id, s.name, s.term.label, '${s.grade}', s.department],
+  ];
+  return rows.map((row) => row.map(_escape).join(',')).join('\r\n');
+}
+
+String _escape(String value) {
+  if (RegExp(r'[",\r\n]').hasMatch(value)) {
+    return '"${value.replaceAll('"', '""')}"';
+  }
+  return value;
+}
