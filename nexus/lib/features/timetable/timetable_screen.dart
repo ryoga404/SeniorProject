@@ -148,7 +148,7 @@ class _TimetableScreenState extends State<TimetableScreen>
   Future<void> _load() async {
     final classes = await widget.classRepository.search(const ClassQuery());
     final courses = await widget.classRepository.courses();
-    final all = await widget.repository.findAll();
+    final all = await _loadEntriesForPage(_weekPage);
     if (!mounted) return;
     setState(() {
       _allClasses = classes;
@@ -157,6 +157,33 @@ class _TimetableScreenState extends State<TimetableScreen>
         for (final e in all) (e.classId, timetableDateOnly(e.date), e.period): e,
       };
       _loading = false;
+      _syncTabs();
+    });
+  }
+
+  Future<List<TimetableEntry>> _loadEntriesForPage(int page) {
+    // 担当教員の関連クラス判定は全期間の授業を必要とするため、そこだけ従来どおり全件取得する。
+    if (_filtering && widget.viewer.teacherName != null) {
+      return widget.repository.findAll();
+    }
+    final monday = timetableDateOf(
+      _weekReference(page),
+      TimetableDay.monday,
+    );
+    final sunday = timetableDateOf(
+      _weekReference(page),
+      TimetableDay.sunday,
+    );
+    return widget.repository.findAll(from: monday, to: sunday);
+  }
+
+  Future<void> _loadWeekEntries(int page) async {
+    final entries = await _loadEntriesForPage(page);
+    if (!mounted || page != _weekPage) return;
+    setState(() {
+      _entries = {
+        for (final e in entries) (e.classId, timetableDateOnly(e.date), e.period): e,
+      };
       _syncTabs();
     });
   }
@@ -222,44 +249,6 @@ class _TimetableScreenState extends State<TimetableScreen>
     }
   }
 
-  /// 表示中の週に、前の週の授業をコピーする。既に授業があるマスは上書きしない。
-  Future<void> _copyPreviousWeek() async {
-    final classId = _selectedClassId;
-    if (classId == null) return;
-    final reference = _weekReference(_weekPage);
-
-    var copied = 0;
-    try {
-      for (final day in TimetableDay.values) {
-        final to = timetableDateOf(reference, day);
-        final from = DateTime(to.year, to.month, to.day - 7);
-        for (var period = 1; period <= kPeriodCount; period++) {
-          final source = _entries[(classId, from, period)];
-          if (source == null || _entries.containsKey((classId, to, period))) {
-            continue;
-          }
-          await widget.repository.save(source.withDate(to));
-          copied++;
-        }
-      }
-    } on TimetableRepositoryException catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(e.message)));
-      return;
-    }
-    if (!mounted) return;
-    await _load();
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          copied == 0 ? 'コピーできる授業がありませんでした' : '$copied件をコピーしました',
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final controller = _tabController;
@@ -272,7 +261,6 @@ class _TimetableScreenState extends State<TimetableScreen>
               children: [
                 if (widget.canEdit) _buildModeSwitch(),
                 if (!widget.viewer.isEveryone) _buildMineFilter(),
-                if (_editing && controller != null) _buildEditActions(),
                 if (controller != null)
                   TabBar(
                     controller: controller,
@@ -365,21 +353,6 @@ class _TimetableScreenState extends State<TimetableScreen>
     );
   }
 
-  /// 編集モードの操作。クラスの追加・削除は「クラス」機能で行うので、ここには出さない。
-  Widget _buildEditActions() {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 8),
-      child: Align(
-        alignment: Alignment.centerLeft,
-        child: TextButton.icon(
-          onPressed: _copyPreviousWeek,
-          icon: const Icon(Icons.content_copy_outlined),
-          label: const Text('前の週をコピー'),
-        ),
-      ),
-    );
-  }
-
   /// [page] 週目に表示する週の基準日（その週のどこかの日）
   DateTime _weekReference(int page) {
     final now = DateTime.now();
@@ -439,10 +412,14 @@ class _TimetableScreenState extends State<TimetableScreen>
     return PageView.builder(
       controller: _weekController,
       itemCount: _weekRange * 2 + 1,
-      onPageChanged: (page) => setState(() {
-        _weekPage = page;
-        _syncTabs();
-      }),
+      onPageChanged: (page) {
+        setState(() {
+          _weekPage = page;
+          _entries = const {};
+          _syncTabs();
+        });
+        _loadWeekEntries(page);
+      },
       itemBuilder: (context, page) {
         final classId = _selectedClassId;
         if (classId == null) return _buildEmpty();

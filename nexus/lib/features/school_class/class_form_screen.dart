@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../auth/user.dart';
 import 'class_repository.dart';
 import 'course.dart';
 import 'course_dialog.dart';
@@ -13,9 +14,16 @@ import 'school_class.dart';
 /// 学年は選んだ学科の修業年限までしか選べない。
 /// 保存に成功すると `true` を返して閉じる。
 class ClassFormScreen extends StatefulWidget {
-  const ClassFormScreen({super.key, required this.repository});
+  const ClassFormScreen({
+    super.key,
+    required this.repository,
+    this.createdBy,
+    this.creatorRole,
+  });
 
   final ClassRepository repository;
+  final String? createdBy;
+  final UserRole? creatorRole;
 
   @override
   State<ClassFormScreen> createState() => _ClassFormScreenState();
@@ -120,7 +128,11 @@ class _ClassFormScreenState extends State<ClassFormScreen> {
     });
 
     try {
-      await widget.repository.create(schoolClass);
+      await widget.repository.create(
+        schoolClass,
+        createdBy: widget.createdBy,
+        creatorRole: widget.creatorRole,
+      );
       if (!mounted) return;
       Navigator.of(context).pop(true);
     } on DuplicateClassException catch (e) {

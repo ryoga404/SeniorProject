@@ -1,4 +1,5 @@
 import 'dart:math';
+import 'dart:typed_data';
 
 import '../../util/HashingPassword.dart';
 import 'otp.dart';
@@ -360,7 +361,7 @@ abstract class AuthRepository {
     required String password,
   });
 
-  /// ユーザーを作る。作る人の役割 [creatorRole] が、作る役割より上でなければ
+  /// ユーザーを作る。作る人の役割 [creatorRole] が作れない役割（[UserRole.creatableRoles] に無いもの）は
   /// [UserPermissionDeniedException]。入力が正しくなければ [InvalidUserInputException]、
   /// メールや番号が重複していれば [DuplicateEmailException] / [DuplicateUserNumberException]
   Future<AppUser> createUser({
@@ -410,6 +411,19 @@ abstract class AuthRepository {
 
   /// 登録済みの学生を、学籍番号順で返す
   Future<List<AppUser>> students();
+
+  /// 本人の個人情報（ユーザー画面に出す）。ユーザーがいなければ [InvalidCredentialsException]
+  Future<UserProfile> profile(String userId);
+
+  /// ユーザーのアイコン画像（PNG）。設定していなければ null
+  Future<Uint8List?> userIcon(String userId);
+
+  /// ユーザーのアイコン画像を設定する（すでにあれば上書き）。画像は呼び出し側で縮小しておく。
+  /// 空の画像は [InvalidUserInputException]、ユーザーがいなければ [InvalidCredentialsException]
+  Future<void> setUserIcon(String userId, Uint8List image);
+
+  /// ユーザーのアイコン画像を消す（設定していなくても何も起きない）
+  Future<void> removeUserIcon(String userId);
 }
 
 /// メモリ上に保持するだけの実装（アプリ終了でデータは消える）
@@ -465,7 +479,10 @@ class InMemoryAuthRepository implements AuthRepository {
     }
     if (input.role != UserRole.admin &&
         _users.values.any(
-          (u) => u.user.role == input.role && u.user.number == number,
+          (u) =>
+              u.user.role.isStudent == input.role.isStudent &&
+              !u.user.role.isAdmin &&
+              u.user.number == number,
         )) {
       throw DuplicateUserNumberException(number);
     }
@@ -478,7 +495,24 @@ class InMemoryAuthRepository implements AuthRepository {
           : '${input.lastName.trim()} ${input.firstName.trim()}',
       number: input.role == UserRole.admin ? null : number,
     );
-    _users[user.id] = _StoredUser(user, passwordHashFor(input), emails);
+    _users[user.id] = _StoredUser(
+      user,
+      passwordHashFor(input),
+      emails,
+      UserProfile(
+        user: user,
+        lastName: input.lastName.trim(),
+        firstName: input.firstName.trim(),
+        lastNameKana: normalizeKana(input.lastNameKana),
+        firstNameKana: normalizeKana(input.firstNameKana),
+        gender: input.gender,
+        address: input.address.trim(),
+        birthDate: input.birthDate.trim(),
+        phone1: normalizePhone(input.phone1),
+        phone2: normalizePhone(input.phone2),
+        emails: emails,
+      ),
+    );
     return user;
   }
 
@@ -580,10 +614,42 @@ class InMemoryAuthRepository implements AuthRepository {
         .toList()
       ..sort((a, b) => (a.number ?? '').compareTo(b.number ?? ''));
   }
+
+  final Map<String, Uint8List> _icons = {};
+
+  @override
+  Future<UserProfile> profile(String userId) async {
+    final stored = _users[userId];
+    if (stored == null) throw const InvalidCredentialsException();
+    return stored.profile;
+  }
+
+  @override
+  Future<Uint8List?> userIcon(String userId) async {
+    final icon = _icons[userId];
+    return icon == null ? null : Uint8List.fromList(icon);
+  }
+
+  @override
+  Future<void> setUserIcon(String userId, Uint8List image) async {
+    if (image.isEmpty) {
+      throw const InvalidUserInputException('画像が空です');
+    }
+    if (!_users.containsKey(userId)) throw const InvalidCredentialsException();
+    _icons[userId] = Uint8List.fromList(image);
+  }
+
+  @override
+  Future<void> removeUserIcon(String userId) async {
+    _icons.remove(userId);
+  }
 }
 
 class _StoredUser {
-  _StoredUser(this.user, this.passwordHash, this.emails);
+  _StoredUser(this.user, this.passwordHash, this.emails, this.profile);
+
+  /// ユーザー画面に出す個人情報
+  final UserProfile profile;
 
   final AppUser user;
   final String passwordHash;

@@ -20,11 +20,30 @@ class SqfliteTimetableRepository implements TimetableRepository {
   static const String _table = 'timetable_entries';
 
   @override
-  Future<List<TimetableEntry>> findAll({String? classId}) async {
+  Future<List<TimetableEntry>> findAll({
+    String? classId,
+    DateTime? from,
+    DateTime? to,
+  }) async {
+    final where = <String>[];
+    final whereArgs = <Object?>[];
+    if (classId != null) {
+      where.add('class_id = ?');
+      whereArgs.add(classId);
+    }
+    if (from != null) {
+      where.add('date >= ?');
+      whereArgs.add(_dateKey(from));
+    }
+    if (to != null) {
+      where.add('date <= ?');
+      whereArgs.add(_dateKey(to));
+    }
+
     final rows = await _db.query(
       _table,
-      where: classId == null ? null : 'class_id = ?',
-      whereArgs: classId == null ? null : [classId],
+      where: where.isEmpty ? null : where.join(' AND '),
+      whereArgs: whereArgs.isEmpty ? null : whereArgs,
       orderBy: 'class_id ASC, date ASC, period ASC',
     );
     return [for (final row in rows) _fromRow(row)];

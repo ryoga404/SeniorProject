@@ -1,0 +1,259 @@
+import 'package:flutter/material.dart';
+
+import '../auth/user.dart';
+import 'records.dart';
+import 'records_repository.dart';
+
+class AcademicRecordsScreen extends StatefulWidget {
+  const AcademicRecordsScreen({
+    super.key,
+    required this.repository,
+    required this.user,
+  });
+
+  final AcademicRecordsRepository repository;
+  final AppUser user;
+
+  @override
+  State<AcademicRecordsScreen> createState() => _AcademicRecordsScreenState();
+}
+
+class _AcademicRecordsScreenState extends State<AcademicRecordsScreen>
+    with SingleTickerProviderStateMixin {
+  late final TabController _tabs = TabController(length: 2, vsync: this);
+  List<AttendanceRecord> _attendance = const [];
+  List<GradeRecord> _grades = const [];
+  bool _loading = true;
+  String? _error;
+
+  bool get _canEdit => widget.user.role != UserRole.student;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _tabs.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    try {
+      final attendance = await widget.repository.attendance(
+        userId: widget.user.id,
+        role: widget.user.role,
+      );
+      final grades = await widget.repository.grades(
+        userId: widget.user.id,
+        role: widget.user.role,
+      );
+      if (!mounted) return;
+      setState(() {
+        _attendance = attendance;
+        _grades = grades;
+        _loading = false;
+        _error = null;
+      });
+    } on RecordsPermissionException {
+      if (mounted) setState(() => _error = '閲覧権限がありません');
+    }
+  }
+
+  Future<void> _addAttendance() async {
+    final input = await _showRecordForm(isGrade: false);
+    if (input is! AttendanceRecord) return;
+    await widget.repository.saveAttendance(
+      record: input,
+      actorId: widget.user.id,
+      actorRole: widget.user.role,
+    );
+    if (mounted) await _load();
+  }
+
+  Future<void> _addGrade() async {
+    final input = await _showRecordForm(isGrade: true);
+    if (input is! GradeRecord) return;
+    await widget.repository.saveGrade(
+      record: input,
+      actorId: widget.user.id,
+      actorRole: widget.user.role,
+    );
+    if (mounted) await _load();
+  }
+
+  Future<Object?> _showRecordForm({required bool isGrade}) async {
+    final classId = TextEditingController();
+    final studentId = TextEditingController();
+    final subjectId = TextEditingController();
+    final period = TextEditingController(text: '1');
+    final score = TextEditingController(text: '0');
+    final note = TextEditingController();
+    var status = AttendanceStatus.present;
+    var term = kGradeTerms.first;
+    final result = await showDialog<Object?>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: Text(isGrade ? '成績を登録' : '出席を登録'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(controller: classId, decoration: const InputDecoration(labelText: 'クラスID')),
+                TextField(controller: studentId, decoration: const InputDecoration(labelText: '学生ユーザーID')),
+                TextField(controller: subjectId, decoration: const InputDecoration(labelText: '科目ID')),
+                if (isGrade)
+                  DropdownButton<String>(
+                    value: term,
+                    items: [for (final item in kGradeTerms) DropdownMenuItem(value: item, child: Text(item))],
+                    onChanged: (value) => setDialogState(() => term = value ?? term),
+                  )
+                else ...[
+                  TextField(controller: period, decoration: const InputDecoration(labelText: '時限'), keyboardType: TextInputType.number),
+                  DropdownButton<AttendanceStatus>(
+                    value: status,
+                    items: [for (final item in AttendanceStatus.values) DropdownMenuItem(value: item, child: Text(item.label))],
+                    onChanged: (value) => setDialogState(() => status = value ?? status),
+                  ),
+                ],
+                if (isGrade)
+                  TextField(controller: score, decoration: const InputDecoration(labelText: '点数（0〜100）'), keyboardType: TextInputType.number),
+                TextField(controller: note, decoration: const InputDecoration(labelText: '備考')),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context), child: const Text('キャンセル')),
+            FilledButton(
+              onPressed: () {
+                if (isGrade) {
+                  Navigator.pop(
+                    context,
+                    GradeRecord(
+                      id: 0,
+                      classId: classId.text.trim(),
+                      studentId: studentId.text.trim(),
+                      subjectId: subjectId.text.trim(),
+                      term: term,
+                      score: int.tryParse(score.text) ?? -1,
+                      recordedBy: widget.user.id,
+                      note: note.text.trim(),
+                    ),
+                  );
+                } else {
+                  Navigator.pop(
+                    context,
+                    AttendanceRecord(
+                      id: 0,
+                      classId: classId.text.trim(),
+                      studentId: studentId.text.trim(),
+                      date: DateTime.now(),
+                      subjectId: subjectId.text.trim(),
+                      period: int.tryParse(period.text) ?? 0,
+                      status: status,
+                      recordedBy: widget.user.id,
+                      note: note.text.trim(),
+                    ),
+                  );
+                }
+              },
+              child: const Text('登録'),
+            ),
+          ],
+        ),
+      ),
+    );
+    classId.dispose();
+    studentId.dispose();
+    subjectId.dispose();
+    period.dispose();
+    score.dispose();
+    note.dispose();
+    return result;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('出席・成績'),
+        bottom: TabBar(
+          controller: _tabs,
+          tabs: const [Tab(text: '出席'), Tab(text: '成績')],
+        ),
+      ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : _error != null
+              ? Center(child: Text(_error!))
+              : TabBarView(
+                  controller: _tabs,
+                  children: [_attendanceView(), _gradesView()],
+                ),
+    );
+  }
+
+  Widget _attendanceView() {
+    final bySubject = <String, Map<AttendanceStatus, int>>{};
+    for (final record in _attendance) {
+      final counts = bySubject.putIfAbsent(record.subjectId, () => {});
+      counts[record.status] = (counts[record.status] ?? 0) + 1;
+    }
+    return Stack(
+      children: [
+        ListView(
+          padding: const EdgeInsets.all(12),
+          children: [
+            if (!_canEdit)
+              const Padding(
+                padding: EdgeInsets.only(bottom: 8),
+                child: Text('自分の出席記録のみ表示しています'),
+              ),
+            for (final entry in bySubject.entries)
+              ListTile(
+                title: Text(entry.key),
+                subtitle: Text(
+                  [
+                    for (final status in AttendanceStatus.values)
+                      '${status.label}: ${entry.value[status] ?? 0}回',
+                  ].join('　'),
+                ),
+              ),
+          ],
+        ),
+        if (_canEdit) _addButton(_addAttendance),
+      ],
+    );
+  }
+
+  Widget _gradesView() => Stack(
+        children: [
+          ListView.builder(
+            padding: const EdgeInsets.all(12),
+            itemCount: _grades.length,
+            itemBuilder: (context, index) {
+              final record = _grades[index];
+              return ListTile(
+                title: Text('${record.subjectId} ・ ${record.term} ・ ${record.score}点'),
+                subtitle: Text(record.studentId),
+                trailing: Text(record.note),
+              );
+            },
+          ),
+          if (_canEdit) _addButton(_addGrade),
+        ],
+      );
+
+  Widget _addButton(VoidCallback onPressed) => Positioned(
+        right: 16,
+        bottom: 16,
+        child: FloatingActionButton.extended(
+          onPressed: onPressed,
+          icon: const Icon(Icons.add),
+          label: const Text('登録'),
+        ),
+      );
+}

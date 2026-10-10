@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../auth/user.dart';
 import 'class_form_screen.dart';
 import 'class_repository.dart';
 import 'course.dart';
@@ -15,9 +16,17 @@ class ClassListScreen extends StatefulWidget {
     super.key,
     required this.repository,
     this.roomBuilder,
+    this.searchOverride,
+    this.canCreate = true,
+    this.createdBy,
+    this.creatorRole,
   });
 
   final ClassRepository repository;
+  final Future<List<SchoolClass>> Function(ClassQuery query)? searchOverride;
+  final bool canCreate;
+  final String? createdBy;
+  final UserRole? creatorRole;
 
   /// クラスのクラスルーム画面を作る。省略するとタップしても何も開かない。
   /// 第3引数は学科名（分からなければ null）
@@ -57,7 +66,9 @@ class _ClassListScreenState extends State<ClassListScreen> {
     if (query.courseId != null && !courses.any((c) => c.id == query.courseId)) {
       query = query.withCourseId(null);
     }
-    final classes = await widget.repository.search(query);
+    final classes = widget.searchOverride == null
+      ? await widget.repository.search(query)
+      : await widget.searchOverride!(query);
 
     if (!mounted || requestId != _requestId) return;
     setState(() {
@@ -77,7 +88,11 @@ class _ClassListScreenState extends State<ClassListScreen> {
   Future<void> _create() async {
     await Navigator.of(context).push<bool>(
       MaterialPageRoute(
-        builder: (_) => ClassFormScreen(repository: widget.repository),
+        builder: (_) => ClassFormScreen(
+          repository: widget.repository,
+          createdBy: widget.createdBy,
+          creatorRole: widget.creatorRole,
+        ),
       ),
     );
     if (!mounted) return;
@@ -88,11 +103,13 @@ class _ClassListScreenState extends State<ClassListScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('クラス')),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _create,
-        icon: const Icon(Icons.add),
-        label: const Text('クラスを作成'),
-      ),
+      floatingActionButton: widget.canCreate
+          ? FloatingActionButton.extended(
+              onPressed: _create,
+              icon: const Icon(Icons.add),
+              label: const Text('クラスを作成'),
+            )
+          : null,
       body: Column(
         children: [
           _buildFilters(),

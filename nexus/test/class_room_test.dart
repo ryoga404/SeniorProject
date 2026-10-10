@@ -7,6 +7,7 @@ import 'package:nexus/features/class_room/class_room_files_screen.dart';
 import 'package:nexus/features/class_room/class_room_repository.dart';
 import 'package:nexus/features/class_room/class_room_screen.dart';
 import 'package:nexus/features/class_room/local_file_service.dart';
+import 'package:nexus/features/auth/user.dart';
 import 'package:nexus/features/school_class/class_repository.dart';
 import 'package:nexus/features/school_class/course.dart';
 import 'package:nexus/features/school_class/school_class.dart';
@@ -121,6 +122,169 @@ void main() {
         ),
         throwsA(isA<ClassRoomClassNotFoundException>()),
       );
+    });
+
+    test('投稿者本人だけが編集でき、上位ロールは投稿を削除できる', () async {
+      final repo = InMemoryClassRoomRepository(classRepository: _classes());
+      final post = await repo.addPost(
+        classId: 'IS1A',
+        authorId: 'student-1',
+        authorRole: UserRole.student,
+        author: '学生',
+        title: '元タイトル',
+        body: '元本文',
+      );
+
+      await repo.updatePost(
+        id: post.id,
+        actorId: 'student-1',
+        actorRole: UserRole.student,
+        title: '更新タイトル',
+        body: '更新本文',
+      );
+      await expectLater(
+        repo.updatePost(
+          id: post.id,
+          actorId: 'student-2',
+          actorRole: UserRole.student,
+          title: '不正な更新',
+          body: '本文',
+        ),
+        throwsA(isA<ClassRoomPermissionException>()),
+      );
+      await repo.deletePost(
+        post.id,
+        actorId: 'teacher-1',
+        actorRole: UserRole.teacher,
+      );
+      expect(await repo.posts('IS1A'), isEmpty);
+    });
+
+    test('投稿に返信を追加できる', () async {
+      final repo = InMemoryClassRoomRepository(classRepository: _classes());
+      final post = await repo.addPost(
+        classId: 'IS1A',
+        authorId: 'teacher-1',
+        authorRole: UserRole.teacher,
+        author: '教員',
+        title: '連絡',
+        body: '本文',
+      );
+      await repo.addReply(
+        postId: post.id,
+        authorId: 'student-1',
+        authorRole: UserRole.student,
+        author: '学生',
+        body: '確認しました',
+      );
+
+      final loaded = (await repo.posts('IS1A')).single;
+      expect(loaded.replies, hasLength(1));
+      expect(loaded.replies.single.body, '確認しました');
+    });
+
+    test('ファイルを名前で検索し、サイズ順に並べ替えられる', () async {
+      final repo = InMemoryClassRoomRepository(classRepository: _classes());
+      await repo.addFile(
+        classId: 'IS1A',
+        name: 'zeta.txt',
+        bytes: Uint8List.fromList([1, 2, 3]),
+        uploader: '学生',
+        uploaderId: 'student-1',
+        uploaderRole: UserRole.student,
+      );
+      await repo.addFile(
+        classId: 'IS1A',
+        name: 'alpha.pdf',
+        bytes: Uint8List.fromList([1]),
+        uploader: '学生',
+        uploaderId: 'student-1',
+        uploaderRole: UserRole.student,
+      );
+
+      final files = await repo.files(
+        'IS1A',
+        query: 'alpha',
+        sort: ClassFileSort.sizeAscending,
+      );
+      expect(files.map((file) => file.name), ['alpha.pdf']);
+    });
+
+    test('投稿の既読者とクラス所属人数を取得できる', () async {
+      final repo = InMemoryClassRoomRepository(classRepository: _classes());
+      final post = await repo.addPost(
+        classId: 'IS1A',
+        author: '教員',
+        title: '連絡',
+        body: '本文',
+      );
+      await repo.addMember(
+        classId: 'IS1A',
+        userId: 'student-1',
+        displayName: '山田 太郎',
+        role: UserRole.student,
+      );
+      await repo.addMember(
+        classId: 'IS1A',
+        userId: 'student-2',
+        displayName: '佐藤 花子',
+        role: UserRole.student,
+      );
+      await repo.markPostRead(
+        postId: post.id,
+        userId: 'student-1',
+        displayName: '山田 太郎',
+      );
+
+      final summary = await repo.readSummary(
+        postId: post.id,
+        classId: 'IS1A',
+      );
+      expect(summary.readers.map((reader) => reader.displayName), ['山田 太郎']);
+      expect(summary.memberCount, 2);
+    });
+
+    test('教員は作成・招待クラス、学生は招待クラスだけを取得できる', () async {
+      final classes = InMemoryClassRepository(
+        courses: [_course],
+        classes: [
+          const SchoolClass(
+            id: 'OWNED',
+            year: 2026,
+            courseId: 'IS',
+            grade: 1,
+            name: '所有クラス',
+            createdBy: 'teacher-1',
+          ),
+          const SchoolClass(
+            id: 'OTHER',
+            year: 2026,
+            courseId: 'IS',
+            grade: 1,
+            name: '招待対象',
+            createdBy: 'teacher-2',
+          ),
+        ],
+      );
+      final repo = InMemoryClassRoomRepository(classRepository: classes);
+      await repo.addMember(
+        classId: 'OTHER',
+        userId: 'student-1',
+        displayName: '学生',
+        role: UserRole.student,
+      );
+      final teacher = await repo.accessibleClasses(
+        query: const ClassQuery(),
+        userId: 'teacher-1',
+        role: UserRole.teacher,
+      );
+      final student = await repo.accessibleClasses(
+        query: const ClassQuery(),
+        userId: 'student-1',
+        role: UserRole.student,
+      );
+      expect(teacher.map((item) => item.id), ['OWNED']);
+      expect(student.map((item) => item.id), ['OTHER']);
     });
   });
 

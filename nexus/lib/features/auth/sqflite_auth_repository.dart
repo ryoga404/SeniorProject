@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:sqflite/sqflite.dart';
 
 import '../../util/HashingPassword.dart';
@@ -74,8 +76,8 @@ class SqfliteAuthRepository implements AuthRepository {
         if (same.isNotEmpty) throw DuplicateEmailException(e.address);
       }
 
-      if (input.role == UserRole.student || input.role == UserRole.teacher) {
-        final isStudent = input.role == UserRole.student;
+      if (!input.role.isAdmin) {
+        final isStudent = input.role.isStudent;
         final sameNumber = await txn.query(
           isStudent ? 'students' : 'teachers',
           columns: ['user_id'],
@@ -102,32 +104,29 @@ class SqfliteAuthRepository implements AuthRepository {
         });
       }
 
-      switch (input.role) {
-        case UserRole.admin:
-          break;
-        case UserRole.student:
-          await txn.insert('student_masters', {
-            'user_id': id,
-            ..._masterColumns(input, isStudent: true),
-          });
-          await txn.insert('students', {
-            'user_id': id,
-            'last_name': lastName,
-            'first_name': firstName,
-            'student_number': number,
-          });
-          break;
-        case UserRole.teacher:
-          await txn.insert('teacher_masters', {
-            'user_id': id,
-            ..._masterColumns(input, isStudent: false),
-          });
-          await txn.insert('teachers', {
-            'user_id': id,
-            'last_name': lastName,
-            'first_name': firstName,
-            'teacher_number': number,
-          });
+      if (input.role.isStudent) {
+        await txn.insert('student_masters', {
+          'user_id': id,
+          ..._masterColumns(input, isStudent: true),
+        });
+        await txn.insert('students', {
+          'user_id': id,
+          'last_name': lastName,
+          'first_name': firstName,
+          'student_number': number,
+        });
+      } else if (input.role.isTeacher) {
+        // 教員の職種は users.role で持つ（教員用のテーブルは職種を問わず共通）
+        await txn.insert('teacher_masters', {
+          'user_id': id,
+          ..._masterColumns(input, isStudent: false),
+        });
+        await txn.insert('teachers', {
+          'user_id': id,
+          'last_name': lastName,
+          'first_name': firstName,
+          'teacher_number': number,
+        });
       }
     });
 
@@ -357,6 +356,103 @@ ORDER BY s.student_number''');
     ];
   }
 
+  @override
+  Future<UserProfile> profile(String userId) async {
+    final rows = await _db.query(
+      'users',
+      where: 'user_id = ?',
+      whereArgs: [userId],
+      limit: 1,
+    );
+    if (rows.isEmpty) throw const InvalidCredentialsException();
+    final user = await _loadUser(rows.first);
+
+    final emailRows = await _db.query(
+      'user_emails',
+      where: 'user_id = ?',
+      whereArgs: [userId],
+      orderBy: 'rowid',
+    );
+    final emails = [
+      for (final row in emailRows)
+        UserEmail(
+          EmailKind.fromDbValue(row['kind']! as String),
+          row['email']! as String,
+        ),
+    ];
+
+    // 管理者は個人情報を持たない
+    if (user.role.isAdmin) return UserProfile(user: user, emails: emails);
+
+    final masters = await _db.query(
+      user.role.isStudent ? 'student_masters' : 'teacher_masters',
+      where: 'user_id = ?',
+      whereArgs: [userId],
+      limit: 1,
+    );
+    final m = masters.isEmpty ? const <String, Object?>{} : masters.first;
+    String text(String key) => (m[key] as String?) ?? '';
+    return UserProfile(
+      user: user,
+      lastName: text('last_name'),
+      firstName: text('first_name'),
+      lastNameKana: text('last_name_kana'),
+      firstNameKana: text('first_name_kana'),
+      gender: text('gender'),
+      address: text('address'),
+      birthDate: text('birth_date'),
+      phone1: text('phone1'),
+      phone2: text('phone2'),
+      emails: emails,
+    );
+  }
+
+  @override
+  Future<Uint8List?> userIcon(String userId) async {
+    final rows = await _db.query(
+      'user_icons',
+      columns: ['image'],
+      where: 'user_id = ?',
+      whereArgs: [userId],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    final value = rows.first['image'];
+    if (value is Uint8List) return value;
+    if (value is List<int>) return Uint8List.fromList(value);
+    return null;
+  }
+
+  @override
+  Future<void> setUserIcon(String userId, Uint8List image) async {
+    if (image.isEmpty) {
+      throw const InvalidUserInputException('画像が空です');
+    }
+    final user = await _db.query(
+      'users',
+      columns: ['user_id'],
+      where: 'user_id = ?',
+      whereArgs: [userId],
+      limit: 1,
+    );
+    if (user.isEmpty) throw const InvalidCredentialsException();
+    await _db.insert(
+      'user_icons',
+      {
+        'user_id': userId,
+        'image': image,
+        'updated_at': _now().toIso8601String(),
+      },
+      // 1人1枚。設定済みなら入れ替える
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  @override
+  Future<void> removeUserIcon(String userId) async {
+    await _db.delete('user_icons', where: 'user_id = ?', whereArgs: [userId]);
+  }
+
   /// 個人情報マスタ（student_masters / teacher_masters）に入れる列。
   ///
   /// ふりがなはひらがなにそろえ、電話番号はハイフンを除く。生年月日は8桁（例: 20050401）のまま保存する。
@@ -388,39 +484,24 @@ ORDER BY s.student_number''');
     final email = row['email']! as String;
     final role = UserRole.fromDbValue(row['role']! as String);
 
-    switch (role) {
-      case UserRole.admin:
-        return AppUser(id: id, email: email, role: role, displayName: email);
-      case UserRole.student:
-        final rows = await _db.query(
-          'students',
-          where: 'user_id = ?',
-          whereArgs: [id],
-          limit: 1,
-        );
-        if (rows.isEmpty) throw const InvalidCredentialsException();
-        return AppUser(
-          id: id,
-          email: email,
-          role: role,
-          displayName: '${rows.first['last_name']} ${rows.first['first_name']}',
-          number: rows.first['student_number']! as String,
-        );
-      case UserRole.teacher:
-        final rows = await _db.query(
-          'teachers',
-          where: 'user_id = ?',
-          whereArgs: [id],
-          limit: 1,
-        );
-        if (rows.isEmpty) throw const InvalidCredentialsException();
-        return AppUser(
-          id: id,
-          email: email,
-          role: role,
-          displayName: '${rows.first['last_name']} ${rows.first['first_name']}',
-          number: rows.first['teacher_number']! as String,
-        );
+    if (role.isAdmin) {
+      return AppUser(id: id, email: email, role: role, displayName: email);
     }
+    final table = role.isStudent ? 'students' : 'teachers';
+    final rows = await _db.query(
+      table,
+      where: 'user_id = ?',
+      whereArgs: [id],
+      limit: 1,
+    );
+    if (rows.isEmpty) throw const InvalidCredentialsException();
+    return AppUser(
+      id: id,
+      email: email,
+      role: role,
+      displayName: '${rows.first['last_name']} ${rows.first['first_name']}',
+      number: rows.first[role.isStudent ? 'student_number' : 'teacher_number']!
+          as String,
+    );
   }
 }

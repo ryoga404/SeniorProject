@@ -1,10 +1,16 @@
 import 'package:flutter/material.dart';
 
 import 'features/auth/auth_session.dart';
+import 'features/auth/image_picker_service.dart';
 import 'features/auth/user.dart';
+import 'features/auth/user_avatar.dart';
 import 'features/auth/user_create_screen.dart';
+import 'features/auth/user_profile_screen.dart';
 import 'features/application/application_repository.dart';
 import 'features/application/application_screen.dart';
+import 'features/records/records_repository.dart';
+import 'features/records/records_screen.dart';
+import 'features/records/attendance_screen.dart';
 import 'features/class_room/class_room.dart';
 import 'features/class_room/class_room_repository.dart';
 import 'features/class_room/class_room_screen.dart';
@@ -32,7 +38,9 @@ class HomeScreen extends StatefulWidget {
     required this.classRepository,
     required this.classRoomRepository,
     this.applicationRepository,
+    this.academicRecordsRepository,
     this.localFileService = const FilePickerLocalFileService(),
+    this.imagePicker = const FilePickerImagePicker(),
     this.canEditTimetable = true,
     this.timetableViewer = const TimetableViewer.everyone(),
     this.featureSettings,
@@ -46,9 +54,13 @@ class HomeScreen extends StatefulWidget {
   /// クラスルーム（掲示板・ファイル）の保存先
   final ClassRoomRepository classRoomRepository;
   final ApplicationRepository? applicationRepository;
+  final AcademicRecordsRepository? academicRecordsRepository;
 
   /// クラスルームのファイルを選んでアップロード・保存する端末側の窓口
   final LocalFileService localFileService;
+
+  /// ユーザー画面でアイコンにする画像を選ぶ端末側の窓口
+  final ImagePickerService imagePicker;
 
   /// 時間割の登録・編集を許可するか（ユーザロール対応までは全員 true）
   final bool canEditTimetable;
@@ -97,14 +109,29 @@ class _HomeScreenState extends State<HomeScreen> {
       case AppFeature.subject:
         return SubjectListScreen(repository: widget.subjectRepository);
       case AppFeature.schoolClass:
+        final user = widget.session?.currentUser;
         return ClassListScreen(
           repository: widget.classRepository,
+          searchOverride: user == null
+              ? null
+              : (query) => widget.classRoomRepository.accessibleClasses(
+                    query: query,
+                    userId: user.id,
+                    role: user.role,
+                  ),
+          canCreate: user == null || user.role.isTeacher,
+          createdBy: user?.id,
+          creatorRole: user?.role,
           // クラスをタップするとそのクラスのクラスルームを開く
           roomBuilder: (context, schoolClass, courseName) => ClassRoomScreen(
             schoolClass: schoolClass,
             courseName: courseName,
             repository: widget.classRoomRepository,
             fileService: widget.localFileService,
+            authRepository: widget.session?.repository,
+            iconCache: widget.session?.icons,
+            actorId: widget.session?.currentUser?.id,
+            actorRole: widget.session?.currentUser?.role,
             authorName:
                 widget.session?.currentUser?.displayName ?? kSystemUserName,
             // 時間割は、すでにある時間割画面をそのクラスのタブで開く
@@ -130,6 +157,22 @@ class _HomeScreenState extends State<HomeScreen> {
           repository: widget.applicationRepository!,
           session: widget.session!,
         );
+      case AppFeature.academicRecords:
+        final user = widget.session?.currentUser;
+        final repository = widget.academicRecordsRepository;
+        if (user == null || repository == null) {
+          return const Scaffold(body: Center(child: Text('ログインが必要です')));
+        }
+        if (user.role != UserRole.student) {
+          return AttendanceManagementScreen(
+            records: repository,
+            classRooms: widget.classRoomRepository,
+            subjects: widget.subjectRepository,
+            timetable: widget.timetableRepository,
+            user: user,
+          );
+        }
+        return AcademicRecordsScreen(repository: repository, user: user);
     }
   }
 
@@ -141,6 +184,22 @@ class _HomeScreenState extends State<HomeScreen> {
   void _openSettings() {
     Navigator.of(context).push<void>(
       MaterialPageRoute(builder: (_) => SettingsScreen(settings: _settings)),
+    );
+  }
+
+  /// ユーザー画面（自分の情報・ロールの確認とアイコンの設定）を開く
+  void _openProfile(AppUser user) {
+    final session = widget.session;
+    if (session == null) return;
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => UserProfileScreen(
+          user: user,
+          repository: session.repository,
+          icons: session.icons,
+          imagePicker: widget.imagePicker,
+        ),
+      ),
     );
   }
 
@@ -185,12 +244,24 @@ class _HomeScreenState extends State<HomeScreen> {
         title: const Text('NEXUS'),
         actions: [
           if (user != null)
-            Center(
+            InkWell(
+              onTap: () => _openProfile(user),
               child: Padding(
-                padding: const EdgeInsets.only(right: 16),
-                child: Text(
-                  '${user.displayName}（${user.role.label}）',
-                  style: Theme.of(context).textTheme.bodyMedium,
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Row(
+                  children: [
+                    UserAvatar(
+                      userId: user.id,
+                      name: user.displayName,
+                      cache: widget.session?.icons,
+                      radius: 14,
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      '${user.displayName}（${user.role.label}）',
+                      style: Theme.of(context).textTheme.bodyMedium,
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -234,6 +305,12 @@ class _HomeScreenState extends State<HomeScreen> {
               icon: Icons.person_add_alt_outlined,
               label: 'ユーザー作成',
               onTap: () => _openUserCreate(user),
+            ),
+          if (user != null)
+            _HomeTab(
+              icon: Icons.account_circle_outlined,
+              label: 'ユーザー',
+              onTap: () => _openProfile(user),
             ),
           _HomeTab(
             icon: Icons.settings_outlined,

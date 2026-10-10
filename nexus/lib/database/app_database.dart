@@ -31,8 +31,45 @@ class AppDatabase {
   ///    既存データは残し、既存ユーザーのメールアドレスは user_emails に移す
   /// 8: 学生の各種申請と教師の承認・却下を追加
   /// 9: 教室使用申請と利用可能教室を追加
-  static const int version = 9;
+  /// 10: クラスルームに投稿者ID・返信(class_post_replies)を追加
+  /// 11: クラスルームの投稿・返信・ファイルに投稿者の役割(author_role / uploader_role)を追加
+  /// 12: クラスのメンバー(class_members)と既読(class_post_reads)を追加
+  /// 13: classes に作成者(created_by)を追加
+  /// 14: 出席(attendance_records)と成績(grade_records)を追加
+  /// 15: 教員を職種ごとの役割に分ける(上位/通常/就職/事務/広報)。
+  ///     users.role の制約(CHECK)を広げるため users を作り直す。データは残し、既存の `teacher` は「教員（通常）」のまま
+  /// 16: ユーザーのアイコン画像(user_icons)を追加。既存データは残してテーブルを足すだけ
+  static const int version = 16;
   static const String fileName = 'nexus.db';
+
+  /// users.role に保存できる値(`UserRole.dbValue` と同じ)。役割を足すときはここと `UserRole` を同時に変え、
+  /// [version] を上げて [_migrateUsersTable] のように users を作り直す
+  static const String _roleValues =
+      "'admin', 'teacher_senior', 'teacher', 'teacher_career', "
+      "'teacher_clerk', 'teacher_publicity', 'student'";
+
+  /// ユーザーのアイコン画像（version 16 で追加。新規作成と 15 → 16 の移行で共用）。
+  ///
+  /// 画像は端末のローカルDB（このファイル）にそのまま保存する。Linux ではDBファイル、Web ではブラウザ内の
+  /// DB に入るので、アプリを再起動しても残る。アプリ側で 256×256 の PNG に縮小してから入れる。
+  static const List<String> _iconSchema = [
+    '''
+CREATE TABLE user_icons (
+  user_id    TEXT PRIMARY KEY REFERENCES users (user_id) ON DELETE CASCADE,
+  image      BLOB NOT NULL,
+  updated_at TEXT NOT NULL
+)''',
+  ];
+
+  /// users テーブルの定義。新規作成と、version 15 への移行（作り直し）で共用
+  static const String _usersTableSql = '''
+CREATE TABLE users (
+  user_id       TEXT PRIMARY KEY,
+  email         TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  password_hash TEXT NOT NULL,
+  role          TEXT NOT NULL CHECK (role IN ($_roleValues)),
+  created_at    TEXT NOT NULL
+)''';
 
   /// ユーザー関連のテーブル・索引（version 6 で追加。新規作成と 5 → 6 の移行で共用）。
   ///
@@ -49,14 +86,7 @@ class AppDatabase {
   /// 管理者は個人情報を持たない（users のみ）。
   /// 学籍（enroll）・所属（belong）などの学生の在籍まわりは、学生側の機能を作るときに追加する。
   static const List<String> _userSchema = [
-    '''
-CREATE TABLE users (
-  user_id       TEXT PRIMARY KEY,
-  email         TEXT NOT NULL UNIQUE COLLATE NOCASE,
-  password_hash TEXT NOT NULL,
-  role          TEXT NOT NULL CHECK (role IN ('admin', 'teacher', 'student')),
-  created_at    TEXT NOT NULL
-)''',
+    _usersTableSql,
     '''
 CREATE TABLE student_masters (
   user_id         TEXT PRIMARY KEY REFERENCES users (user_id),
@@ -178,6 +208,8 @@ CREATE TABLE applications (
 CREATE TABLE class_posts (
   post_id    INTEGER PRIMARY KEY AUTOINCREMENT,
   class_id   TEXT NOT NULL REFERENCES classes (class_id),
+  author_id  TEXT NOT NULL DEFAULT '',
+  author_role TEXT NOT NULL DEFAULT 'student',
   author     TEXT NOT NULL,
   title      TEXT NOT NULL DEFAULT '',
   body       TEXT NOT NULL,
@@ -185,15 +217,77 @@ CREATE TABLE class_posts (
 )''',
     'CREATE INDEX idx_class_posts_class ON class_posts (class_id, created_at)',
     '''
+CREATE TABLE class_post_replies (
+  reply_id   INTEGER PRIMARY KEY AUTOINCREMENT,
+  post_id    INTEGER NOT NULL REFERENCES class_posts (post_id) ON DELETE CASCADE,
+  author_id  TEXT NOT NULL DEFAULT '',
+  author_role TEXT NOT NULL DEFAULT 'student',
+  author     TEXT NOT NULL,
+  body       TEXT NOT NULL,
+  created_at TEXT NOT NULL
+)''',
+    'CREATE INDEX idx_class_post_replies_post ON class_post_replies (post_id, created_at)',
+    '''
 CREATE TABLE class_files (
   file_id     INTEGER PRIMARY KEY AUTOINCREMENT,
   class_id    TEXT NOT NULL REFERENCES classes (class_id),
+  uploader_id TEXT NOT NULL DEFAULT '',
+  uploader_role TEXT NOT NULL DEFAULT 'student',
   name        TEXT NOT NULL,
   size        INTEGER NOT NULL CHECK (size >= 0),
   uploader    TEXT NOT NULL,
   uploaded_at TEXT NOT NULL
 )''',
     'CREATE INDEX idx_class_files_class ON class_files (class_id, uploaded_at)',
+  ];
+
+  static const List<String> _roomMembershipSchema = [
+    '''
+CREATE TABLE class_members (
+  class_id  TEXT NOT NULL REFERENCES classes (class_id) ON DELETE CASCADE,
+  user_id   TEXT NOT NULL REFERENCES users (user_id) ON DELETE CASCADE,
+  added_at  TEXT NOT NULL,
+  PRIMARY KEY (class_id, user_id)
+)''',
+    'CREATE INDEX idx_class_members_user ON class_members (user_id)',
+    '''
+CREATE TABLE class_post_reads (
+  post_id   INTEGER NOT NULL REFERENCES class_posts (post_id) ON DELETE CASCADE,
+  user_id   TEXT NOT NULL REFERENCES users (user_id) ON DELETE CASCADE,
+  read_at   TEXT NOT NULL,
+  PRIMARY KEY (post_id, user_id)
+)''',
+    'CREATE INDEX idx_class_post_reads_post ON class_post_reads (post_id, read_at)',
+  ];
+
+  static const List<String> _recordsSchema = [
+    '''
+CREATE TABLE attendance_records (
+  attendance_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  class_id      TEXT NOT NULL REFERENCES classes (class_id),
+  student_id    TEXT NOT NULL REFERENCES users (user_id),
+  date          TEXT NOT NULL,
+  subject_id    TEXT NOT NULL,
+  period        INTEGER NOT NULL CHECK (period >= 0),
+  status        TEXT NOT NULL,
+  note          TEXT NOT NULL DEFAULT '',
+  recorded_by   TEXT NOT NULL REFERENCES users (user_id),
+  UNIQUE (class_id, student_id, date, subject_id, period)
+)''',
+    'CREATE INDEX idx_attendance_student ON attendance_records (student_id, date)',
+    '''
+CREATE TABLE grade_records (
+  grade_id   INTEGER PRIMARY KEY AUTOINCREMENT,
+  class_id   TEXT NOT NULL REFERENCES classes (class_id),
+  student_id TEXT NOT NULL REFERENCES users (user_id),
+  subject_id TEXT NOT NULL,
+  term       TEXT NOT NULL,
+  score      INTEGER NOT NULL CHECK (score >= 0 AND score <= 100),
+  note       TEXT NOT NULL DEFAULT '',
+  recorded_by TEXT NOT NULL REFERENCES users (user_id),
+  UNIQUE (class_id, student_id, subject_id, term)
+)''',
+    'CREATE INDEX idx_grades_student ON grade_records (student_id, subject_id, term)',
   ];
 
   /// このバージョンで作るテーブル・索引
@@ -211,6 +305,7 @@ CREATE TABLE classes (
   course_id   TEXT NOT NULL REFERENCES courses (course_id),
   grade       INTEGER NOT NULL CHECK (grade >= 1),
   name        TEXT NOT NULL,
+  created_by  TEXT,
   UNIQUE (school_year, course_id, grade, name)
 )''',
     'CREATE INDEX idx_classes_course ON classes (course_id)',
@@ -229,12 +324,16 @@ CREATE TABLE timetable_entries (
 )''',
     'CREATE INDEX idx_timetable_entries_date ON timetable_entries (date)',
     ..._roomSchema,
+    ..._roomMembershipSchema,
     ..._userSchema,
+    ..._iconSchema,
     ..._applicationSchema,
+    ..._recordsSchema,
   ];
 
   /// テーブルを作り直すときに消す順番（外部キーの子 → 親）
   static const List<String> _tablesToDrop = [
+    'user_icons',
     'applications',
     'application_classrooms',
     'user_emails',
@@ -246,8 +345,13 @@ CREATE TABLE timetable_entries (
     'teachers',
     'teacher_masters',
     'users',
+    'class_post_replies',
+    'class_post_reads',
+    'class_members',
     'class_files',
     'class_posts',
+    'grade_records',
+    'attendance_records',
     'timetable_entries',
     'classes',
     'courses',
@@ -281,6 +385,7 @@ CREATE TABLE timetable_entries (
       options: OpenDatabaseOptions(
         version: version,
         onConfigure: _onConfigure,
+        onOpen: _onOpen,
         onCreate: _onCreate,
         onUpgrade: _onUpgrade,
         onDowngrade: _onDowngrade,
@@ -288,8 +393,14 @@ CREATE TABLE timetable_entries (
     );
   }
 
-  /// 外部キー制約（クラスの学科ID → 学科、時間割のクラスID → クラス）を有効にする。SQLiteは既定で無効。
+  /// マイグレーション中は外部キー制約を無効にする。外部キーが参照しているテーブル(users)を作り直すのに必要。
+  /// トランザクションの中では切り替えられないので、開く前のここで無効にし、できあがったあとの
+  /// [_onOpen] で有効に戻す。
   static Future<void> _onConfigure(Database db) =>
+      db.execute('PRAGMA foreign_keys = OFF');
+
+  /// 外部キー制約（クラスの学科ID → 学科、時間割のクラスID → クラスなど）を有効にする。SQLiteは既定で無効。
+  static Future<void> _onOpen(Database db) =>
       db.execute('PRAGMA foreign_keys = ON');
 
   static Future<void> _onCreate(Database db, int version) async {
@@ -348,6 +459,77 @@ CREATE TABLE timetable_entries (
         }
       }
     }
+    if (oldVersion >= 4 && oldVersion < 10) {
+      await db.execute(
+        "ALTER TABLE class_posts ADD COLUMN author_id TEXT NOT NULL DEFAULT ''",
+      );
+      await db.execute(
+        "ALTER TABLE class_files ADD COLUMN uploader_id TEXT NOT NULL DEFAULT ''",
+      );
+      await db.execute('''
+CREATE TABLE class_post_replies (
+  reply_id   INTEGER PRIMARY KEY AUTOINCREMENT,
+  post_id    INTEGER NOT NULL REFERENCES class_posts (post_id) ON DELETE CASCADE,
+  author_id  TEXT NOT NULL DEFAULT '',
+  author     TEXT NOT NULL,
+  body       TEXT NOT NULL,
+  created_at TEXT NOT NULL
+)''');
+      await db.execute(
+        'CREATE INDEX idx_class_post_replies_post ON class_post_replies (post_id, created_at)',
+      );
+    }
+    if (oldVersion >= 4 && oldVersion < 11) {
+      await db.execute(
+        "ALTER TABLE class_posts ADD COLUMN author_role TEXT NOT NULL DEFAULT 'student'",
+      );
+      await db.execute(
+        "ALTER TABLE class_files ADD COLUMN uploader_role TEXT NOT NULL DEFAULT 'student'",
+      );
+      await db.execute(
+        "ALTER TABLE class_post_replies ADD COLUMN author_role TEXT NOT NULL DEFAULT 'student'",
+      );
+    }
+    if (oldVersion < 12) {
+      for (final statement in _roomMembershipSchema) {
+        await db.execute(statement);
+      }
+    }
+    if (oldVersion < 13) {
+      await db.execute(
+        'ALTER TABLE classes ADD COLUMN created_by TEXT',
+      );
+    }
+    if (oldVersion < 14) {
+      for (final statement in _recordsSchema) {
+        await db.execute(statement);
+      }
+    }
+    // version 6 未満からの場合は上で最新の users を作っているので作り直さない
+    if (oldVersion >= 6 && oldVersion < 15) {
+      await _migrateUsersTable(db);
+    }
+    if (oldVersion < 16) {
+      for (final statement in _iconSchema) {
+        await db.execute(statement);
+      }
+    }
+  }
+
+  /// users を作り直して、users.role の許可値を広げる（SQLite は CHECK 制約を後から変えられない）。
+  ///
+  /// 既存の行はそのまま写す。他のテーブルの外部キーはテーブル名 `users` を参照しているので、
+  /// 同じ名前に戻せばそのままつながる（外部キー無効の状態で実行すること。[_onConfigure] 参照）。
+  static Future<void> _migrateUsersTable(Database db) async {
+    await db.execute(
+      _usersTableSql.replaceFirst('CREATE TABLE users ', 'CREATE TABLE users_new '),
+    );
+    await db.execute(
+      'INSERT INTO users_new (user_id, email, password_hash, role, created_at) '
+      'SELECT user_id, email, password_hash, role, created_at FROM users',
+    );
+    await db.execute('DROP TABLE users');
+    await db.execute('ALTER TABLE users_new RENAME TO users');
   }
 
   /// 古いビルドに戻した場合も、列構成が合わないので作り直す。
