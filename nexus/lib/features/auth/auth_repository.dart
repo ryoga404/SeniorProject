@@ -412,6 +412,10 @@ abstract class AuthRepository {
   /// 登録済みの学生を、学籍番号順で返す
   Future<List<AppUser>> students();
 
+  /// 登録済みの全ユーザーを返す（管理者・教員・学生）。
+  /// 主に管理者によるユーザー管理・一覧表示で使用する。
+  Future<List<AppUser>> allUsers();
+
   /// 本人の個人情報（ユーザー画面に出す）。ユーザーがいなければ [InvalidCredentialsException]
   Future<UserProfile> profile(String userId);
 
@@ -613,6 +617,16 @@ class InMemoryAuthRepository implements AuthRepository {
         .where((u) => u.role == UserRole.student)
         .toList()
       ..sort((a, b) => (a.number ?? '').compareTo(b.number ?? ''));
+  }
+
+  @override
+  Future<List<AppUser>> allUsers() async {
+    return _users.values.map((u) => u.user).toList()
+      ..sort((a, b) {
+        final roleCmp = b.role.level.compareTo(a.role.level);
+        if (roleCmp != 0) return roleCmp;
+        return (a.number ?? a.displayName).compareTo(b.number ?? b.displayName);
+      });
   }
 
   final Map<String, Uint8List> _icons = {};

@@ -357,6 +357,63 @@ ORDER BY s.student_number''');
   }
 
   @override
+  Future<List<AppUser>> allUsers() async {
+    final rows = await _db.rawQuery('''
+SELECT
+  u.user_id,
+  u.email,
+  u.role,
+  s.last_name AS s_last,
+  s.first_name AS s_first,
+  s.student_number,
+  t.last_name AS t_last,
+  t.first_name AS t_first,
+  t.teacher_number
+FROM users u
+LEFT JOIN students s ON s.user_id = u.user_id
+LEFT JOIN teachers t ON t.user_id = u.user_id
+ORDER BY u.created_at ASC''');
+
+    final list = <AppUser>[];
+    for (final row in rows) {
+      final role = UserRole.fromDbValue(row['role']! as String);
+      final email = row['email']! as String;
+      final id = row['user_id']! as String;
+      if (role.isAdmin) {
+        list.add(AppUser(id: id, email: email, role: role, displayName: email));
+      } else if (role.isStudent) {
+        final last = row['s_last'] as String? ?? '';
+        final first = row['s_first'] as String? ?? '';
+        final num = row['student_number'] as String?;
+        list.add(AppUser(
+          id: id,
+          email: email,
+          role: role,
+          displayName: '$last $first'.trim(),
+          number: num,
+        ));
+      } else {
+        final last = row['t_last'] as String? ?? '';
+        final first = row['t_first'] as String? ?? '';
+        final num = row['teacher_number'] as String?;
+        list.add(AppUser(
+          id: id,
+          email: email,
+          role: role,
+          displayName: '$last $first'.trim(),
+          number: num,
+        ));
+      }
+    }
+    list.sort((a, b) {
+      final roleCmp = b.role.level.compareTo(a.role.level);
+      if (roleCmp != 0) return roleCmp;
+      return (a.number ?? a.displayName).compareTo(b.number ?? b.displayName);
+    });
+    return list;
+  }
+
+  @override
   Future<UserProfile> profile(String userId) async {
     final rows = await _db.query(
       'users',
