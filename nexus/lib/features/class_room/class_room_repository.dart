@@ -199,8 +199,8 @@ abstract class ClassRoomRepository {
   /// クラスの共有ファイルを、新しい順で返す
   Future<List<ClassFile>> files(
     String classId, {
-    String query,
-    ClassFileSort sort,
+    String query = '',
+    ClassFileSort sort = ClassFileSort.newest,
   });
 
   /// ファイルをアップロードする。入力が正しくなければ [InvalidClassRoomInputException]、
