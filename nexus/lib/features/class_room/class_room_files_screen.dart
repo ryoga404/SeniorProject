@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../auth/user.dart';
 import '../school_class/school_class.dart';
 import 'class_room.dart';
 import 'class_room_repository.dart';
@@ -21,12 +22,16 @@ class ClassRoomFilesScreen extends StatefulWidget {
     required this.schoolClass,
     required this.repository,
     required this.fileService,
+    this.actorId,
+    this.actorRole,
     this.authorName = kSystemUserName,
   });
 
   final SchoolClass schoolClass;
   final ClassRoomRepository repository;
   final LocalFileService fileService;
+  final String? actorId;
+  final UserRole? actorRole;
 
   /// アップロードする人の名前（ログイン中のユーザー名。ログインしていないときは [kSystemUserName]）
   final String authorName;
@@ -42,6 +47,8 @@ class _ClassRoomFilesScreenState extends State<ClassRoomFilesScreen> {
 
   /// アップロード・ダウンロード中（二重操作を防ぐ）
   bool _busy = false;
+  final _search = TextEditingController();
+  ClassFileSort _sort = ClassFileSort.newest;
 
   @override
   void initState() {
@@ -49,9 +56,19 @@ class _ClassRoomFilesScreenState extends State<ClassRoomFilesScreen> {
     _load();
   }
 
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
   Future<void> _load() async {
     try {
-      final files = await widget.repository.files(widget.schoolClass.id);
+      final files = await widget.repository.files(
+        widget.schoolClass.id,
+        query: _search.text,
+        sort: _sort,
+      );
       if (!mounted) return;
       setState(() {
         _files = files;
@@ -95,6 +112,8 @@ class _ClassRoomFilesScreenState extends State<ClassRoomFilesScreen> {
             name: file.name,
             bytes: bytes,
             uploader: widget.authorName,
+            uploaderId: widget.actorId,
+            uploaderRole: widget.actorRole,
           );
           uploaded++;
         } on ClassRoomException catch (e) {
@@ -159,7 +178,11 @@ class _ClassRoomFilesScreenState extends State<ClassRoomFilesScreen> {
     );
     if (ok != true) return;
     try {
-      await widget.repository.deleteFile(file.id);
+      await widget.repository.deleteFile(
+        file.id,
+        actorId: widget.actorId,
+        actorRole: widget.actorRole,
+      );
     } on ClassRoomException catch (e) {
       if (mounted) _showMessage(e.message);
     }
@@ -184,7 +207,58 @@ class _ClassRoomFilesScreenState extends State<ClassRoomFilesScreen> {
         icon: const Icon(Icons.upload_file),
         label: const Text('アップロード'),
       ),
-      body: _buildBody(),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+            child: Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _search,
+                    decoration: const InputDecoration(
+                      labelText: 'ファイルを検索',
+                      prefixIcon: Icon(Icons.search),
+                      border: OutlineInputBorder(),
+                    ),
+                    onChanged: (_) => _load(),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                DropdownButton<ClassFileSort>(
+                  value: _sort,
+                  onChanged: _busy
+                      ? null
+                      : (value) {
+                          if (value == null) return;
+                          setState(() => _sort = value);
+                          _load();
+                        },
+                  items: const [
+                    DropdownMenuItem(
+                      value: ClassFileSort.newest,
+                      child: Text('新しい順'),
+                    ),
+                    DropdownMenuItem(
+                      value: ClassFileSort.oldest,
+                      child: Text('古い順'),
+                    ),
+                    DropdownMenuItem(
+                      value: ClassFileSort.nameAscending,
+                      child: Text('名前順'),
+                    ),
+                    DropdownMenuItem(
+                      value: ClassFileSort.sizeDescending,
+                      child: Text('サイズ順'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          Expanded(child: _buildBody()),
+        ],
+      ),
     );
   }
 
@@ -235,11 +309,17 @@ class _ClassRoomFilesScreenState extends State<ClassRoomFilesScreen> {
                 icon: const Icon(Icons.download_outlined),
                 onPressed: _busy ? null : () => _download(file),
               ),
-              IconButton(
-                tooltip: '削除',
-                icon: const Icon(Icons.delete_outline),
-                onPressed: _busy ? null : () => _delete(file),
-              ),
+              if (canManageClassRoomContent(
+                ownerId: file.uploaderId,
+                ownerRole: file.uploaderRole,
+                actorId: widget.actorId ?? widget.authorName,
+                actorRole: widget.actorRole ?? UserRole.admin,
+              ))
+                IconButton(
+                  tooltip: '削除',
+                  icon: const Icon(Icons.delete_outline),
+                  onPressed: _busy ? null : () => _delete(file),
+                ),
             ],
           ),
         );

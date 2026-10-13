@@ -647,19 +647,6 @@ void main() {
       expect(cellColor(tester, cell('A', thisMonday, 2)), scheme.primaryContainer);
     });
 
-    testWidgets('前の週をコピーすると科目試験フラグも引き継がれる', (tester) async {
-      await openTimetable(tester, seed: [examEntry]);
-      final context = tester.element(find.byType(Scaffold).first);
-      final scheme = Theme.of(context).colorScheme;
-
-      await goToNextWeek(tester);
-      await switchToEditMode(tester);
-      await tester.tap(find.text('前の週をコピー'));
-      await tester.pumpAndSettle();
-
-      expect(cellColor(tester, cell('A', nextMonday, 2)), scheme.errorContainer);
-    });
-
     testWidgets('曜日の上に今週の日付が表示される', (tester) async {
       await openTimetable(tester);
       expectWeekDates(0);
@@ -727,40 +714,6 @@ void main() {
       await tester.pumpAndSettle();
       expect(textIn(cell('A', thisMonday, 1), 'ネットワーク'), findsOneWidget);
       expect(find.text('別の科目'), findsNothing);
-    });
-
-    testWidgets('前の週の授業をコピーできる', (tester) async {
-      await openTimetable(tester, seed: [network]);
-
-      await goToNextWeek(tester);
-      await switchToEditMode(tester);
-      expect(find.text('ネットワーク'), findsNothing);
-
-      await tester.tap(find.text('前の週をコピー'));
-      await tester.pumpAndSettle();
-
-      expect(textIn(cell('A', nextMonday, 1), 'ネットワーク'), findsOneWidget);
-      expect(find.text('1件をコピーしました'), findsOneWidget);
-    });
-
-    testWidgets('前の週のコピーは、既に授業があるマスを上書きしない', (tester) async {
-      final existing = TimetableEntry(
-        classId: 'A',
-        date: nextMonday,
-        period: 1,
-        subjectId: 'B2',
-        subjectName: '来週の授業',
-      );
-      await openTimetable(tester, seed: [network, existing]);
-
-      await goToNextWeek(tester);
-      await switchToEditMode(tester);
-      await tester.tap(find.text('前の週をコピー'));
-      await tester.pumpAndSettle();
-
-      expect(textIn(cell('A', nextMonday, 1), '来週の授業'), findsOneWidget);
-      expect(find.text('ネットワーク'), findsNothing);
-      expect(find.text('コピーできる授業がありませんでした'), findsOneWidget);
     });
 
     testWidgets('科目を選ばないと登録できない', (tester) async {

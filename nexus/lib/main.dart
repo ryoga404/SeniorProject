@@ -8,6 +8,7 @@ import 'features/auth/auth_session.dart';
 import 'features/auth/emailjs_config.dart';
 import 'features/auth/emailjs_otp_sender.dart';
 import 'features/auth/http_otp_sender.dart';
+import 'features/auth/image_picker_service.dart';
 import 'features/auth/login_screen.dart';
 import 'features/auth/otp.dart';
 import 'features/auth/smtp_otp_sender.dart';
@@ -22,6 +23,7 @@ import 'features/class_room/sqflite_class_room_repository.dart';
 import 'features/school_class/class_repository.dart';
 import 'features/school_class/sqflite_class_repository.dart';
 import 'features/settings/feature_settings.dart';
+import 'features/records/records_repository.dart';
 import 'features/subject/subject_repository.dart';
 import 'features/subject/subject_sample_data.dart';
 import 'features/timetable/sqflite_timetable_repository.dart';
@@ -84,20 +86,19 @@ OtpSender _createOtpSender() {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  // 機能の有効／無効は端末に保存されているものを復元する
-  final featureSettings = await FeatureSettings.load();
-  // クラス・学科・時間割は端末内のSQLite（sqflite）に保存する
   AppDatabase.initializeFactory();
-  final database = await AppDatabase.open();
+
+  // 機能の有効／無効は端末に保存されているものを復元する
+  final featureSettingsFuture = FeatureSettings.load();
+  // クラス・学科・時間割は端末内のSQLite（sqflite）に保存する
+  final databaseFuture = AppDatabase.open();
+  final featureSettings = await featureSettingsFuture;
+  final database = await databaseFuture;
   final classRepository = SqfliteClassRepository(database);
-  // クラスルームの連絡事項は DB、共有ファイルの中身は DB と同じ場所のフォルダに保存する。
-  // Web はフォルダを使えない（Directory を作るだけで例外になる）ので、中身も DB に保存する
-  final classRoomRepository = SqfliteClassRoomRepository(
-    database,
-    filesDirectory: kIsWeb
-        ? null
-        : Directory(await AppDatabase.filesDirectory()),
-  );
+
+  final filesDirectoryFuture = kIsWeb
+      ? Future<String?>.value(null)
+      : AppDatabase.filesDirectory();
   // 科目は DB 接続が決まるまでメモリ上で動かす。時間割と同じインスタンスを共有し、
   // 科目機能に登録した科目だけを時間割に入れられるようにする
   final subjectRepository = InMemorySubjectRepository(seed: sampleSubjects);
@@ -106,15 +107,23 @@ Future<void> main() async {
     SqfliteAuthRepository(database),
     sender: _createOtpSender(),
   );
-  await session.initialize();
+  final sessionInitialization = session.initialize();
+  final filesDirectory = await filesDirectoryFuture;
+  await sessionInitialization;
+
+  final configuredClassRoomRepository = SqfliteClassRoomRepository(
+    database,
+    filesDirectory: filesDirectory == null ? null : Directory(filesDirectory),
+  );
 
   runApp(
     NexusApp(
       session: session,
       featureSettings: featureSettings,
       classRepository: classRepository,
-      classRoomRepository: classRoomRepository,
+      classRoomRepository: configuredClassRoomRepository,
       applicationRepository: SqfliteApplicationRepository(database),
+      academicRecordsRepository: SqfliteAcademicRecordsRepository(database),
       subjectRepository: subjectRepository,
       // 時間割は、クラス機能で登録したクラス・科目機能で登録した科目にしか作れない
       timetableRepository: SqfliteTimetableRepository(
@@ -141,7 +150,9 @@ class NexusApp extends StatelessWidget {
     ClassRepository? classRepository,
     ClassRoomRepository? classRoomRepository,
     ApplicationRepository? applicationRepository,
+    AcademicRecordsRepository? academicRecordsRepository,
     LocalFileService localFileService = const FilePickerLocalFileService(),
+    ImagePickerService imagePicker = const FilePickerImagePicker(),
     bool canEditTimetable = true,
     TimetableViewer timetableViewer = const TimetableViewer.everyone(),
     FeatureSettings? featureSettings,
@@ -163,7 +174,10 @@ class NexusApp extends StatelessWidget {
           InMemoryClassRoomRepository(classRepository: classes),
       applicationRepository:
           applicationRepository ?? InMemoryApplicationRepository(),
+        academicRecordsRepository:
+          academicRecordsRepository ?? InMemoryAcademicRecordsRepository(),
       localFileService: localFileService,
+      imagePicker: imagePicker,
       canEditTimetable: canEditTimetable,
       timetableViewer: timetableViewer,
       featureSettings: featureSettings,
@@ -178,7 +192,9 @@ class NexusApp extends StatelessWidget {
     required this.classRepository,
     required this.classRoomRepository,
     required this.applicationRepository,
+    required this.academicRecordsRepository,
     required this.localFileService,
+    required this.imagePicker,
     required this.canEditTimetable,
     required this.timetableViewer,
     required this.featureSettings,
@@ -195,9 +211,13 @@ class NexusApp extends StatelessWidget {
   final ClassRoomRepository classRoomRepository;
 
   final ApplicationRepository applicationRepository;
+  final AcademicRecordsRepository academicRecordsRepository;
 
   /// クラスルームのファイルを選んでアップロード・保存する端末側の窓口
   final LocalFileService localFileService;
+
+  /// ユーザー画面でアイコンにする画像を選ぶ端末側の窓口
+  final ImagePickerService imagePicker;
 
   /// 時間割の登録・編集を許可するか。ユーザロール対応までは全員 true。
   final bool canEditTimetable;
@@ -219,7 +239,9 @@ class NexusApp extends StatelessWidget {
       classRepository: classRepository,
       classRoomRepository: classRoomRepository,
       applicationRepository: applicationRepository,
+      academicRecordsRepository: academicRecordsRepository,
       localFileService: localFileService,
+      imagePicker: imagePicker,
       canEditTimetable: canEditTimetable,
       timetableViewer: timetableViewer,
       featureSettings: featureSettings,

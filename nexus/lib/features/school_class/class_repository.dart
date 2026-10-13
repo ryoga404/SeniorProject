@@ -1,5 +1,6 @@
 import 'course.dart';
 import 'school_class.dart';
+import '../auth/user.dart';
 
 /// リポジトリ操作で起きる想定内のエラー（画面にそのまま表示できるメッセージを持つ）
 class ClassRepositoryException implements Exception {
@@ -44,6 +45,10 @@ class InvalidGradeException extends ClassRepositoryException {
         );
 }
 
+class ClassCreationPermissionException extends ClassRepositoryException {
+  const ClassCreationPermissionException() : super('クラスを作成できるのは教員だけです');
+}
+
 /// クラス・学科の保存先。
 ///
 /// 通常は [SqfliteClassRepository]（端末内のSQLite）を使い、
@@ -69,7 +74,11 @@ abstract class ClassRepository {
   /// - 学年が 1〜修業年限 の範囲外なら [InvalidGradeException]
   /// - 同じクラスIDがあれば [DuplicateClassException]
   /// - 同じ年度・学科・学年・クラス名があれば [DuplicateClassNameException]
-  Future<void> create(SchoolClass schoolClass);
+  Future<void> create(
+    SchoolClass schoolClass, {
+    String? createdBy,
+    UserRole? creatorRole,
+  });
 
   /// クラスが登録されている年度の一覧（新しい順・重複なし）。絞り込み用
   Future<List<int>> years();
@@ -114,7 +123,14 @@ class InMemoryClassRepository implements ClassRepository {
   Future<SchoolClass?> findById(String id) async => _classes[id];
 
   @override
-  Future<void> create(SchoolClass schoolClass) async {
+  Future<void> create(
+    SchoolClass schoolClass, {
+    String? createdBy,
+    UserRole? creatorRole,
+  }) async {
+    if (creatorRole != null && !creatorRole.isTeacher) {
+      throw const ClassCreationPermissionException();
+    }
     final course = _courses[schoolClass.courseId];
     if (course == null) throw CourseNotFoundException(schoolClass.courseId);
     if (schoolClass.grade < 1 || schoolClass.grade > course.years) {
@@ -131,7 +147,14 @@ class InMemoryClassRepository implements ClassRepository {
           other.name == schoolClass.name,
     );
     if (sameName) throw DuplicateClassNameException(schoolClass);
-    _classes[schoolClass.id] = schoolClass;
+    _classes[schoolClass.id] = SchoolClass(
+      id: schoolClass.id,
+      year: schoolClass.year,
+      courseId: schoolClass.courseId,
+      grade: schoolClass.grade,
+      name: schoolClass.name,
+      createdBy: createdBy ?? schoolClass.createdBy,
+    );
   }
 
   @override

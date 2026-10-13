@@ -18,6 +18,7 @@ class SchoolClass {
     required this.courseId,
     required this.grade,
     required this.name,
+    this.createdBy,
   });
 
   /// クラスID
@@ -35,6 +36,9 @@ class SchoolClass {
   /// クラス名
   final String name;
 
+  /// クラスを作成した教員のユーザーID。旧データでは null。
+  final String? createdBy;
+
   @override
   bool operator ==(Object other) {
     return identical(this, other) ||
@@ -43,11 +47,12 @@ class SchoolClass {
             other.year == year &&
             other.courseId == courseId &&
             other.grade == grade &&
-            other.name == name;
+            other.name == name &&
+            other.createdBy == createdBy;
   }
 
   @override
-  int get hashCode => Object.hash(id, year, courseId, grade, name);
+  int get hashCode => Object.hash(id, year, courseId, grade, name, createdBy);
 
   @override
   String toString() =>

@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nexus/database/app_database.dart';
+import 'package:nexus/features/auth/user.dart';
 import 'package:nexus/features/school_class/class_repository.dart';
 import 'package:nexus/features/school_class/course.dart';
 import 'package:nexus/features/school_class/school_class.dart';
@@ -50,6 +51,13 @@ void classRepositoryContract(
 
       expect(await repo.findById('IS1A-2026'), is1a);
       expect(await repo.search(const ClassQuery()), [is1a]);
+    });
+
+    test('学生はクラスを作成できない', () async {
+      await expectLater(
+        repo.create(is1a, createdBy: 'student-1', creatorRole: UserRole.student),
+        throwsA(isA<ClassCreationPermissionException>()),
+      );
     });
 
     test('存在しないクラスIDは null', () async {

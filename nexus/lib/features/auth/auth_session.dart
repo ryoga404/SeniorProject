@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'auth_repository.dart';
 import 'otp.dart';
 import 'user.dart';
+import 'user_avatar.dart';
 
 /// ログイン状態。アプリが起動している間だけ保持する（アプリを閉じるとログアウト）。
 ///
@@ -17,6 +18,9 @@ class AuthSession extends ChangeNotifier {
 
   final AuthRepository repository;
   final OtpSender sender;
+
+  /// ユーザーのアイコン画像の入れ物。アイコンを表示する画面と、アイコンを変える画面で共有する
+  late final UserIconCache icons = UserIconCache(repository);
 
   AppUser? _currentUser;
   bool _ready = false;

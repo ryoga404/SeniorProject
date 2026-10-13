@@ -48,7 +48,12 @@ class TimetableSubjectNotFoundException extends TimetableRepositoryException {
 abstract class TimetableRepository {
   /// 登録済みのコマを、クラス → 日付 → 時限の順で返す。
   /// [classId] を指定するとそのクラスのみ
-  Future<List<TimetableEntry>> findAll({String? classId});
+  /// [from] と [to] を指定すると、その日付範囲（両端を含む）のみ
+  Future<List<TimetableEntry>> findAll({
+    String? classId,
+    DateTime? from,
+    DateTime? to,
+  });
 
   /// 指定のコマを1件取得。登録がなければ null
   Future<TimetableEntry?> find(String classId, DateTime date, int period);
@@ -86,9 +91,18 @@ class InMemoryTimetableRepository implements TimetableRepository {
   final Map<(String, DateTime, int), TimetableEntry> _items = {};
 
   @override
-  Future<List<TimetableEntry>> findAll({String? classId}) async {
+  Future<List<TimetableEntry>> findAll({
+    String? classId,
+    DateTime? from,
+    DateTime? to,
+  }) async {
     final entries = _items.values
-        .where((e) => classId == null || e.classId == classId)
+        .where(
+          (e) =>
+              (classId == null || e.classId == classId) &&
+              (from == null || !e.date.isBefore(timetableDateOnly(from))) &&
+              (to == null || !e.date.isAfter(timetableDateOnly(to))),
+        )
         .toList()
       ..sort((a, b) {
         final byClass = a.classId.compareTo(b.classId);

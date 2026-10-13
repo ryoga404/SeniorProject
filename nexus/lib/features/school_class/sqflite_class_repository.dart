@@ -1,5 +1,6 @@
 import 'package:sqflite/sqflite.dart';
 
+import '../auth/user.dart';
 import 'class_repository.dart';
 import 'course.dart';
 import 'school_class.dart';
@@ -79,7 +80,14 @@ class SqfliteClassRepository implements ClassRepository {
   }
 
   @override
-  Future<void> create(SchoolClass schoolClass) async {
+  Future<void> create(
+    SchoolClass schoolClass, {
+    String? createdBy,
+    UserRole? creatorRole,
+  }) async {
+    if (creatorRole != null && !creatorRole.isTeacher) {
+      throw const ClassCreationPermissionException();
+    }
     // 確認から登録までを1つのトランザクションにして、確認後に割り込まれないようにする
     await _db.transaction((txn) async {
       final courseRows = await txn.query(
@@ -125,6 +133,7 @@ class SqfliteClassRepository implements ClassRepository {
         'course_id': schoolClass.courseId,
         'grade': schoolClass.grade,
         'name': schoolClass.name,
+        'created_by': createdBy ?? schoolClass.createdBy,
       });
     });
   }
@@ -153,6 +162,7 @@ class SqfliteClassRepository implements ClassRepository {
       courseId: row['course_id']! as String,
       grade: row['grade']! as int,
       name: row['name']! as String,
+      createdBy: row['created_by'] as String?,
     );
   }
 }

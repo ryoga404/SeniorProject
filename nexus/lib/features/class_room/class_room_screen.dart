@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../auth/auth_repository.dart';
+import '../auth/user.dart';
+import '../auth/user_avatar.dart';
 import '../school_class/school_class.dart';
 import 'class_room.dart';
 import 'class_room_files_screen.dart';
@@ -11,7 +14,10 @@ const Key kPostButtonKey = ValueKey('class_room_post_button');
 const Key kPostTitleFieldKey = ValueKey('class_room_post_title');
 const Key kPostBodyFieldKey = ValueKey('class_room_post_body');
 const Key kPostSubmitKey = ValueKey('class_room_post_submit');
+const Key kPostReplyFieldKey = ValueKey('class_room_post_reply');
+const Key kPostReplySubmitKey = ValueKey('class_room_post_reply_submit');
 const Key kFilesButtonKey = ValueKey('class_room_files_button');
+const Key kMembersButtonKey = ValueKey('class_room_members_button');
 const Key kTimetableButtonKey = ValueKey('class_room_timetable_button');
 
 /// クラスルーム画面。
@@ -29,6 +35,10 @@ class ClassRoomScreen extends StatefulWidget {
     required this.repository,
     required this.fileService,
     required this.onOpenTimetable,
+    this.authRepository,
+    this.iconCache,
+    this.actorId,
+    this.actorRole,
     this.courseName,
     this.authorName = kSystemUserName,
   });
@@ -44,6 +54,13 @@ class ClassRoomScreen extends StatefulWidget {
 
   /// 「時間割」を押したときの動作（時間割画面へ移る）
   final VoidCallback onOpenTimetable;
+  final AuthRepository? authRepository;
+
+  /// 投稿者などの名前の横に出すアイコンの入れ物（ログインしていないときは null：人型のマーク）
+  final UserIconCache? iconCache;
+
+  final String? actorId;
+  final UserRole? actorRole;
 
   /// 投稿・アップロードする人の名前（ログイン中のユーザー名。ログインしていないときは [kSystemUserName]）
   final String authorName;
@@ -86,19 +103,31 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
         .showSnackBar(SnackBar(content: Text(message)));
   }
 
-  Future<void> _compose() async {
+  Future<void> _compose([ClassPost? existing]) async {
     final input = await showDialog<_PostInput>(
       context: context,
-      builder: (_) => const _PostComposeDialog(),
+      builder: (_) => _PostComposeDialog(existing: existing),
     );
     if (input == null) return;
     try {
-      await widget.repository.addPost(
-        classId: widget.schoolClass.id,
-        author: widget.authorName,
-        title: input.title,
-        body: input.body,
-      );
+      if (existing == null) {
+        await widget.repository.addPost(
+          classId: widget.schoolClass.id,
+          author: widget.authorName,
+          title: input.title,
+          body: input.body,
+          authorId: widget.actorId,
+          authorRole: widget.actorRole,
+        );
+      } else {
+        await widget.repository.updatePost(
+          id: existing.id,
+          title: input.title,
+          body: input.body,
+          actorId: widget.actorId,
+          actorRole: widget.actorRole,
+        );
+      }
     } on ClassRoomException catch (e) {
       if (mounted) _showMessage(e.message);
       return;
@@ -126,11 +155,240 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
     );
     if (ok != true) return;
     try {
-      await widget.repository.deletePost(post.id);
+      await widget.repository.deletePost(
+        post.id,
+        actorId: widget.actorId,
+        actorRole: widget.actorRole,
+      );
     } on ClassRoomException catch (e) {
       if (mounted) _showMessage(e.message);
     }
     if (mounted) await _load();
+  }
+
+  Future<void> _reply(ClassPost post) async {
+    final body = await showDialog<String>(
+      context: context,
+      builder: (_) => const _ReplyDialog(),
+    );
+    if (body == null) return;
+    try {
+      await widget.repository.addReply(
+        postId: post.id,
+        author: widget.authorName,
+        body: body,
+        authorId: widget.actorId,
+        authorRole: widget.actorRole,
+      );
+    } on ClassRoomException catch (e) {
+      if (mounted) _showMessage(e.message);
+      return;
+    }
+    if (mounted) await _load();
+  }
+
+  Future<void> _showReaders(ClassPost post) async {
+    final actorId = widget.actorId;
+    if (actorId != null) {
+      await widget.repository.markPostRead(
+        postId: post.id,
+        userId: actorId,
+        displayName: widget.authorName,
+      );
+    }
+    if (!mounted) return;
+    final summary = await widget.repository.readSummary(
+      postId: post.id,
+      classId: widget.schoolClass.id,
+    );
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('既読者'),
+        content: SizedBox(
+          width: 420,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('${summary.readers.length} / ${summary.memberCount}人が既読'),
+              const Divider(),
+              if (summary.readers.isEmpty)
+                const Text('まだ既読者はいません')
+              else
+                Flexible(
+                  child: ListView.builder(
+                    shrinkWrap: true,
+                    itemCount: summary.readers.length,
+                    itemBuilder: (context, index) {
+                      final reader = summary.readers[index];
+                      return ListTile(
+                        dense: true,
+                        leading: UserAvatar(
+                          userId: reader.userId,
+                          name: reader.displayName,
+                          cache: widget.iconCache,
+                          radius: 14,
+                        ),
+                        title: Text(reader.displayName),
+                        subtitle: Text(formatClassRoomDateTime(reader.readAt)),
+                      );
+                    },
+                  ),
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('閉じる'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _manageMembers() async {
+    final auth = widget.authRepository;
+    if (auth == null) return;
+    final students = await auth.students();
+    final current = await widget.repository.members(widget.schoolClass.id);
+    if (!mounted) return;
+    final selected = current.map((member) => member.userId).toSet();
+    await showDialog<void>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('クラス所属学生'),
+          content: SizedBox(
+            width: 420,
+            height: 420,
+            child: students.isEmpty
+                ? const Center(child: Text('登録済みの学生がいません'))
+                : ListView(
+                    children: [
+                      for (final student in students)
+                        CheckboxListTile(
+                          value: selected.contains(student.id),
+                          title: Text(student.displayName),
+                          subtitle: Text(student.number ?? student.email),
+                          onChanged: (value) async {
+                            if (value == true) {
+                              await widget.repository.addMember(
+                                classId: widget.schoolClass.id,
+                                userId: student.id,
+                                displayName: student.displayName,
+                                role: student.role,
+                              );
+                              selected.add(student.id);
+                            } else {
+                              await widget.repository.removeMember(
+                                classId: widget.schoolClass.id,
+                                userId: student.id,
+                              );
+                              selected.remove(student.id);
+                            }
+                            setDialogState(() {});
+                          },
+                        ),
+                    ],
+                  ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('閉じる'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openMembers() async {
+    var members = await widget.repository.members(widget.schoolClass.id);
+    if (!mounted) return;
+    final canInvite = widget.actorRole?.isStaff ?? false;
+    final email = TextEditingController();
+    await showDialog<void>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('メンバー一覧'),
+          content: SizedBox(
+            width: 420,
+            height: 420,
+            child: Column(
+              children: [
+                if (canInvite)
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: email,
+                          decoration: const InputDecoration(
+                            labelText: '招待するメールアドレス',
+                          ),
+                          keyboardType: TextInputType.emailAddress,
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: '招待',
+                        icon: const Icon(Icons.person_add_outlined),
+                        onPressed: () async {
+                          try {
+                            await widget.repository.inviteMemberByEmail(
+                              classId: widget.schoolClass.id,
+                              email: email.text,
+                            );
+                            members = await widget.repository
+                                .members(widget.schoolClass.id);
+                            email.clear();
+                            setDialogState(() {});
+                          } on ClassRoomException catch (e) {
+                            if (mounted) _showMessage(e.message);
+                          }
+                        },
+                      ),
+                    ],
+                  ),
+                if (canInvite) const Divider(),
+                Expanded(
+                  child: members.isEmpty
+                      ? const Center(child: Text('参加メンバーがいません'))
+                      : ListView.builder(
+                          itemCount: members.length,
+                          itemBuilder: (context, index) {
+                            final member = members[index];
+                            return ListTile(
+                              dense: true,
+                              leading: UserAvatar(
+                                userId: member.userId,
+                                name: member.displayName,
+                                cache: widget.iconCache,
+                                radius: 14,
+                              ),
+                              title: Text(member.displayName),
+                              subtitle: Text(member.role.label),
+                            );
+                          },
+                        ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('閉じる'),
+            ),
+          ],
+        ),
+      ),
+    );
+    email.dispose();
   }
 
   void _openFiles() {
@@ -141,6 +399,8 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
           repository: widget.repository,
           fileService: widget.fileService,
           authorName: widget.authorName,
+          actorId: widget.actorId,
+          actorRole: widget.actorRole,
         ),
       ),
     );
@@ -149,7 +409,18 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('クラスルーム')),
+      appBar: AppBar(
+        title: const Text('クラスルーム'),
+        actions: [
+          if (widget.authRepository != null &&
+              (widget.actorRole?.isStaff ?? false))
+            IconButton(
+              tooltip: 'クラス所属',
+              icon: const Icon(Icons.group_outlined),
+              onPressed: _manageMembers,
+            ),
+        ],
+      ),
       body: Column(
         children: [
           _buildHeader(),
@@ -241,7 +512,25 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
       separatorBuilder: (_, __) => const SizedBox(height: 8),
       itemBuilder: (context, index) {
         final post = _posts[index];
-        return _PostCard(post: post, onDelete: () => _delete(post));
+        final actorId = widget.actorId ?? widget.authorName;
+        final actorRole = widget.actorRole ?? UserRole.admin;
+        final canEdit = post.authorId == actorId;
+        final canDelete = canManageClassRoomContent(
+          ownerId: post.authorId,
+          ownerRole: post.authorRole,
+          actorId: actorId,
+          actorRole: actorRole,
+        );
+        return _PostCard(
+          post: post,
+          iconCache: widget.iconCache,
+          canEdit: canEdit,
+          canDelete: canDelete,
+          onEdit: () => _compose(post),
+          onDelete: () => _delete(post),
+          onReply: () => _reply(post),
+          onRead: () => _showReaders(post),
+        );
       },
     );
   }
@@ -289,6 +578,18 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
                 color: scheme.outlineVariant,
               ),
               item(
+                kMembersButtonKey,
+                Icons.group_outlined,
+                'メンバー',
+                _openMembers,
+              ),
+              VerticalDivider(
+                width: 1,
+                indent: 12,
+                endIndent: 12,
+                color: scheme.outlineVariant,
+              ),
+              item(
                 kTimetableButtonKey,
                 Icons.calendar_month_outlined,
                 '時間割',
@@ -304,10 +605,27 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
 
 /// 掲示板の投稿1件（タイトル・本文・投稿者と日時）
 class _PostCard extends StatelessWidget {
-  const _PostCard({required this.post, required this.onDelete});
+  const _PostCard({
+    required this.post,
+    required this.canEdit,
+    required this.canDelete,
+    required this.onEdit,
+    required this.onDelete,
+    required this.onReply,
+    required this.onRead,
+    this.iconCache,
+  });
 
   final ClassPost post;
+  final bool canEdit;
+  final bool canDelete;
+  final VoidCallback onEdit;
   final VoidCallback onDelete;
+  final VoidCallback onReply;
+  final VoidCallback onRead;
+
+  /// 投稿者・返信者の名前の横に出すアイコンの入れ物
+  final UserIconCache? iconCache;
 
   @override
   Widget build(BuildContext context) {
@@ -325,11 +643,11 @@ class _PostCard extends StatelessWidget {
           children: [
             Row(
               children: [
-                CircleAvatar(
+                UserAvatar(
+                  userId: post.authorId,
+                  name: post.author,
+                  cache: iconCache,
                   radius: 16,
-                  backgroundColor: scheme.secondaryContainer,
-                  foregroundColor: scheme.onSecondaryContainer,
-                  child: const Icon(Icons.person_outline, size: 18),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
@@ -345,10 +663,22 @@ class _PostCard extends StatelessWidget {
                     ],
                   ),
                 ),
+                if (canEdit)
+                  IconButton(
+                    tooltip: '編集',
+                    icon: const Icon(Icons.edit_outlined),
+                    onPressed: onEdit,
+                  ),
+                if (canDelete)
+                  IconButton(
+                    tooltip: '削除',
+                    icon: const Icon(Icons.delete_outline),
+                    onPressed: onDelete,
+                  ),
                 IconButton(
-                  tooltip: '削除',
-                  icon: const Icon(Icons.delete_outline),
-                  onPressed: onDelete,
+                  tooltip: '既読者',
+                  icon: const Icon(Icons.visibility_outlined),
+                  onPressed: onRead,
                 ),
               ],
             ),
@@ -368,6 +698,50 @@ class _PostCard extends StatelessWidget {
               padding: const EdgeInsets.only(right: 12),
               child: Text(post.body),
             ),
+              if (post.replies.isNotEmpty)
+                for (final reply in post.replies)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 10, right: 12),
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: scheme.surfaceContainerHighest,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.all(10),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                UserAvatar(
+                                  userId: reply.authorId,
+                                  name: reply.author,
+                                  cache: iconCache,
+                                  radius: 10,
+                                ),
+                                const SizedBox(width: 6),
+                                Text(
+                                  reply.author,
+                                  style: theme.textTheme.labelMedium,
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            Text(reply.body),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: onReply,
+                  icon: const Icon(Icons.reply_outlined),
+                  label: const Text('返信'),
+                ),
+              ),
           ],
         ),
       ),
@@ -384,7 +758,9 @@ class _PostInput {
 
 /// 新しい投稿の入力ダイアログ（タイトルと本文）
 class _PostComposeDialog extends StatefulWidget {
-  const _PostComposeDialog();
+  const _PostComposeDialog({this.existing});
+
+  final ClassPost? existing;
 
   @override
   State<_PostComposeDialog> createState() => _PostComposeDialogState();
@@ -394,6 +770,13 @@ class _PostComposeDialogState extends State<_PostComposeDialog> {
   final _formKey = GlobalKey<FormState>();
   final _title = TextEditingController();
   final _body = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    _title.text = widget.existing?.title ?? '';
+    _body.text = widget.existing?.body ?? '';
+  }
 
   @override
   void dispose() {
@@ -410,7 +793,7 @@ class _PostComposeDialogState extends State<_PostComposeDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('新しい投稿'),
+      title: Text(widget.existing == null ? '新しい投稿' : '投稿を編集'),
       content: SizedBox(
         width: 480,
         child: Form(
@@ -460,7 +843,59 @@ class _PostComposeDialogState extends State<_PostComposeDialog> {
         FilledButton(
           key: kPostSubmitKey,
           onPressed: _submit,
-          child: const Text('投稿する'),
+          child: Text(widget.existing == null ? '投稿する' : '更新する'),
+        ),
+      ],
+    );
+  }
+}
+
+class _ReplyDialog extends StatefulWidget {
+  const _ReplyDialog();
+
+  @override
+  State<_ReplyDialog> createState() => _ReplyDialogState();
+}
+
+class _ReplyDialogState extends State<_ReplyDialog> {
+  final _body = TextEditingController();
+
+  @override
+  void dispose() {
+    _body.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    if (_body.text.trim().isEmpty) return;
+    Navigator.of(context).pop(_body.text);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('返信'),
+      content: TextField(
+        key: kPostReplyFieldKey,
+        controller: _body,
+        autofocus: true,
+        minLines: 3,
+        maxLines: 8,
+        maxLength: kMaxPostBodyLength,
+        decoration: const InputDecoration(
+          labelText: '本文',
+          border: OutlineInputBorder(),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('キャンセル'),
+        ),
+        FilledButton(
+          key: kPostReplySubmitKey,
+          onPressed: _submit,
+          child: const Text('返信する'),
         ),
       ],
     );

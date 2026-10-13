@@ -21,13 +21,15 @@ const Key kNewUserNumberKey = ValueKey('new_user_number');
 const Key kNewUserEmailKey = ValueKey('new_user_email');
 const Key kNewUserPasswordKey = ValueKey('new_user_password');
 const Key kNewUserSubmitKey = ValueKey('new_user_submit');
+const Key kNewUserRoleKey = ValueKey('new_user_role');
 
-/// ユーザー作成画面。管理者は教員アカウント、教員は学生アカウントだけを作る。
+/// ユーザー作成画面。作れる役割は作る人の役割で決まる。
 ///
-/// - 管理者: 教員だけ作れる
-/// - 教員: 学生だけ作れる
+/// - 管理者: 教員(すべての職種)と学生
+/// - 教員: 自分より下位の教員と学生（同じ・上位の教員は作れない）
+/// - 学生: 作れない
 ///
-/// 作れる役割は [creator] のロールで決まり、ありえない役割は選べない
+/// 作れる役割は [UserRole.creatableRoles] で決まり、作れない役割は選べない
 /// （保存先でも同じ制限をかけている）。作成に成功したら入力を空にして、続けて作れる。
 class UserCreateScreen extends StatefulWidget {
   const UserCreateScreen({
@@ -228,21 +230,31 @@ class _UserCreateScreenState extends State<UserCreateScreen> {
                 child: Chip(label: Text(_role.label)),
               )
             else
-              SegmentedButton<UserRole>(
-                segments: [
+              DropdownButtonFormField<UserRole>(
+                key: kNewUserRoleKey,
+                initialValue: _role,
+                isExpanded: true,
+                decoration: const InputDecoration(
+                  border: OutlineInputBorder(),
+                ),
+                items: [
                   for (final role in _roles)
-                    ButtonSegment<UserRole>(
+                    DropdownMenuItem<UserRole>(
                       value: role,
-                      label: Text(role.label),
+                      child: Text(role.label),
                     ),
                 ],
-                selected: {_role},
-                onSelectionChanged: (selection) => setState(() {
-                  _role = selection.first;
-                  _numberError = null;
-                  // パスワードを持たない役割に切り替えたとき、入力済みのものを残さない
-                  if (!_role.usesPassword) _password.clear();
-                }),
+                onChanged: _saving
+                    ? null
+                    : (role) {
+                        if (role == null) return;
+                        setState(() {
+                          _role = role;
+                          _numberError = null;
+                          // パスワードを持たない役割に切り替えたとき、入力済みのものを残さない
+                          if (!_role.usesPassword) _password.clear();
+                        });
+                      },
               ),
             const SizedBox(height: 4),
             Text(

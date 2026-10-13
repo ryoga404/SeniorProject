@@ -58,14 +58,15 @@ NewUser _student({
       schoolEmail1: schoolEmail1,
     );
 
-/// 教員はログインにはメールアドレスだけを使うが、パスワードも設定する
+/// 教員はログインにはメールアドレスだけを使うが、パスワードも設定する。[role] で職種を選べる
 NewUser _teacher({
   String email = 't@example.com',
   String number = 'T001',
   String password = 'password1',
+  UserRole role = UserRole.teacher,
 }) =>
     NewUser(
-      role: UserRole.teacher,
+      role: role,
       email: email,
       password: password,
       lastName: '佐藤',
@@ -111,17 +112,148 @@ void main() {
   });
 
   group('ロールの権限', () {
-    test('作れるのは自分より下の役割だけ（管理者は教員、教員は学生）', () {
-      expect(UserRole.admin.creatableRoles, [UserRole.teacher]);
-      expect(UserRole.teacher.creatableRoles, [UserRole.student]);
+    test('管理者は教員と学生、教員は自分より下位の教員と学生を作れる', () {
+      expect(UserRole.admin.creatableRoles, [
+        UserRole.seniorTeacher,
+        UserRole.teacher,
+        UserRole.careerTeacher,
+        UserRole.clerkTeacher,
+        UserRole.publicityTeacher,
+        UserRole.student,
+      ]);
+      expect(UserRole.seniorTeacher.creatableRoles, [
+        UserRole.teacher,
+        UserRole.careerTeacher,
+        UserRole.clerkTeacher,
+        UserRole.publicityTeacher,
+        UserRole.student,
+      ]);
+      expect(UserRole.teacher.creatableRoles, [
+        UserRole.careerTeacher,
+        UserRole.clerkTeacher,
+        UserRole.publicityTeacher,
+        UserRole.student,
+      ]);
+      expect(UserRole.publicityTeacher.creatableRoles, isEmpty);
       expect(UserRole.student.creatableRoles, isEmpty);
-      expect(UserRole.admin.canCreate(UserRole.admin), isFalse);
-      expect(UserRole.teacher.canCreate(UserRole.teacher), isFalse);
     });
 
-    test('パスワードを持つのは管理者・教員だけで、学生は持たない', () {
+    test('同じ・上位の役割、管理者は作れない', () {
+      expect(UserRole.admin.canCreate(UserRole.admin), isFalse);
+      expect(UserRole.teacher.canCreate(UserRole.teacher), isFalse);
+      expect(UserRole.teacher.canCreate(UserRole.seniorTeacher), isFalse);
+      expect(UserRole.teacher.canCreate(UserRole.admin), isFalse);
+      expect(UserRole.teacher.canCreate(UserRole.student), isTrue);
+    });
+
+    test('就職・事務・広報は別系統で、教員も学生も作れない', () {
+      expect(UserRole.careerTeacher.creatableRoles, isEmpty);
+      expect(UserRole.clerkTeacher.creatableRoles, isEmpty);
+      expect(UserRole.publicityTeacher.creatableRoles, isEmpty);
+      for (final role in [
+        UserRole.careerTeacher,
+        UserRole.clerkTeacher,
+        UserRole.publicityTeacher,
+      ]) {
+        expect(role.canCreate(UserRole.student), isFalse, reason: role.label);
+      }
+
+      // 就職(430)は事務(400)・広報(370)よりレベルが高いが、系統が違うので作れない
+      expect(UserRole.careerTeacher.canCreate(UserRole.clerkTeacher), isFalse);
+      expect(UserRole.careerTeacher.canCreate(UserRole.publicityTeacher), isFalse);
+      expect(UserRole.clerkTeacher.canCreate(UserRole.careerTeacher), isFalse);
+      expect(UserRole.clerkTeacher.canCreate(UserRole.publicityTeacher), isFalse);
+      expect(UserRole.publicityTeacher.canCreate(UserRole.careerTeacher), isFalse);
+      expect(UserRole.publicityTeacher.canCreate(UserRole.clerkTeacher), isFalse);
+      // 同じ系統・上位の教員も作れない
+      expect(UserRole.careerTeacher.canCreate(UserRole.careerTeacher), isFalse);
+      expect(UserRole.careerTeacher.canCreate(UserRole.teacher), isFalse);
+    });
+
+    test('上位・通常の教員は、就職・事務・広報のどれも作れる', () {
+      for (final creator in [UserRole.seniorTeacher, UserRole.teacher]) {
+        expect(creator.canCreate(UserRole.careerTeacher), isTrue, reason: creator.label);
+        expect(creator.canCreate(UserRole.clerkTeacher), isTrue, reason: creator.label);
+        expect(creator.canCreate(UserRole.publicityTeacher), isTrue, reason: creator.label);
+      }
+    });
+
+    test('系統の区分: 上位・通常は main、就職・事務・広報はそれぞれ別、管理者・学生はなし', () {
+      expect(UserRole.seniorTeacher.line, TeacherLine.main);
+      expect(UserRole.teacher.line, TeacherLine.main);
+      expect(UserRole.careerTeacher.line, TeacherLine.career);
+      expect(UserRole.clerkTeacher.line, TeacherLine.clerk);
+      expect(UserRole.publicityTeacher.line, TeacherLine.publicity);
+      expect(UserRole.admin.line, isNull);
+      expect(UserRole.student.line, isNull);
+    });
+
+    test('リポジトリも守る: 就職の教員は事務の教員も学生も作れず、通常の教員は作れる', () async {
+      final repo = InMemoryAuthRepository();
+
+      await expectLater(
+        repo.createUser(
+          creatorRole: UserRole.careerTeacher,
+          user: _teacher(role: UserRole.clerkTeacher),
+        ),
+        throwsA(isA<UserPermissionDeniedException>()),
+      );
+      await expectLater(
+        repo.createUser(
+          creatorRole: UserRole.careerTeacher,
+          user: _student(),
+        ),
+        throwsA(isA<UserPermissionDeniedException>()),
+      );
+
+      // 通常の教員は学生を作れる
+      final student = await repo.createUser(
+        creatorRole: UserRole.teacher,
+        user: _student(),
+      );
+      expect(student.role, UserRole.student);
+
+      // 上位・通常の教員は、就職の教員を作れる
+      final career = await repo.createUser(
+        creatorRole: UserRole.teacher,
+        user: _teacher(role: UserRole.careerTeacher),
+      );
+      expect(career.role, UserRole.careerTeacher);
+    });
+
+    test('レベルはアカウントレベル表の値で、上位あるいは順に大きい', () {
+      expect(
+        [for (final r in UserRole.values) r.level],
+        [1000, 490, 460, 430, 400, 370, 200],
+      );
+    });
+
+    test('教員・学生・管理者の区別', () {
+      for (final role in UserRole.teacherRoles) {
+        expect(role.isTeacher, isTrue, reason: role.label);
+        expect(role.isStaff, isTrue, reason: role.label);
+        expect(role.isStudent, isFalse, reason: role.label);
+      }
+      expect(UserRole.admin.isTeacher, isFalse);
+      expect(UserRole.admin.isStaff, isTrue);
+      expect(UserRole.student.isStaff, isFalse);
+      expect(UserRole.student.isStudent, isTrue);
+    });
+
+    test('DBの値から役割を戻せる。以前の `teacher` は「教員（通常）」', () {
+      for (final role in UserRole.values) {
+        expect(UserRole.fromDbValue(role.dbValue), role);
+      }
+      expect(UserRole.fromDbValue('teacher'), UserRole.teacher);
+      expect(UserRole.teacher.label, '教員（通常）');
+      expect(() => UserRole.fromDbValue('unknown'), throwsArgumentError);
+    });
+
+    test('パスワードを持つのは管理者・教員（すべての職種）で、学生は持たない', () {
       expect(UserRole.admin.usesPassword, isTrue);
-      expect(UserRole.teacher.usesPassword, isTrue);
+      for (final role in UserRole.teacherRoles) {
+        expect(role.usesPassword, isTrue, reason: role.label);
+      }
       expect(UserRole.student.usesPassword, isFalse);
     });
   });
@@ -380,12 +512,34 @@ void main() {
       expect(user.email, 'taro@example.com');
     });
 
-    test('教員は学生しか作れず、教員や管理者は作れない', () async {
+    test('教員は自分より下位の教員と学生を作れ、同じ・上位の教員や管理者は作れない', () async {
       final repo = InMemoryAuthRepository();
 
       await repo.createUser(creatorRole: UserRole.teacher, user: _student());
+      // 下位の教員（就職）は作れる
+      final career = await repo.createUser(
+        creatorRole: UserRole.teacher,
+        user: _teacher(
+          email: 'career@example.com',
+          number: 'T010',
+          role: UserRole.careerTeacher,
+        ),
+      );
+      expect(career.role, UserRole.careerTeacher);
+      // 同じ役割（通常）・上位の教員は作れない
       expect(
         () => repo.createUser(creatorRole: UserRole.teacher, user: _teacher()),
+        throwsA(isA<UserPermissionDeniedException>()),
+      );
+      expect(
+        () => repo.createUser(
+          creatorRole: UserRole.teacher,
+          user: _teacher(
+            email: 'senior@example.com',
+            number: 'T011',
+            role: UserRole.seniorTeacher,
+          ),
+        ),
         throwsA(isA<UserPermissionDeniedException>()),
       );
       expect(
@@ -401,14 +555,83 @@ void main() {
       );
     });
 
-    test('管理者は教員だけを作れる', () async {
+    test('一番下位の教員（広報）は学生しか作れない', () async {
       final repo = InMemoryAuthRepository();
 
-      await repo.createUser(creatorRole: UserRole.admin, user: _teacher());
+      await repo.createUser(
+        creatorRole: UserRole.publicityTeacher,
+        user: _student(),
+      );
       expect(
-        () => repo.createUser(creatorRole: UserRole.admin, user: _student()),
+        () => repo.createUser(
+          creatorRole: UserRole.publicityTeacher,
+          user: _teacher(role: UserRole.publicityTeacher),
+        ),
         throwsA(isA<UserPermissionDeniedException>()),
       );
+    });
+
+    test('管理者はすべての職種の教員と学生を作れるが、管理者は作れない', () async {
+      final repo = InMemoryAuthRepository();
+
+      var n = 0;
+      for (final role in UserRole.teacherRoles) {
+        n++;
+        final created = await repo.createUser(
+          creatorRole: UserRole.admin,
+          user: _teacher(
+            email: 'teacher$n@example.com',
+            number: 'T10$n',
+            role: role,
+          ),
+        );
+        expect(created.role, role);
+      }
+      final student =
+          await repo.createUser(creatorRole: UserRole.admin, user: _student());
+      expect(student.role, UserRole.student);
+
+      expect(
+        () => repo.createUser(
+          creatorRole: UserRole.admin,
+          user: const NewUser(
+            role: UserRole.admin,
+            email: 'a@example.com',
+            password: 'password1',
+          ),
+        ),
+        throwsA(isA<UserPermissionDeniedException>()),
+      );
+    });
+
+    test('教員番号は職種が違っても重複できない', () async {
+      final repo = InMemoryAuthRepository();
+      await repo.createUser(
+        creatorRole: UserRole.admin,
+        user: _teacher(role: UserRole.seniorTeacher),
+      );
+
+      expect(
+        () => repo.createUser(
+          creatorRole: UserRole.admin,
+          user: _teacher(
+            email: 'other@example.com',
+            role: UserRole.clerkTeacher,
+          ),
+        ),
+        throwsA(isA<DuplicateUserNumberException>()),
+      );
+    });
+
+    test('教員の職種はログイン後も保たれる', () async {
+      final repo = InMemoryAuthRepository();
+      await repo.createUser(
+        creatorRole: UserRole.admin,
+        user: _teacher(role: UserRole.clerkTeacher),
+      );
+
+      final user = await _loginWithCode(repo, 't@example.com');
+      expect(user.role, UserRole.clerkTeacher);
     });
 
     test('学生は誰も作れない', () async {
