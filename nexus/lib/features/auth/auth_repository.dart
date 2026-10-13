@@ -220,6 +220,103 @@ void validateNewUser(NewUser user) {
   }
 }
 
+/// ユーザー更新の入力内容
+class UpdateUserData {
+  const UpdateUserData({
+    required this.role,
+    this.email = '',
+    this.password = '',
+    this.lastName = '',
+    this.firstName = '',
+    this.lastNameKana = '',
+    this.firstNameKana = '',
+    this.number = '',
+    this.gender = '',
+    this.address = '',
+    this.birthDate = '',
+    this.schoolEmail1 = '',
+    this.schoolEmail2 = '',
+    this.phone1 = '',
+    this.phone2 = '',
+    this.contactEmail = '',
+  });
+
+  final UserRole role;
+
+  /// ログイン用のメールアドレス。
+  final String email;
+
+  /// 新しいパスワード。空文字なら既存のパスワードを維持する。
+  final String password;
+
+  final String lastName;
+  final String firstName;
+  final String lastNameKana;
+  final String firstNameKana;
+  final String number;
+  final String gender;
+  final String address;
+  final String birthDate;
+  final String schoolEmail1;
+  final String schoolEmail2;
+  final String phone1;
+  final String phone2;
+  final String contactEmail;
+
+  /// 登録するメールアドレス
+  List<UserEmail> get emails {
+    final candidates = [
+      UserEmail(EmailKind.login, email),
+      if (role != UserRole.admin) ...[
+        UserEmail(EmailKind.school1, schoolEmail1),
+        if (role == UserRole.student)
+          UserEmail(EmailKind.school2, schoolEmail2),
+        UserEmail(EmailKind.contact, contactEmail),
+      ],
+    ];
+    final seen = <String>{};
+    return [
+      for (final e in candidates)
+        if (e.address.trim().isNotEmpty &&
+            seen.add(e.address.trim().toLowerCase()))
+          UserEmail(e.kind, e.address.trim()),
+    ];
+  }
+}
+
+/// ユーザー更新の入力チェック。問題があれば [InvalidUserInputException]
+void validateUpdateUser(UpdateUserData user) {
+  // パスワードが入力されている場合のみ検証
+  if (user.role.usesPassword && user.password.isNotEmpty) {
+    validatePassword(user.password);
+  }
+  validateEmail(user.email);
+  if (user.role == UserRole.admin) return;
+
+  _requireText(user.lastName, '姓', kMaxNameLength);
+  _requireText(user.firstName, '名', kMaxNameLength);
+  _requireText(
+    user.number,
+    user.role == UserRole.student ? '学籍番号' : '教員番号',
+    kMaxNumberLength,
+  );
+  validateKana(user.lastNameKana, 'せい（ふりがな）');
+  validateKana(user.firstNameKana, 'めい（ふりがな）');
+  validateGender(user.gender);
+  validateBirthDate(user.birthDate);
+  validateAddress(user.address);
+  validatePhone(user.phone1, '電話番号①', required: false);
+  validatePhone(user.phone2, '電話番号②', required: true);
+  validateOptionalEmail(user.schoolEmail1, '学校配布メールアドレス①');
+  if (user.role == UserRole.student) {
+    validateOptionalEmail(user.schoolEmail2, '学校配布メールアドレス②');
+  }
+  validateOptionalEmail(user.contactEmail, '連絡用メールアドレス');
+  if (user.emails.isEmpty) {
+    throw const InvalidUserInputException(kAtLeastOneEmailMessage);
+  }
+}
+
 /// メールアドレスを1つも入力していないときのメッセージ
 const String kAtLeastOneEmailMessage = 'メールアドレスを1つ以上入力してください';
 
@@ -369,6 +466,14 @@ abstract class AuthRepository {
     required NewUser user,
   });
 
+  /// ユーザー情報を更新する。入力が正しくなければ [InvalidUserInputException]、
+  /// 自分以外のメールや番号が重複していれば [DuplicateEmailException] / [DuplicateUserNumberException]
+  Future<AppUser> updateUser({
+    required String userId,
+    required UserRole updaterRole,
+    required UpdateUserData data,
+  });
+
   /// 認証コードの送信先の候補（伏せ字）。[email] は、そのユーザーが登録しているどのアドレスでもよい。
   ///
   /// 登録のないアドレスは [InvalidCredentialsException]（「ログインできません」）。
@@ -411,6 +516,10 @@ abstract class AuthRepository {
 
   /// 登録済みの学生を、学籍番号順で返す
   Future<List<AppUser>> students();
+
+  /// 登録済みの全ユーザーを返す（管理者・教員・学生）。
+  /// 主に管理者によるユーザー管理・一覧表示で使用する。
+  Future<List<AppUser>> allUsers();
 
   /// 本人の個人情報（ユーザー画面に出す）。ユーザーがいなければ [InvalidCredentialsException]
   Future<UserProfile> profile(String userId);
@@ -468,6 +577,77 @@ class InMemoryAuthRepository implements AuthRepository {
       throw UserPermissionDeniedException(creatorRole, user.role);
     }
     return _add(user);
+  }
+
+  @override
+  Future<AppUser> updateUser({
+    required String userId,
+    required UserRole updaterRole,
+    required UpdateUserData data,
+  }) async {
+    final existing = _users[userId];
+    if (existing == null) throw const InvalidCredentialsException();
+
+    if (!updaterRole.isAdmin && !updaterRole.canCreate(data.role)) {
+      throw UserPermissionDeniedException(updaterRole, data.role);
+    }
+
+    validateUpdateUser(data);
+    final emails = data.emails;
+    final number = data.number.trim();
+
+    for (final e in emails) {
+      final userWithEmail = _byEmail(e.address);
+      if (userWithEmail != null && userWithEmail.user.id != userId) {
+        throw DuplicateEmailException(e.address);
+      }
+    }
+
+    if (data.role != UserRole.admin &&
+        _users.values.any(
+          (u) =>
+              u.user.id != userId &&
+              u.user.role.isStudent == data.role.isStudent &&
+              !u.user.role.isAdmin &&
+              u.user.number == number,
+        )) {
+      throw DuplicateUserNumberException(number);
+    }
+
+    final newPasswordHash = data.password.isNotEmpty
+        ? HashingPassword.hashForStorage(data.password)
+        : existing.passwordHash;
+
+    final updatedUser = AppUser(
+      id: userId,
+      email: emails.first.address,
+      role: data.role,
+      displayName: data.role == UserRole.admin
+          ? emails.first.address
+          : '${data.lastName.trim()} ${data.firstName.trim()}',
+      number: data.role == UserRole.admin ? null : number,
+    );
+
+    _users[userId] = _StoredUser(
+      updatedUser,
+      newPasswordHash,
+      emails,
+      UserProfile(
+        user: updatedUser,
+        lastName: data.lastName.trim(),
+        firstName: data.firstName.trim(),
+        lastNameKana: normalizeKana(data.lastNameKana),
+        firstNameKana: normalizeKana(data.firstNameKana),
+        gender: data.gender,
+        address: data.address.trim(),
+        birthDate: data.birthDate.trim(),
+        phone1: normalizePhone(data.phone1),
+        phone2: normalizePhone(data.phone2),
+        emails: emails,
+      ),
+    );
+
+    return updatedUser;
   }
 
   AppUser _add(NewUser input) {
@@ -613,6 +793,16 @@ class InMemoryAuthRepository implements AuthRepository {
         .where((u) => u.role == UserRole.student)
         .toList()
       ..sort((a, b) => (a.number ?? '').compareTo(b.number ?? ''));
+  }
+
+  @override
+  Future<List<AppUser>> allUsers() async {
+    return _users.values.map((u) => u.user).toList()
+      ..sort((a, b) {
+        final roleCmp = b.role.level.compareTo(a.role.level);
+        if (roleCmp != 0) return roleCmp;
+        return (a.number ?? a.displayName).compareTo(b.number ?? b.displayName);
+      });
   }
 
   final Map<String, Uint8List> _icons = {};

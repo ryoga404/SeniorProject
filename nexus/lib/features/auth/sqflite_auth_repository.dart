@@ -48,6 +48,133 @@ class SqfliteAuthRepository implements AuthRepository {
     return _create(user);
   }
 
+  @override
+  Future<AppUser> updateUser({
+    required String userId,
+    required UserRole updaterRole,
+    required UpdateUserData data,
+  }) async {
+    final existingRows = await _db.query(
+      'users',
+      where: 'user_id = ?',
+      whereArgs: [userId],
+      limit: 1,
+    );
+    if (existingRows.isEmpty) throw const InvalidCredentialsException();
+
+    if (!updaterRole.isAdmin && !updaterRole.canCreate(data.role)) {
+      throw UserPermissionDeniedException(updaterRole, data.role);
+    }
+
+    validateUpdateUser(data);
+    final emails = data.emails;
+    final primaryEmail = emails.first.address;
+    final number = data.number.trim();
+    final lastName = data.lastName.trim();
+    final firstName = data.firstName.trim();
+
+    await _db.transaction((txn) async {
+      // メールアドレスの重複チェック（自分以外のユーザー）
+      for (final e in emails) {
+        final same = await txn.query(
+          'user_emails',
+          columns: ['user_id'],
+          where: 'email = ? AND user_id != ?',
+          whereArgs: [e.address, userId],
+          limit: 1,
+        );
+        if (same.isNotEmpty) throw DuplicateEmailException(e.address);
+      }
+
+      // 番号の重複チェック（自分以外のユーザー）
+      if (!data.role.isAdmin) {
+        final isStudent = data.role.isStudent;
+        final sameNumber = await txn.query(
+          isStudent ? 'students' : 'teachers',
+          columns: ['user_id'],
+          where:
+              '${isStudent ? 'student_number' : 'teacher_number'} = ? AND user_id != ?',
+          whereArgs: [number, userId],
+          limit: 1,
+        );
+        if (sameNumber.isNotEmpty) throw DuplicateUserNumberException(number);
+      }
+
+      // users テーブルの更新
+      final userUpdates = <String, Object?>{
+        'email': primaryEmail,
+        'role': data.role.dbValue,
+      };
+      if (data.password.isNotEmpty) {
+        userUpdates['password_hash'] =
+            HashingPassword.hashForStorage(data.password);
+      }
+      await txn.update(
+        'users',
+        userUpdates,
+        where: 'user_id = ?',
+        whereArgs: [userId],
+      );
+
+      // user_emails の更新（既存レコードを消して再追加）
+      await txn.delete('user_emails', where: 'user_id = ?', whereArgs: [userId]);
+      for (final e in emails) {
+        await txn.insert('user_emails', {
+          'email': e.address,
+          'user_id': userId,
+          'kind': e.kind.dbValue,
+        });
+      }
+
+      // 個人情報の更新
+      if (data.role.isStudent) {
+        await txn.update(
+          'student_masters',
+          _updateMasterColumns(data, isStudent: true),
+          where: 'user_id = ?',
+          whereArgs: [userId],
+        );
+        await txn.update(
+          'students',
+          {
+            'last_name': lastName,
+            'first_name': firstName,
+            'student_number': number,
+          },
+          where: 'user_id = ?',
+          whereArgs: [userId],
+        );
+      } else if (data.role.isTeacher) {
+        await txn.update(
+          'teacher_masters',
+          _updateMasterColumns(data, isStudent: false),
+          where: 'user_id = ?',
+          whereArgs: [userId],
+        );
+        await txn.update(
+          'teachers',
+          {
+            'last_name': lastName,
+            'first_name': firstName,
+            'teacher_number': number,
+          },
+          where: 'user_id = ?',
+          whereArgs: [userId],
+        );
+      }
+    });
+
+    return AppUser(
+      id: userId,
+      email: primaryEmail,
+      role: data.role,
+      displayName: data.role == UserRole.admin
+          ? primaryEmail
+          : '$lastName $firstName',
+      number: data.role == UserRole.admin ? null : number,
+    );
+  }
+
   Future<AppUser> _create(NewUser input, {bool initialSetup = false}) async {
     validateNewUser(input);
     final emails = input.emails;
@@ -357,6 +484,63 @@ ORDER BY s.student_number''');
   }
 
   @override
+  Future<List<AppUser>> allUsers() async {
+    final rows = await _db.rawQuery('''
+SELECT
+  u.user_id,
+  u.email,
+  u.role,
+  s.last_name AS s_last,
+  s.first_name AS s_first,
+  s.student_number,
+  t.last_name AS t_last,
+  t.first_name AS t_first,
+  t.teacher_number
+FROM users u
+LEFT JOIN students s ON s.user_id = u.user_id
+LEFT JOIN teachers t ON t.user_id = u.user_id
+ORDER BY u.created_at ASC''');
+
+    final list = <AppUser>[];
+    for (final row in rows) {
+      final role = UserRole.fromDbValue(row['role']! as String);
+      final email = row['email']! as String;
+      final id = row['user_id']! as String;
+      if (role.isAdmin) {
+        list.add(AppUser(id: id, email: email, role: role, displayName: email));
+      } else if (role.isStudent) {
+        final last = row['s_last'] as String? ?? '';
+        final first = row['s_first'] as String? ?? '';
+        final num = row['student_number'] as String?;
+        list.add(AppUser(
+          id: id,
+          email: email,
+          role: role,
+          displayName: '$last $first'.trim(),
+          number: num,
+        ));
+      } else {
+        final last = row['t_last'] as String? ?? '';
+        final first = row['t_first'] as String? ?? '';
+        final num = row['teacher_number'] as String?;
+        list.add(AppUser(
+          id: id,
+          email: email,
+          role: role,
+          displayName: '$last $first'.trim(),
+          number: num,
+        ));
+      }
+    }
+    list.sort((a, b) {
+      final roleCmp = b.role.level.compareTo(a.role.level);
+      if (roleCmp != 0) return roleCmp;
+      return (a.number ?? a.displayName).compareTo(b.number ?? b.displayName);
+    });
+    return list;
+  }
+
+  @override
   Future<UserProfile> profile(String userId) async {
     final rows = await _db.query(
       'users',
@@ -460,6 +644,26 @@ ORDER BY s.student_number''');
   /// ログインに使うメールアドレスは、別に user_emails にも入れる（ログインの入口を1か所で引くため）。
   Map<String, Object?> _masterColumns(
     NewUser input, {
+    required bool isStudent,
+  }) {
+    return {
+      'last_name': input.lastName.trim(),
+      'first_name': input.firstName.trim(),
+      'last_name_kana': normalizeKana(input.lastNameKana),
+      'first_name_kana': normalizeKana(input.firstNameKana),
+      'gender': input.gender,
+      'address': input.address.trim(),
+      'birth_date': input.birthDate.trim(),
+      'school_email1': input.schoolEmail1.trim(),
+      if (isStudent) 'school_email2': input.schoolEmail2.trim(),
+      'phone1': normalizePhone(input.phone1),
+      'phone2': normalizePhone(input.phone2),
+      'contact_email': input.contactEmail.trim(),
+    };
+  }
+
+  Map<String, Object?> _updateMasterColumns(
+    UpdateUserData input, {
     required bool isStudent,
   }) {
     return {

@@ -5,6 +5,7 @@ import 'features/auth/image_picker_service.dart';
 import 'features/auth/user.dart';
 import 'features/auth/user_avatar.dart';
 import 'features/auth/user_create_screen.dart';
+import 'features/auth/user_list_screen.dart';
 import 'features/auth/user_profile_screen.dart';
 import 'features/application/application_repository.dart';
 import 'features/application/application_screen.dart';
@@ -25,6 +26,9 @@ import 'features/subject/subject_repository.dart';
 import 'features/timetable/timetable_repository.dart';
 import 'features/timetable/timetable_screen.dart';
 import 'features/timetable/timetable_viewer.dart';
+
+/// テスト用のキー
+const Key kHomeTabUserListKey = ValueKey('home_tab_user_list');
 
 /// アプリのホーム画面。
 ///
@@ -214,6 +218,20 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  void _openUserList(AppUser user) {
+    final session = widget.session;
+    if (session == null) return;
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => UserListScreen(
+          repository: session.repository,
+          currentUser: user,
+          icons: session.icons,
+        ),
+      ),
+    );
+  }
+
   Future<void> _confirmLogout() async {
     final ok = await showDialog<bool>(
       context: context,
@@ -299,6 +317,14 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
       bottomNavigationBar: _HomeTabBar(
         tabs: [
+          // 管理者だけに出す（ユーザー一覧）
+          if (user != null && user.role.isAdmin)
+            _HomeTab(
+              key: kHomeTabUserListKey,
+              icon: Icons.people_alt_outlined,
+              label: 'ユーザー一覧',
+              onTap: () => _openUserList(user),
+            ),
           // 自分より下の役割のユーザーを作れる人（管理者・教員）だけに出す
           if (user != null && user.role.creatableRoles.isNotEmpty)
             _HomeTab(
@@ -348,11 +374,13 @@ class _FeatureButton extends StatelessWidget {
 
 class _HomeTab {
   const _HomeTab({
+    this.key,
     required this.icon,
     required this.label,
     required this.onTap,
   });
 
+  final Key? key;
   final IconData icon;
   final String label;
   final VoidCallback onTap;
@@ -387,6 +415,7 @@ class _HomeTabBar extends StatelessWidget {
                   ),
                 Expanded(
                   child: InkWell(
+                    key: tabs[i].key,
                     onTap: tabs[i].onTap,
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
