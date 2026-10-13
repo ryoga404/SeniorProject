@@ -102,11 +102,14 @@ class UserAvatar extends StatelessWidget {
 
   Widget _fallback(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return CircleAvatar(
-      radius: radius,
-      backgroundColor: scheme.secondaryContainer,
-      foregroundColor: scheme.onSecondaryContainer,
-      child: Icon(Icons.person_outline, size: radius * 1.1),
+    return Semantics(
+      label: '$nameのアイコン',
+      child: CircleAvatar(
+        radius: radius,
+        backgroundColor: scheme.secondaryContainer,
+        foregroundColor: scheme.onSecondaryContainer,
+        child: Icon(Icons.person_outline, size: radius * 1.1),
+      ),
     );
   }
 }
