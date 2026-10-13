@@ -5,10 +5,12 @@ import 'icon_image.dart';
 import 'user.dart';
 import 'user_avatar.dart';
 import 'user_create_screen.dart';
+import 'user_edit_screen.dart';
 
 /// 画面をテストで探すためのキー
 const Key kUserListSearchKey = ValueKey('user_list_search');
 const Key kUserListCreateButtonKey = ValueKey('user_list_create_button');
+const Key kUserListEditButtonKey = ValueKey('user_list_edit_button');
 const Key kUserListCategoryAllKey = ValueKey('user_list_category_all');
 const Key kUserListCategoryAdminKey = ValueKey('user_list_category_admin');
 const Key kUserListCategoryTeacherKey = ValueKey('user_list_category_teacher');
@@ -106,6 +108,25 @@ class _UserListScreenState extends State<UserListScreen> {
     _refresh();
   }
 
+  Future<void> _openEditUser(AppUser user) async {
+    final updated = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => UserEditScreen(
+          user: user,
+          repository: widget.repository,
+          updater: widget.currentUser,
+        ),
+      ),
+    );
+    if (updated == true) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('ユーザー情報を更新しました')),
+      );
+      _refresh();
+    }
+  }
+
   void _showUserDetail(AppUser user) {
     showModalBottomSheet<void>(
       context: context,
@@ -114,10 +135,14 @@ class _UserListScreenState extends State<UserListScreen> {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
-      builder: (context) => _UserDetailSheet(
+      builder: (sheetContext) => _UserDetailSheet(
         user: user,
         repository: widget.repository,
         icons: widget.icons,
+        onEdit: () {
+          Navigator.of(sheetContext).pop();
+          _openEditUser(user);
+        },
       ),
     );
   }
@@ -403,11 +428,13 @@ class _UserDetailSheet extends StatelessWidget {
     required this.user,
     required this.repository,
     this.icons,
+    this.onEdit,
   });
 
   final AppUser user;
   final AuthRepository repository;
   final UserIconCache? icons;
+  final VoidCallback? onEdit;
 
   @override
   Widget build(BuildContext context) {
@@ -445,7 +472,15 @@ class _UserDetailSheet extends StatelessWidget {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const SizedBox(width: 48),
+                      if (onEdit != null)
+                        IconButton(
+                          key: kUserListEditButtonKey,
+                          icon: const Icon(Icons.edit),
+                          tooltip: '編集',
+                          onPressed: onEdit,
+                        )
+                      else
+                        const SizedBox(width: 48),
                       Container(
                         width: 40,
                         height: 4,
