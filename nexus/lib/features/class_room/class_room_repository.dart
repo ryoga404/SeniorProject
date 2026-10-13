@@ -406,7 +406,8 @@ class InMemoryClassRoomRepository implements ClassRoomRepository {
     final classes = await (_classRepository?.search(query) ?? Future.value([]));
     return [
       for (final schoolClass in classes)
-        if (schoolClass.createdBy == userId ||
+        if (role == UserRole.admin ||
+            schoolClass.createdBy == userId ||
             (_members[schoolClass.id]?.containsKey(userId) ?? false))
           schoolClass,
     ];
