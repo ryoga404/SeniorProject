@@ -92,3 +92,6 @@ web/manifest.json
 
 # Operating System files
 Thumbs.db
+
+# FVM Version Cache
+.fvm/
