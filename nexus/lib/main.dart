@@ -11,6 +11,7 @@ import 'features/auth/http_otp_sender.dart';
 import 'features/auth/image_picker_service.dart';
 import 'features/auth/login_screen.dart';
 import 'features/auth/otp.dart';
+import 'features/auth/session_store.dart';
 import 'features/auth/smtp_otp_sender.dart';
 import 'features/auth/sqflite_auth_repository.dart';
 import 'features/auth/web_otp_sender.dart';
@@ -102,10 +103,12 @@ Future<void> main() async {
   // 科目は DB 接続が決まるまでメモリ上で動かす。時間割と同じインスタンスを共有し、
   // 科目機能に登録した科目だけを時間割に入れられるようにする
   final subjectRepository = InMemorySubjectRepository(seed: sampleSubjects);
-  // ユーザー（ログイン・ユーザー作成）も同じDBに保存する。ユーザーがいなければ初期管理者の作成から始める
+  // ユーザー（ログイン・ユーザー作成）も同じDBに保存する。ユーザーがいなければ初期管理者の作成から始める。
+  // ログイン中のユーザーIDは端末に覚えておき、次の起動でもログインしたままにする（ログアウトで忘れる）
   final session = AuthSession(
     SqfliteAuthRepository(database),
     sender: _createOtpSender(),
+    store: const SharedPreferencesSessionStore(),
   );
   final sessionInitialization = session.initialize();
   final filesDirectory = await filesDirectoryFuture;
