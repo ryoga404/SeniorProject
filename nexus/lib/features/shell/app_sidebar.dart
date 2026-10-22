@@ -1,0 +1,161 @@
+import 'package:flutter/material.dart';
+
+/// サイドバーの背景に使う水色
+const Color kSidebarColor = Color(0xFFC1E4F5);
+
+/// ホーム・時間割など、複数の画面で共通の左サイドバー。
+///
+/// 上側の項目は [children]（[SidebarItem] など）で渡し、下部にはアカウント名を出す。
+/// 項目が多いときは上側だけがスクロールし、アカウント名は下に固定される。
+class AppSidebar extends StatelessWidget {
+  const AppSidebar({
+    super.key,
+    required this.children,
+    required this.accountName,
+    this.accountAvatar,
+    this.onAccountTap,
+  });
+
+  final List<Widget> children;
+
+  /// 下部に表示するアカウント名
+  final String accountName;
+
+  /// アカウント名の左に出すアイコン。省略すると既定の人型アイコン
+  final Widget? accountAvatar;
+
+  /// アカウント名をタップしたときの動作。省略すると何も起きない
+  final VoidCallback? onAccountTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      color: kSidebarColor,
+      child: SafeArea(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.only(top: 32),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: children,
+                ),
+              ),
+            ),
+            InkWell(
+              onTap: onAccountTap,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 16),
+                child: Row(
+                  children: [
+                    accountAvatar ?? const Icon(Icons.account_circle, size: 40),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        accountName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 20),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// サイドバーの1項目
+class SidebarItem extends StatelessWidget {
+  const SidebarItem({
+    super.key,
+    required this.label,
+    this.onTap,
+    this.selected = false,
+    this.badge = 0,
+    this.compact = false,
+  });
+
+  final String label;
+
+  /// タップしたときの動作。省略すると表示だけで何も起きない
+  final VoidCallback? onTap;
+
+  /// 今開いている画面か（下線を付ける）
+  final bool selected;
+
+  /// 件数バッジ。0 なら出さない
+  final int badge;
+
+  /// 「その他機能」の下に並べる、小さめ・字下げの項目にする
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          compact ? 68 : 52,
+          compact ? 8 : 12,
+          16,
+          compact ? 8 : 12,
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(
+              child: Text(
+                label,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: compact ? 17 : 20,
+                  decoration: selected ? TextDecoration.underline : null,
+                ),
+              ),
+            ),
+            if (badge > 0) ...[
+              const SizedBox(width: 12),
+              Container(
+                width: 26,
+                height: 26,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: Colors.white,
+                  border: Border.all(color: Colors.black),
+                ),
+                child: Text('$badge', style: const TextStyle(fontSize: 12)),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 「その他機能」の下に出す、縦に並んだ4つの点（機能が入るまでの目印）
+class SidebarDots extends StatelessWidget {
+  const SidebarDots({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(left: 56),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (var i = 0; i < 4; i++)
+            const Text('•', style: TextStyle(fontSize: 16)),
+        ],
+      ),
+    );
+  }
+}

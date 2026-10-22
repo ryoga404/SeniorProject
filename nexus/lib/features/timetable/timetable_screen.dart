@@ -5,11 +5,24 @@ import 'package:flutter/material.dart';
 
 import '../school_class/class_repository.dart';
 import '../school_class/school_class.dart';
+import '../shell/app_sidebar.dart';
 import '../subject/subject_repository.dart';
 import 'timetable_dialogs.dart';
 import 'timetable_entry.dart';
 import 'timetable_repository.dart';
 import 'timetable_viewer.dart';
+
+/// サイドバー・今日の列・選択中ボタンに使う水色
+const Color _kAccent = Color(0xFFC1E4F5);
+
+/// 格子線の色
+const Color _kLine = Colors.black;
+
+/// 休講・教室変更を表す文字色
+final Color _kChangedColor = Colors.deepOrange.shade700;
+
+/// この幅以上ならサイドバーを常時表示し、未満ならドロワーにする
+const double _kWideBreakpoint = 700;
 
 /// マス（クラス × 日付 × 時限）のキー。テストでマスを探すのに使う。
 Key timetableCellKey(String classId, DateTime date, int period) {
@@ -20,12 +33,16 @@ Key timetableCellKey(String classId, DateTime date, int period) {
 
 /// 時間割画面。クラスごとにタブで切り替える。
 ///
+/// 画面は左のサイドバー（ホーム・チャット・時間割・通知・その他機能・アカウント名）と、
+/// 右の時間割で構成する。サイドバーの「ホーム」以外のボタンは、今は表示するだけで何も起きない。
+///
 /// タブになるのは、クラス機能で登録済みのクラスだけ。時間割の画面からクラスを
 /// 追加・削除することはできない。表示中の週の年度（4月始まり）のクラスが並び、
 /// 週を送って年度が変わると、その年度のクラスに切り替わる。
 ///
-/// グリッドは左右スワイプ（または ‹ › ボタン）で前後の週に移動でき、曜日の上に
+/// グリッドは左右スワイプ（または < > ボタン）で前後の週に移動でき、曜日の下に
 /// その週の日付が出る。授業は日付ごとに登録でき、週ごとに内容が違ってよい。
+/// 右上の「週間 / 日別」で、1週間の一覧と1日だけの表示を切り替える。
 ///
 /// 各タブは曜日 × 時限のグリッド。
 /// - 閲覧: 授業の入っているマスをタップすると、詳細をポップアップで表示する
@@ -43,6 +60,8 @@ class TimetableScreen extends StatefulWidget {
     this.canEdit = true,
     this.viewer = const TimetableViewer.everyone(),
     this.initialClassId,
+    this.accountName = 'アカウント名',
+    this.notificationCount = 3,
   });
 
   final TimetableRepository repository;
@@ -63,16 +82,22 @@ class TimetableScreen extends StatefulWidget {
   /// 今週の年度に無いクラスや、絞り込みで非表示のクラスのときは先頭のタブを開く。
   final String? initialClassId;
 
+  /// サイドバー下部に表示するアカウント名
+  final String accountName;
+
+  /// サイドバーの「通知」に出す件数バッジ。通知機能ができるまでは仮の値。0 なら非表示
+  final int notificationCount;
+
   @override
   State<TimetableScreen> createState() => _TimetableScreenState();
 }
 
 class _TimetableScreenState extends State<TimetableScreen>
     with TickerProviderStateMixin {
-  static const double _periodColumnWidth = 28;
-  static const double _headerHeight = 48;
-  static const double _minRowHeight = 76;
-  static const double _gridPadding = 8;
+  static const double _sidebarWidth = 224;
+  static const double _periodColumnWidth = 72;
+  static const double _headerHeight = 52;
+  static const double _minRowHeight = 64;
 
   /// 登録済みの全クラス（全年度）
   List<SchoolClass> _allClasses = const [];
@@ -81,6 +106,12 @@ class _TimetableScreenState extends State<TimetableScreen>
   bool _loading = true;
   bool _editMode = false;
   bool _onlyMine = true;
+
+  /// true なら「日別」（1日だけ）、false なら「週間」
+  bool _dayView = false;
+
+  /// 日別表示で選んでいる曜日。未選択なら今日（平日でなければ月曜）
+  TimetableDay? _dayChoice;
 
   TabController? _tabController;
   List<String> _tabIds = const [];
@@ -122,6 +153,10 @@ class _TimetableScreenState extends State<TimetableScreen>
           c,
     ];
   }
+
+  /// 日別表示で表示する曜日
+  TimetableDay get _focusDay =>
+      _dayChoice ?? TimetableDay.values[DateTime.now().weekday - 1];
 
   @override
   void initState() {
@@ -251,29 +286,73 @@ class _TimetableScreenState extends State<TimetableScreen>
 
   @override
   Widget build(BuildContext context) {
-    final controller = _tabController;
+    final wide = MediaQuery.sizeOf(context).width >= _kWideBreakpoint;
+    final sidebar = AppSidebar(
+      accountName: widget.accountName,
+      children: [
+        // 画面上部のバーが無いので、ホームへ戻る入口を兼ねる
+        SidebarItem(
+          label: 'ホーム',
+          onTap: () => Navigator.of(context).maybePop(),
+        ),
+        const SidebarItem(label: 'チャット'),
+        const SidebarItem(label: '時間割', selected: true),
+        SidebarItem(label: '通知', badge: widget.notificationCount),
+        const SizedBox(height: 24),
+        const SidebarItem(label: 'その他機能'),
+        const SidebarDots(),
+      ],
+    );
 
     return Scaffold(
-      appBar: AppBar(title: const Text('時間割')),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : Column(
-              children: [
-                if (widget.canEdit) _buildModeSwitch(),
-                if (!widget.viewer.isEveryone) _buildMineFilter(),
-                if (controller != null)
-                  TabBar(
-                    controller: controller,
-                    isScrollable: true,
-                    tabAlignment: TabAlignment.start,
-                    tabs: [for (final c in _tabClasses) _buildTab(c)],
-                  ),
-                const Divider(height: 1),
-                // クラスが無い年度でも、週は送れるようにしておく
-                _buildWeekBar(),
-                Expanded(child: _buildWeekPager()),
-              ],
+      backgroundColor: Colors.white,
+      appBar: wide ? null : AppBar(title: const Text('時間割')),
+      drawer: wide ? null : Drawer(child: sidebar),
+      body: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (wide) SizedBox(width: _sidebarWidth, child: sidebar),
+          Expanded(
+            child: _loading
+                ? const Center(child: CircularProgressIndicator())
+                : _buildMain(),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// サイドバーを除いた、時間割本体
+  Widget _buildMain() {
+    final controller = _tabController;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(24, 24, 24, 0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _buildWeekBar(),
+          _buildControls(),
+          if (controller != null) ...[
+            const SizedBox(height: 8),
+            TabBar(
+              controller: controller,
+              isScrollable: true,
+              tabAlignment: TabAlignment.start,
+              tabs: [for (final c in _tabClasses) _buildTab(c)],
             ),
+          ],
+          const SizedBox(height: 12),
+          if (_dayView) _buildDayChips(),
+          Expanded(child: _buildWeekPager()),
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 12),
+            child: Text(
+              '※ オレンジ文字は休講・教室変更を表します。セルをタップすると詳細を表示します。',
+              style: TextStyle(fontSize: 12, color: Colors.black54),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -300,55 +379,54 @@ class _TimetableScreenState extends State<TimetableScreen>
     );
   }
 
-  Widget _buildModeSwitch() {
+  /// 閲覧／編集の切り替えと「自分に関連のみ」。どちらも不要なら何も出さない
+  Widget _buildControls() {
     final theme = Theme.of(context);
+    final showFilter = !widget.viewer.isEveryone;
+    if (!widget.canEdit && !showFilter) return const SizedBox.shrink();
+
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-      child: Column(
+      padding: const EdgeInsets.only(top: 12),
+      child: Wrap(
+        spacing: 12,
+        runSpacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          SegmentedButton<bool>(
-            segments: const [
-              ButtonSegment<bool>(
-                value: false,
-                label: Text('閲覧'),
-                icon: Icon(Icons.visibility_outlined),
-              ),
-              ButtonSegment<bool>(
-                value: true,
-                label: Text('編集'),
-                icon: Icon(Icons.edit_outlined),
-              ),
-            ],
-            selected: {_editMode},
-            onSelectionChanged: (selection) =>
-                setState(() => _editMode = selection.first),
-          ),
-          if (_editMode) ...[
-            const SizedBox(height: 6),
+          if (widget.canEdit)
+            SegmentedButton<bool>(
+              showSelectedIcon: false,
+              segments: const [
+                ButtonSegment<bool>(
+                  value: false,
+                  label: Text('閲覧'),
+                  icon: Icon(Icons.visibility_outlined),
+                ),
+                ButtonSegment<bool>(
+                  value: true,
+                  label: Text('編集'),
+                  icon: Icon(Icons.edit_outlined),
+                ),
+              ],
+              selected: {_editMode},
+              onSelectionChanged: (selection) =>
+                  setState(() => _editMode = selection.first),
+            ),
+          if (_editMode && widget.canEdit)
             Text(
               'マスをタップして授業を登録・編集できます',
               style: theme.textTheme.bodySmall
                   ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
             ),
-          ],
+          if (showFilter)
+            FilterChip(
+              label: const Text('自分に関連のみ'),
+              selected: _onlyMine,
+              onSelected: (value) => setState(() {
+                _onlyMine = value;
+                _syncTabs();
+              }),
+            ),
         ],
-      ),
-    );
-  }
-
-  Widget _buildMineFilter() {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-      child: Align(
-        alignment: Alignment.centerLeft,
-        child: FilterChip(
-          label: const Text('自分に関連のみ'),
-          selected: _onlyMine,
-          onSelected: (value) => setState(() {
-            _onlyMine = value;
-            _syncTabs();
-          }),
-        ),
       ),
     );
   }
@@ -368,39 +446,60 @@ class _TimetableScreenState extends State<TimetableScreen>
     );
   }
 
-  /// 表示中の週の年月と、前週・次週・今日へのボタン
+  /// 「< 10/19（月）〜 10/25（日） >」と、週間／日別の切り替え
   Widget _buildWeekBar() {
     final theme = Theme.of(context);
     final reference = _weekReference(_weekPage);
-    final label = timetableWeekLabel(
-      timetableDateOf(reference, TimetableDay.monday),
-      timetableDateOf(reference, TimetableDay.sunday),
-    );
+    final monday = timetableDateOf(reference, TimetableDay.monday);
+    final sunday = timetableDateOf(reference, TimetableDay.sunday);
+    final label = '${monday.month}/${monday.day}（月）〜'
+        '${sunday.month}/${sunday.day}（日）';
 
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 4),
-      child: Row(
-        children: [
-          IconButton(
-            tooltip: '前の週',
-            icon: const Icon(Icons.chevron_left),
-            onPressed: () => _goToWeek(_weekPage - 1),
-          ),
-          Expanded(
-            child: Center(
-              child: Text(label, style: theme.textTheme.titleSmall),
+    return Wrap(
+      alignment: WrapAlignment.spaceBetween,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      runSpacing: 8,
+      children: [
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _SquareButton(
+              tooltip: '前の週',
+              icon: Icons.chevron_left,
+              onTap: () => _goToWeek(_weekPage - 1),
             ),
-          ),
-          TextButton(
-            onPressed:
-                _weekPage == _weekRange ? null : () => _goToWeek(_weekRange),
-            child: const Text('今日'),
-          ),
-          IconButton(
-            tooltip: '次の週',
-            icon: const Icon(Icons.chevron_right),
-            onPressed: () => _goToWeek(_weekPage + 1),
-          ),
+            const SizedBox(width: 12),
+            Text(label, style: theme.textTheme.titleMedium),
+            const SizedBox(width: 12),
+            _SquareButton(
+              tooltip: '次の週',
+              icon: Icons.chevron_right,
+              onTap: () => _goToWeek(_weekPage + 1),
+            ),
+          ],
+        ),
+        _ViewToggle(
+          dayView: _dayView,
+          onChanged: (value) => setState(() => _dayView = value),
+        ),
+      ],
+    );
+  }
+
+  /// 日別表示で、見たい曜日を選ぶ
+  Widget _buildDayChips() {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Wrap(
+        spacing: 8,
+        children: [
+          for (final day in TimetableDay.values)
+            ChoiceChip(
+              label: Text(day.label),
+              selected: day == _focusDay,
+              selectedColor: _kAccent,
+              onSelected: (_) => setState(() => _dayChoice = day),
+            ),
         ],
       ),
     );
@@ -428,96 +527,195 @@ class _TimetableScreenState extends State<TimetableScreen>
     );
   }
 
-  /// 曜日の見出し。曜日の上にその週の日付を出し、今日の列は強調する
-  Widget _buildDayHeader(
-    TimetableDay day,
-    DateTime weekReference,
-    DateTime today,
-  ) {
-    final theme = Theme.of(context);
-    final date = timetableDateOf(weekReference, day);
-    final isToday = date.year == today.year &&
-        date.month == today.month &&
-        date.day == today.day;
-    final color = isToday ? theme.colorScheme.primary : null;
-    final weight = isToday ? FontWeight.bold : null;
+  static bool _isToday(DateTime date) {
+    final now = DateTime.now();
+    return date.year == now.year && date.month == now.month && date.day == now.day;
+  }
 
-    return Column(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        Text(
-          '${date.month}/${date.day}',
-          style: theme.textTheme.labelSmall
-              ?.copyWith(color: color, fontWeight: weight),
-        ),
-        Text(
-          day.label,
-          style: theme.textTheme.titleSmall
-              ?.copyWith(color: color, fontWeight: weight),
-        ),
-      ],
+  /// 格子の1マス分の枠。右と下に線を引き、今日の列は水色にする
+  Widget _frame({required Widget child, bool highlight = false}) {
+    const side = BorderSide(color: _kLine, width: 1);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: highlight ? _kAccent : null,
+        border: const Border(right: side, bottom: side),
+      ),
+      child: child,
+    );
+  }
+
+  /// 曜日の見出し。曜日の下にその日の日付を出し、今日の列は水色にする
+  Widget _buildDayHeader(TimetableDay day, DateTime date) {
+    final theme = Theme.of(context);
+    return _frame(
+      highlight: _isToday(date),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Text(
+            day.label,
+            style: theme.textTheme.titleSmall
+                ?.copyWith(fontWeight: FontWeight.bold),
+          ),
+          Text(
+            '${date.month}/${date.day}',
+            style: theme.textTheme.labelSmall,
+          ),
+        ],
+      ),
     );
   }
 
   Widget _buildGrid(String classId, DateTime weekReference) {
     final theme = Theme.of(context);
-    final today = DateTime.now();
-    final dates = [
-      for (final day in TimetableDay.values) timetableDateOf(weekReference, day),
-    ];
+    final days = _dayView ? [_focusDay] : TimetableDay.values;
+    final dates = [for (final day in days) timetableDateOf(weekReference, day)];
 
     return LayoutBuilder(
       builder: (context, constraints) {
         // 画面に余裕があれば縦に引き伸ばし、足りなければスクロールさせる
-        final fitted =
-            (constraints.maxHeight - _headerHeight - _gridPadding * 2) /
-                kPeriodCount;
+        final fitted = (constraints.maxHeight - _headerHeight) / kPeriodCount;
         final rowHeight = math.max(_minRowHeight, fitted);
 
         return SingleChildScrollView(
-          padding: const EdgeInsets.all(_gridPadding),
-          child: Column(
-            children: [
-              SizedBox(
-                height: _headerHeight,
-                child: Row(
-                  children: [
-                    const SizedBox(width: _periodColumnWidth),
-                    for (final day in TimetableDay.values)
-                      Expanded(child: _buildDayHeader(day, weekReference, today)),
-                  ],
-                ),
+          child: DecoratedBox(
+            decoration: const BoxDecoration(
+              border: Border(
+                top: BorderSide(color: _kLine, width: 1),
+                left: BorderSide(color: _kLine, width: 1),
               ),
-              for (var period = 1; period <= kPeriodCount; period++)
+            ),
+            child: Column(
+              children: [
                 SizedBox(
-                  height: rowHeight,
+                  height: _headerHeight,
                   child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       SizedBox(
                         width: _periodColumnWidth,
-                        child: Center(
-                          child: Text(
-                            '$period',
-                            style: theme.textTheme.titleSmall,
-                          ),
-                        ),
+                        child: _frame(child: const SizedBox.expand()),
                       ),
-                      for (final date in dates)
-                        Expanded(
-                          child: _TimetableCell(
-                            key: timetableCellKey(classId, date, period),
-                            entry: _entries[(classId, date, period)],
-                            editing: _editing,
-                            onTap: () => _onCellTap(classId, date, period),
-                          ),
-                        ),
+                      for (var i = 0; i < days.length; i++)
+                        Expanded(child: _buildDayHeader(days[i], dates[i])),
                     ],
                   ),
                 ),
-            ],
+                for (var period = 1; period <= kPeriodCount; period++)
+                  SizedBox(
+                    height: rowHeight,
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        SizedBox(
+                          width: _periodColumnWidth,
+                          child: _frame(
+                            child: Center(
+                              child: Text(
+                                '$period限',
+                                style: theme.textTheme.titleSmall
+                                    ?.copyWith(fontWeight: FontWeight.bold),
+                              ),
+                            ),
+                          ),
+                        ),
+                        for (final date in dates)
+                          Expanded(
+                            child: _frame(
+                              highlight: _isToday(date),
+                              child: _TimetableCell(
+                                key: timetableCellKey(classId, date, period),
+                                entry: _entries[(classId, date, period)],
+                                editing: _editing,
+                                onTap: () => _onCellTap(classId, date, period),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
           ),
         );
       },
+    );
+  }
+}
+
+/// 週送りに使う、角丸の枠付きボタン（< >）
+class _SquareButton extends StatelessWidget {
+  const _SquareButton({
+    required this.tooltip,
+    required this.icon,
+    required this.onTap,
+  });
+
+  final String tooltip;
+  final IconData icon;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: Colors.white,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(8),
+          side: const BorderSide(color: _kLine),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: SizedBox(width: 40, height: 36, child: Icon(icon, size: 22)),
+        ),
+      ),
+    );
+  }
+}
+
+/// 「週間 / 日別」の切り替え。選ばれている方を水色にする
+class _ViewToggle extends StatelessWidget {
+  const _ViewToggle({required this.dayView, required this.onChanged});
+
+  final bool dayView;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _segment(context, '週間', selected: !dayView, onTap: () => onChanged(false)),
+        _segment(context, '日別', selected: dayView, onTap: () => onChanged(true)),
+      ],
+    );
+  }
+
+  Widget _segment(
+    BuildContext context,
+    String label, {
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    return Material(
+      color: selected ? _kAccent : Colors.white,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(8),
+        side: const BorderSide(color: _kLine),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: SizedBox(
+          width: 88,
+          height: 36,
+          child: Center(
+            child: Text(label, style: Theme.of(context).textTheme.bodyMedium),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -534,6 +732,10 @@ class _TimetableCell extends StatelessWidget {
   final bool editing;
   final VoidCallback onTap;
 
+  /// 連絡事項に「休講」「教室変更」とあるコマは、オレンジ文字で目立たせる
+  static bool _isChanged(TimetableEntry entry) =>
+      entry.notice.contains('休講') || entry.notice.contains('教室変更');
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -543,25 +745,27 @@ class _TimetableCell extends StatelessWidget {
     // 科目試験は赤系、通常の授業は青系（テーマのプライマリ色）
     final isExam = entry?.isExam ?? false;
     final background = isExam ? scheme.errorContainer : scheme.primaryContainer;
-    final foreground =
+    final baseForeground =
         isExam ? scheme.onErrorContainer : scheme.onPrimaryContainer;
+    final foreground = (entry != null && _isChanged(entry))
+        ? _kChangedColor
+        : baseForeground;
 
     return Padding(
       padding: const EdgeInsets.all(2),
       child: Material(
-        color: filled ? background : scheme.surfaceContainerLow,
+        // 空きマスは透明にして、今日の列の水色が見えるようにする
+        color: filled ? background : Colors.transparent,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(6),
-          side: BorderSide(
-            color: isExam ? scheme.error : scheme.outlineVariant,
-          ),
+          borderRadius: BorderRadius.circular(4),
+          side: isExam ? BorderSide(color: scheme.error) : BorderSide.none,
         ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           // 閲覧時は空きマスに反応しない
           onTap: (filled || editing) ? onTap : null,
           child: Padding(
-            padding: const EdgeInsets.all(3),
+            padding: const EdgeInsets.all(4),
             child: filled
                 ? Column(
                     crossAxisAlignment: CrossAxisAlignment.start,

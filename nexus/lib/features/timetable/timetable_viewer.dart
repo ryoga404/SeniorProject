@@ -44,6 +44,17 @@ class TimetableViewer {
     return entriesOfClass.any((e) => _teacherNames(e.teacher).contains(name));
   }
 
+  /// [entry] の授業がこの人に関係するか（ホームの「今日の時間割」の絞り込みに使う）。
+  /// 全員対象なら常に true。学生は所属クラスの授業、教員は担当教員欄に名前がある授業。
+  bool isMyEntry(TimetableEntry entry) {
+    if (isEveryone) return true;
+    if (classIds.contains(entry.classId)) return true;
+
+    final name = teacherName == null ? '' : _normalize(teacherName!);
+    if (name.isEmpty) return false;
+    return _teacherNames(entry.teacher).contains(name);
+  }
+
   /// 担当教員欄は「山田太郎、佐藤花子」のように複数名の場合がある
   static Iterable<String> _teacherNames(String teacher) => teacher
       .split(RegExp(r'[、,，/／・]+'))

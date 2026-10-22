@@ -16,13 +16,17 @@ import 'features/class_room/class_room.dart';
 import 'features/class_room/class_room_repository.dart';
 import 'features/class_room/class_room_screen.dart';
 import 'features/class_room/local_file_service.dart';
+import 'features/home/home_dashboard.dart';
+import 'features/home/home_demo_data.dart';
 import 'features/school_class/class_list_screen.dart';
 import 'features/school_class/class_repository.dart';
 import 'features/settings/app_feature.dart';
 import 'features/settings/feature_settings.dart';
 import 'features/settings/settings_screen.dart';
+import 'features/shell/app_sidebar.dart';
 import 'features/subject/subject_list_screen.dart';
 import 'features/subject/subject_repository.dart';
+import 'features/timetable/timetable_entry.dart';
 import 'features/timetable/timetable_repository.dart';
 import 'features/timetable/timetable_screen.dart';
 import 'features/timetable/timetable_viewer.dart';
@@ -30,10 +34,15 @@ import 'features/timetable/timetable_viewer.dart';
 /// テスト用のキー
 const Key kHomeTabUserListKey = ValueKey('home_tab_user_list');
 
+/// この幅以上ならサイドバーを常時表示し、未満ならドロワーにする
+const double _kWideBreakpoint = 700;
+
 /// アプリのホーム画面。
 ///
-/// 有効な機能がボタンとして縦に並び、タップするとその機能の画面を開く。
-/// 下部のタブは「設定」のみ。機能の有効／無効は設定画面で切り替える。
+/// 左のサイドバーから、有効な機能・設定・ユーザー関連の画面を開く。
+/// 本体には、お知らせ・重要系・今日の時間割・未読チャットのカードを並べる。
+/// このうち「今日の時間割」だけは時間割のデータから動的に作り、他はデモ用の固定データ
+/// （[home_demo_data.dart]）を表示する。機能の有効／無効は設定画面で切り替える。
 class HomeScreen extends StatefulWidget {
   const HomeScreen({
     super.key,
@@ -75,7 +84,7 @@ class HomeScreen extends StatefulWidget {
   /// 機能の有効／無効。省略するとすべて有効で始まる
   final FeatureSettings? featureSettings;
 
-  /// ログイン状態。省略するとログインなしで動く（ユーザー作成・ログアウトのタブも出ない）
+  /// ログイン状態。省略するとログインなしで動く（ユーザー作成・ログアウトの項目も出ない）
   final AuthSession? session;
 
   @override
@@ -86,17 +95,53 @@ class _HomeScreenState extends State<HomeScreen> {
   late final FeatureSettings _settings;
   late final bool _ownsSettings;
 
+  /// 今日の授業（時限順）。読み込み中は null
+  List<TimetableEntry>? _todayEntries;
+
   @override
   void initState() {
     super.initState();
     _ownsSettings = widget.featureSettings == null;
     _settings = widget.featureSettings ?? FeatureSettings();
+    _loadToday();
   }
 
   @override
   void dispose() {
     if (_ownsSettings) _settings.dispose();
     super.dispose();
+  }
+
+  /// 今日の授業を時間割のデータから読み込む。
+  ///
+  /// 学生は所属クラス、教員は自分が担当する授業に絞る（[TimetableViewer.isMyEntry]）。
+  /// 全員対象のときは、複数クラスが混ざらないよう先頭のクラスだけを出す。
+  Future<void> _loadToday() async {
+    List<TimetableEntry> mine;
+    try {
+      final today = timetableDateOnly(DateTime.now());
+      final all = await widget.timetableRepository.findAll(
+        from: today,
+        to: today,
+      );
+      mine = all.where(widget.timetableViewer.isMyEntry).toList();
+      if (widget.timetableViewer.isEveryone && mine.isNotEmpty) {
+        final classId = mine.first.classId;
+        mine = mine.where((e) => e.classId == classId).toList();
+      }
+      mine.sort((a, b) => a.period.compareTo(b.period));
+    } catch (_) {
+      // 読み込めないときは「授業なし」として表示を続ける（ホーム全体は止めない）
+      mine = const [];
+    }
+    if (!mounted) return;
+    setState(() => _todayEntries = mine);
+  }
+
+  /// ログイン中のアカウントの表示名（未ログインならデモ用の名前）
+  String get _accountLabel {
+    final user = widget.session?.currentUser;
+    return user == null ? 'アカウント名' : '${user.displayName}（${user.role.label}）';
   }
 
   /// 機能ボタンの遷移先
@@ -109,6 +154,8 @@ class _HomeScreenState extends State<HomeScreen> {
           subjectRepository: widget.subjectRepository,
           canEdit: widget.canEditTimetable,
           viewer: widget.timetableViewer,
+          accountName: _accountLabel,
+          notificationCount: demoNotificationCount,
         );
       case AppFeature.subject:
         return SubjectListScreen(repository: widget.subjectRepository);
@@ -148,6 +195,8 @@ class _HomeScreenState extends State<HomeScreen> {
                   canEdit: widget.canEditTimetable,
                   viewer: widget.timetableViewer,
                   initialClassId: schoolClass.id,
+                  accountName: _accountLabel,
+                  notificationCount: demoNotificationCount,
                 ),
               ),
             ),
@@ -180,40 +229,36 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  void _openFeature(AppFeature feature) {
-    Navigator.of(context)
-        .push<void>(MaterialPageRoute(builder: (_) => _screenFor(feature)));
+  /// 画面を開き、戻ってきたら今日の時間割を読み込み直す（時間割を編集した直後でも最新になる）
+  Future<void> _push(Widget screen) async {
+    await Navigator.of(context)
+        .push<void>(MaterialPageRoute(builder: (_) => screen));
+    if (mounted) await _loadToday();
   }
 
-  void _openSettings() {
-    Navigator.of(context).push<void>(
-      MaterialPageRoute(builder: (_) => SettingsScreen(settings: _settings)),
-    );
-  }
+  void _openFeature(AppFeature feature) => _push(_screenFor(feature));
+
+  void _openSettings() => _push(SettingsScreen(settings: _settings));
 
   /// ユーザー画面（自分の情報・ロールの確認とアイコンの設定）を開く
   void _openProfile(AppUser user) {
     final session = widget.session;
     if (session == null) return;
-    Navigator.of(context).push<void>(
-      MaterialPageRoute(
-        builder: (_) => UserProfileScreen(
-          user: user,
-          repository: session.repository,
-          icons: session.icons,
-          imagePicker: widget.imagePicker,
-        ),
+    _push(
+      UserProfileScreen(
+        user: user,
+        repository: session.repository,
+        icons: session.icons,
+        imagePicker: widget.imagePicker,
       ),
     );
   }
 
   void _openUserCreate(AppUser creator) {
-    Navigator.of(context).push<void>(
-      MaterialPageRoute(
-        builder: (_) => UserCreateScreen(
-          repository: widget.session!.repository,
-          creator: creator,
-        ),
+    _push(
+      UserCreateScreen(
+        repository: widget.session!.repository,
+        creator: creator,
       ),
     );
   }
@@ -221,13 +266,11 @@ class _HomeScreenState extends State<HomeScreen> {
   void _openUserList(AppUser user) {
     final session = widget.session;
     if (session == null) return;
-    Navigator.of(context).push<void>(
-      MaterialPageRoute(
-        builder: (_) => UserListScreen(
-          repository: session.repository,
-          currentUser: user,
-          icons: session.icons,
-        ),
+    _push(
+      UserListScreen(
+        repository: session.repository,
+        currentUser: user,
+        icons: session.icons,
       ),
     );
   }
@@ -253,188 +296,124 @@ class _HomeScreenState extends State<HomeScreen> {
     if (ok == true) widget.session?.logout();
   }
 
+  /// 左のサイドバー。「チャット」「通知」は今は表示するだけで何も起きない。
+  /// 「その他機能」の下には、時間割以外の有効な機能と、設定・ユーザー関連を並べる。
+  Widget _buildSidebar(
+    AppUser? user,
+    List<AppFeature> features, {
+    required bool inDrawer,
+  }) {
+    // ドロワーから開くときは、先にドロワーを閉じる
+    VoidCallback act(VoidCallback action) => () {
+          if (inDrawer) Navigator.of(context).pop();
+          action();
+        };
+
+    return AppSidebar(
+      accountName: _accountLabel,
+      accountAvatar: user == null
+          ? null
+          : UserAvatar(
+              userId: user.id,
+              name: user.displayName,
+              cache: widget.session?.icons,
+              radius: 20,
+            ),
+      onAccountTap: user == null ? null : act(() => _openProfile(user)),
+      children: [
+        const SidebarItem(label: 'ホーム', selected: true),
+        const SidebarItem(label: 'チャット'),
+        if (features.contains(AppFeature.timetable))
+          SidebarItem(
+            label: AppFeature.timetable.label,
+            onTap: act(() => _openFeature(AppFeature.timetable)),
+          ),
+        const SidebarItem(label: '通知', badge: demoNotificationCount),
+        const SizedBox(height: 24),
+        const SidebarItem(label: 'その他機能'),
+        for (final feature in features)
+          if (feature != AppFeature.timetable)
+            SidebarItem(
+              label: feature.label,
+              compact: true,
+              onTap: act(() => _openFeature(feature)),
+            ),
+        if (features.isEmpty)
+          const Padding(
+            padding: EdgeInsets.fromLTRB(52, 8, 16, 8),
+            child: Text(
+              '有効な機能がありません\n設定から機能を有効にしてください',
+              style: TextStyle(fontSize: 13),
+            ),
+          ),
+        // 管理者だけに出す（ユーザー一覧）
+        if (user != null && user.role.isAdmin)
+          SidebarItem(
+            key: kHomeTabUserListKey,
+            label: 'ユーザー一覧',
+            compact: true,
+            onTap: act(() => _openUserList(user)),
+          ),
+        // 自分より下の役割のユーザーを作れる人（管理者・教員）だけに出す
+        if (user != null && user.role.creatableRoles.isNotEmpty)
+          SidebarItem(
+            label: 'ユーザー作成',
+            compact: true,
+            onTap: act(() => _openUserCreate(user)),
+          ),
+        if (user != null)
+          SidebarItem(
+            label: 'ユーザー',
+            compact: true,
+            onTap: act(() => _openProfile(user)),
+          ),
+        SidebarItem(
+          label: '設定',
+          compact: true,
+          onTap: act(_openSettings),
+        ),
+        if (user != null)
+          SidebarItem(
+            label: 'ログアウト',
+            compact: true,
+            onTap: act(_confirmLogout),
+          ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final user = widget.session?.currentUser;
+    final wide = MediaQuery.sizeOf(context).width >= _kWideBreakpoint;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('NEXUS'),
-        actions: [
-          if (user != null)
-            InkWell(
-              onTap: () => _openProfile(user),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: Row(
-                  children: [
-                    UserAvatar(
-                      userId: user.id,
-                      name: user.displayName,
-                      cache: widget.session?.icons,
-                      radius: 14,
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      '${user.displayName}（${user.role.label}）',
-                      style: Theme.of(context).textTheme.bodyMedium,
-                    ),
-                  ],
+    return ListenableBuilder(
+      listenable: _settings,
+      builder: (context, _) {
+        final features = _settings.enabledFeatures;
+        final sidebar = _buildSidebar(user, features, inDrawer: !wide);
+
+        return Scaffold(
+          backgroundColor: Colors.white,
+          appBar: wide ? null : AppBar(title: const Text('NEXUS')),
+          drawer: wide ? null : Drawer(child: sidebar),
+          body: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (wide) SizedBox(width: 224, child: sidebar),
+              Expanded(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(24),
+                  child: HomeDashboard(
+                    todayEntries: _todayEntries,
+                    showTimetable: features.contains(AppFeature.timetable),
+                  ),
                 ),
               ),
-            ),
-        ],
-      ),
-      body: ListenableBuilder(
-        listenable: _settings,
-        builder: (context, _) {
-          final features = _settings.enabledFeatures;
-          if (features.isEmpty) {
-            return const Center(
-              child: Padding(
-                padding: EdgeInsets.all(24),
-                child: Text(
-                  '有効な機能がありません\n設定から機能を有効にしてください',
-                  textAlign: TextAlign.center,
-                ),
-              ),
-            );
-          }
-          return ListView(
-            padding: const EdgeInsets.all(24),
-            children: [
-              for (final feature in features)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 16),
-                  child: _FeatureButton(
-                    feature: feature,
-                    onPressed: () => _openFeature(feature),
-                  ),
-                ),
-            ],
-          );
-        },
-      ),
-      bottomNavigationBar: _HomeTabBar(
-        tabs: [
-          // 管理者だけに出す（ユーザー一覧）
-          if (user != null && user.role.isAdmin)
-            _HomeTab(
-              key: kHomeTabUserListKey,
-              icon: Icons.people_alt_outlined,
-              label: 'ユーザー一覧',
-              onTap: () => _openUserList(user),
-            ),
-          // 自分より下の役割のユーザーを作れる人（管理者・教員）だけに出す
-          if (user != null && user.role.creatableRoles.isNotEmpty)
-            _HomeTab(
-              icon: Icons.person_add_alt_outlined,
-              label: 'ユーザー作成',
-              onTap: () => _openUserCreate(user),
-            ),
-          if (user != null)
-            _HomeTab(
-              icon: Icons.account_circle_outlined,
-              label: 'ユーザー',
-              onTap: () => _openProfile(user),
-            ),
-          _HomeTab(
-            icon: Icons.settings_outlined,
-            label: '設定',
-            onTap: _openSettings,
-          ),
-          if (user != null)
-            _HomeTab(icon: Icons.logout, label: 'ログアウト', onTap: _confirmLogout),
-        ],
-      ),
-    );
-  }
-}
-
-class _FeatureButton extends StatelessWidget {
-  const _FeatureButton({required this.feature, required this.onPressed});
-
-  final AppFeature feature;
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    return FilledButton.tonalIcon(
-      onPressed: onPressed,
-      icon: Icon(feature.icon, size: 32),
-      label: Text(feature.label),
-      style: FilledButton.styleFrom(
-        minimumSize: const Size.fromHeight(96),
-        textStyle: Theme.of(context).textTheme.titleLarge,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      ),
-    );
-  }
-}
-
-class _HomeTab {
-  const _HomeTab({
-    this.key,
-    required this.icon,
-    required this.label,
-    required this.onTap,
-  });
-
-  final Key? key;
-  final IconData icon;
-  final String label;
-  final VoidCallback onTap;
-}
-
-/// ホーム下部のタブ。現在は「設定」のみで、タブが増えたら [tabs] に足すと均等に並ぶ。
-class _HomeTabBar extends StatelessWidget {
-  const _HomeTabBar({required this.tabs});
-
-  final List<_HomeTab> tabs;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-
-    return Material(
-      color: scheme.surfaceContainer,
-      elevation: 3,
-      child: SafeArea(
-        top: false,
-        child: SizedBox(
-          height: 64,
-          child: Row(
-            children: [
-              for (var i = 0; i < tabs.length; i++) ...[
-                if (i > 0)
-                  VerticalDivider(
-                    width: 1,
-                    indent: 12,
-                    endIndent: 12,
-                    color: scheme.outlineVariant,
-                  ),
-                Expanded(
-                  child: InkWell(
-                    key: tabs[i].key,
-                    onTap: tabs[i].onTap,
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(tabs[i].icon),
-                        const SizedBox(height: 2),
-                        Text(
-                          tabs[i].label,
-                          style: Theme.of(context).textTheme.labelMedium,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
             ],
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }

@@ -490,7 +490,7 @@ void main() {
         )
         .color!;
 
-    /// 今週から [weeks] 週後の週の日付見出しがすべて表示されているか
+    /// 今週から [weeks] 週後の週の日付見出し（月〜日）がすべて表示されているか
     void expectWeekDates(int weeks) {
       for (final day in TimetableDay.values) {
         final date = weekDay(weeks, day);
@@ -652,16 +652,9 @@ void main() {
       expectWeekDates(0);
     });
 
-    testWidgets('前・次の週ボタンと「今日」ボタンで週を移動できる', (tester) async {
+    testWidgets('前・次の週ボタンで週を移動できる', (tester) async {
       await openTimetable(tester);
 
-      // 今週を表示中は「今日」ボタンは押せない
-      expect(
-        tester
-            .widget<TextButton>(find.widgetWithText(TextButton, '今日'))
-            .onPressed,
-        isNull,
-      );
       expectWeekDates(0);
 
       await goToNextWeek(tester);
@@ -673,8 +666,7 @@ void main() {
       await tester.pumpAndSettle();
       expectWeekDates(-1);
 
-      await tester.tap(find.widgetWithText(TextButton, '今日'));
-      await tester.pumpAndSettle();
+      await goToNextWeek(tester);
       expectWeekDates(0);
     });
 
@@ -861,6 +853,104 @@ void main() {
       );
 
       expect(find.textContaining('クラスがありません'), findsOneWidget);
+    });
+  });
+
+  group('ホームの「今日の時間割」', () {
+    final today = timetableDateOnly(DateTime.now());
+    final tomorrow = DateTime(today.year, today.month, today.day + 1);
+    final todayTitle =
+        '今日の時間割（${TimetableDay.values[today.weekday - 1].label}）';
+
+    Finder cellOnToday(String classId, int period) =>
+        find.byKey(timetableCellKey(classId, today, period));
+
+    Future<void> openHome(
+      WidgetTester tester,
+      List<TimetableEntry> seed, {
+      TimetableViewer viewer = const TimetableViewer.everyone(),
+    }) async {
+      final classRepository = InMemoryClassRepository(
+        courses: [infoSystem],
+        classes: [classA, classB],
+      );
+      final subjectRepository = InMemorySubjectRepository(seed: testSubjects);
+      await tester.pumpWidget(
+        NexusApp(
+          subjectRepository: subjectRepository,
+          classRepository: classRepository,
+          timetableRepository: InMemoryTimetableRepository(
+            classRepository: classRepository,
+            subjectRepository: subjectRepository,
+            seed: seed,
+          ),
+          timetableViewer: viewer,
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('今日の授業だけが時限順に出て、他の日の授業は出ない', (tester) async {
+      await openHome(tester, [
+        // 時限順でない並べ方で登録して、表示側で並べ替えられることも確かめる
+        examEntry.withDate(today),
+        network.withDate(today),
+        network.withDate(tomorrow).copyWith(subjectName: '明日の授業'),
+      ]);
+
+      expect(find.text(todayTitle), findsOneWidget);
+      expect(find.text('ネットワーク'), findsOneWidget);
+      expect(find.text('前期試験'), findsOneWidget);
+      expect(find.text('A101'), findsOneWidget);
+      expect(find.text('明日の授業'), findsNothing);
+      expect(
+        tester.getTopLeft(find.text('1限')).dy,
+        lessThan(tester.getTopLeft(find.text('2限')).dy),
+      );
+    });
+
+    testWidgets('今日の授業が無いときはその旨を表示する', (tester) async {
+      await openHome(tester, [network.withDate(tomorrow)]);
+
+      expect(find.text(todayTitle), findsOneWidget);
+      expect(find.text('今日の授業はありません'), findsOneWidget);
+    });
+
+    testWidgets('学生は所属クラスの授業だけが出る', (tester) async {
+      await openHome(
+        tester,
+        [network.withDate(today), examB.withDate(today)],
+        viewer: const TimetableViewer.student(classIds: {'B'}),
+      );
+
+      expect(find.text('データベース'), findsOneWidget);
+      expect(find.text('ネットワーク'), findsNothing);
+    });
+
+    testWidgets('時間割を編集してホームに戻ると、今日の時間割に反映される', (tester) async {
+      await openHome(tester, const []);
+      expect(find.text('今日の授業はありません'), findsOneWidget);
+
+      await tester.tap(find.text('時間割'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('編集'));
+      await tester.pumpAndSettle();
+      await tester.tap(cellOnToday('A', 1));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('subject_field')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(subjectLabel(testSubjects[0])).last);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('登録する'));
+      await tester.tap(find.text('登録する'));
+      await tester.pumpAndSettle();
+
+      // サイドバーの「ホーム」で戻る
+      await tester.tap(find.text('ホーム'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('今日の授業はありません'), findsNothing);
+      expect(find.text('ネットワーク'), findsOneWidget);
     });
   });
 
