@@ -8,10 +8,14 @@ class ClassroomStatusScreen extends StatefulWidget {
     super.key,
     required this.repository,
     required this.creatorUserId,
+    this.canManage = true,
   });
 
   final ApplicationRepository repository;
   final String creatorUserId;
+
+  /// 教室の登録・無効化ができるか。学生は false（空き状況の閲覧のみ）
+  final bool canManage;
 
   @override
   State<ClassroomStatusScreen> createState() => _ClassroomStatusScreenState();
@@ -102,6 +106,41 @@ class _ClassroomStatusScreenState extends State<ClassroomStatusScreen> {
     }
   }
 
+  /// 選択中の教室を無効化する（確認後）。承認済みの予約は残る
+  Future<void> _disableSelected() async {
+    final id = _selectedClassroomId;
+    if (id == null) return;
+    final name = _classrooms.firstWhere((c) => c.id == id).name;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('教室の無効化'),
+        content: Text('「$name」を無効にしますか？\n以後、申請フォームに出なくなります（承認済みの予約は残ります）。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('キャンセル'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('無効にする'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    try {
+      await widget.repository.disableClassroom(id);
+      setState(() => _selectedClassroomId = null);
+      await _load();
+    } on ApplicationPermissionException catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(error.message)));
+      }
+    }
+  }
+
   StudentApplication? _applicationAt(DateTime date, int hour) {
     final classroomId = _selectedClassroomId;
     if (classroomId == null) return null;
@@ -157,11 +196,18 @@ class _ClassroomStatusScreenState extends State<ClassroomStatusScreen> {
             ],
             onChanged: (value) => setState(() => _selectedClassroomId = value),
           ),
-          IconButton(
-            tooltip: '教室を登録',
-            onPressed: _addClassroom,
-            icon: const Icon(Icons.add_business_outlined),
-          ),
+          if (widget.canManage) ...[
+            IconButton(
+              tooltip: '教室を登録',
+              onPressed: _addClassroom,
+              icon: const Icon(Icons.add_business_outlined),
+            ),
+            IconButton(
+              tooltip: '選択中の教室を無効にする',
+              onPressed: _selectedClassroomId == null ? null : _disableSelected,
+              icon: const Icon(Icons.domain_disabled_outlined),
+            ),
+          ],
           const Spacer(),
           IconButton(
             tooltip: '前の週',

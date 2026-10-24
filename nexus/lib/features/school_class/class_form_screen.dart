@@ -7,11 +7,14 @@ import 'course.dart';
 import 'course_dialog.dart';
 import 'school_class.dart';
 
-/// クラスの作成フォーム。
+/// クラスの作成・編集フォーム。
 ///
 /// 入力項目は クラスID・年度・学科・学年・クラス名。
 /// 学科は登録済みの中から選び、足りなければその場で追加できる。
 /// 学年は選んだ学科の修業年限までしか選べない。
+///
+/// [initial] を渡すと編集になり、クラスID・年度・学科は変えられず、名前と学年だけ変更できる。
+/// 編集では [createdBy]（操作するユーザーID）と [creatorRole]（その役割）を、編集権限の判定に使う。
 /// 保存に成功すると `true` を返して閉じる。
 class ClassFormScreen extends StatefulWidget {
   const ClassFormScreen({
@@ -19,11 +22,15 @@ class ClassFormScreen extends StatefulWidget {
     required this.repository,
     this.createdBy,
     this.creatorRole,
+    this.initial,
   });
 
   final ClassRepository repository;
   final String? createdBy;
   final UserRole? creatorRole;
+
+  /// 編集するクラス。null なら新規作成
+  final SchoolClass? initial;
 
   @override
   State<ClassFormScreen> createState() => _ClassFormScreenState();
@@ -50,9 +57,19 @@ class _ClassFormScreenState extends State<ClassFormScreen> {
 
   Course? get _course => _courses.where((c) => c.id == _courseId).firstOrNull;
 
+  bool get _isEdit => widget.initial != null;
+
   @override
   void initState() {
     super.initState();
+    final initial = widget.initial;
+    if (initial != null) {
+      _idController.text = initial.id;
+      _yearController.text = '${initial.year}';
+      _nameController.text = initial.name;
+      _courseId = initial.courseId;
+      _grade = initial.grade;
+    }
     _loadCourses();
   }
 
@@ -128,11 +145,19 @@ class _ClassFormScreenState extends State<ClassFormScreen> {
     });
 
     try {
-      await widget.repository.create(
-        schoolClass,
-        createdBy: widget.createdBy,
-        creatorRole: widget.creatorRole,
-      );
+      if (_isEdit) {
+        await widget.repository.update(
+          schoolClass,
+          actorId: widget.createdBy,
+          actorRole: widget.creatorRole,
+        );
+      } else {
+        await widget.repository.create(
+          schoolClass,
+          createdBy: widget.createdBy,
+          creatorRole: widget.creatorRole,
+        );
+      }
       if (!mounted) return;
       Navigator.of(context).pop(true);
     } on DuplicateClassException catch (e) {
@@ -160,7 +185,7 @@ class _ClassFormScreenState extends State<ClassFormScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('クラスの作成')),
+      appBar: AppBar(title: Text(_isEdit ? 'クラスの編集' : 'クラスの作成')),
       body: SafeArea(
         child: _loading
             ? const Center(child: CircularProgressIndicator())
@@ -172,6 +197,7 @@ class _ClassFormScreenState extends State<ClassFormScreen> {
                     TextFormField(
                       key: const ValueKey('class_id'),
                       controller: _idController,
+                      enabled: !_isEdit,
                       decoration: const InputDecoration(
                         labelText: 'クラスID',
                         border: OutlineInputBorder(),
@@ -187,6 +213,7 @@ class _ClassFormScreenState extends State<ClassFormScreen> {
                     TextFormField(
                       key: const ValueKey('class_year'),
                       controller: _yearController,
+                      enabled: !_isEdit,
                       decoration: const InputDecoration(
                         labelText: '年度（西暦）',
                         border: OutlineInputBorder(),
@@ -222,7 +249,7 @@ class _ClassFormScreenState extends State<ClassFormScreen> {
                     const SizedBox(height: 32),
                     FilledButton(
                       onPressed: _saving ? null : _save,
-                      child: const Text('登録する'),
+                      child: Text(_isEdit ? '保存する' : '登録する'),
                     ),
                   ],
                 ),
@@ -248,7 +275,7 @@ class _ClassFormScreenState extends State<ClassFormScreen> {
               child: Text('${course.name}（${course.id}）'),
             ),
         ],
-        onChanged: _courses.isEmpty
+        onChanged: _courses.isEmpty || _isEdit
             ? null
             : (value) => setState(() {
                   _courseId = value;
@@ -265,14 +292,15 @@ class _ClassFormScreenState extends State<ClassFormScreen> {
                 ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
           ),
         ),
-      Align(
-        alignment: Alignment.centerLeft,
-        child: TextButton.icon(
-          onPressed: _addCourse,
-          icon: const Icon(Icons.add),
-          label: const Text('学科を追加'),
+      if (!_isEdit)
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: _addCourse,
+            icon: const Icon(Icons.add),
+            label: const Text('学科を追加'),
+          ),
         ),
-      ),
     ];
   }
 

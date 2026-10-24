@@ -10,10 +10,14 @@ class SubjectDetailScreen extends StatefulWidget {
     super.key,
     required this.repository,
     required this.subjectId,
+    this.canManage = true,
   });
 
   final SubjectRepository repository;
   final String subjectId;
+
+  /// 編集・削除ボタンを出すか。学生は false
+  final bool canManage;
 
   @override
   State<SubjectDetailScreen> createState() => _SubjectDetailScreenState();
@@ -98,7 +102,7 @@ class _SubjectDetailScreenState extends State<SubjectDetailScreen> {
       appBar: AppBar(
         title: const Text('授業科目の確認'),
         actions: [
-          if (subject != null) ...[
+          if (subject != null && widget.canManage) ...[
             IconButton(
               tooltip: '編集',
               icon: const Icon(Icons.edit_outlined),

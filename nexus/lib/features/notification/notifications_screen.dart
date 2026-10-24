@@ -9,9 +9,17 @@ import 'system_notifier.dart';
 /// OSの通知（Android / Linux）が許可されていないときは、上に案内を出す。
 /// 許可されていなくても、通知はこの一覧で確認できる。
 class NotificationsScreen extends StatefulWidget {
-  const NotificationsScreen({super.key, required this.center});
+  const NotificationsScreen({
+    super.key,
+    required this.center,
+    this.onOpenChatRoom,
+  });
 
   final NotificationCenter center;
+
+  /// チャットの通知をタップしたときに、その会話（ルームID）を開く動作。
+  /// 省略すると、他の通知と同じように内容をポップアップで表示する
+  final void Function(String roomId)? onOpenChatRoom;
 
   @override
   State<NotificationsScreen> createState() => _NotificationsScreenState();
@@ -40,6 +48,15 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       await _load();
     }
     if (!mounted) return;
+    // チャットの通知は、内容をポップアップで見せる代わりに、その会話を開く
+    final roomId = notification.refId;
+    final openChat = widget.onOpenChatRoom;
+    if (notification.kind == NotificationKind.chatMessage &&
+        roomId != null &&
+        openChat != null) {
+      openChat(roomId);
+      return;
+    }
     await showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
@@ -135,9 +152,11 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     return ListTile(
       key: ValueKey('notification_${n.id}'),
       leading: Icon(
-        n.kind == NotificationKind.timetableAdded
-            ? Icons.event_available_outlined
-            : Icons.edit_calendar_outlined,
+        switch (n.kind) {
+          NotificationKind.timetableAdded => Icons.event_available_outlined,
+          NotificationKind.chatMessage => Icons.chat_bubble_outline,
+          NotificationKind.timetableUpdated => Icons.edit_calendar_outlined,
+        },
         color: unread ? theme.colorScheme.primary : theme.colorScheme.outline,
       ),
       title: Text(

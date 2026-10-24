@@ -19,6 +19,16 @@ abstract class AcademicRecordsRepository {
     required UserRole actorRole,
   });
 
+  /// 登録済みの出席を取り消して「未登録」に戻す（学生は不可）
+  Future<void> deleteAttendance({
+    required String classId,
+    required String studentId,
+    required DateTime date,
+    required String subjectId,
+    required int period,
+    required UserRole actorRole,
+  });
+
   Future<List<GradeRecord>> grades({
     required String userId,
     required UserRole role,
@@ -87,6 +97,28 @@ class InMemoryAcademicRecordsRepository implements AcademicRecordsRepository {
     } else {
       _attendance.add(value);
     }
+  }
+
+  @override
+  Future<void> deleteAttendance({
+    required String classId,
+    required String studentId,
+    required DateTime date,
+    required String subjectId,
+    required int period,
+    required UserRole actorRole,
+  }) async {
+    if (actorRole == UserRole.student) {
+      throw const RecordsPermissionException();
+    }
+    _attendance.removeWhere(
+      (item) =>
+          item.classId == classId &&
+          item.studentId == studentId &&
+          dateKey(item.date) == dateKey(date) &&
+          item.subjectId == subjectId &&
+          item.period == period,
+    );
   }
 
   @override
@@ -178,6 +210,24 @@ class SqfliteAcademicRecordsRepository implements AcademicRecordsRepository {
         'recorded_by': actorId,
       },
       conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  @override
+  Future<void> deleteAttendance({
+    required String classId,
+    required String studentId,
+    required DateTime date,
+    required String subjectId,
+    required int period,
+    required UserRole actorRole,
+  }) async {
+    _requireStaff(actorRole);
+    await _db.delete(
+      'attendance_records',
+      where:
+          'class_id = ? AND student_id = ? AND date = ? AND subject_id = ? AND period = ?',
+      whereArgs: [classId, studentId, dateKey(date), subjectId, period],
     );
   }
 

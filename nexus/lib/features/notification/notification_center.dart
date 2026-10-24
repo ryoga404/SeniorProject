@@ -17,10 +17,14 @@ import 'system_notifier.dart';
 ///
 /// 未読数が変わると通知されるので、画面は [ListenableBuilder] で購読する。
 class NotificationCenter extends ChangeNotifier {
+  /// [pollInterval] を渡すと、ログインしている間その間隔で [refresh] を繰り返す。
+  /// 別の端末・プロセスが作った通知（チャットの新着など）を、ほぼリアルタイムで受け取るためのもの。
+  /// 省略すると繰り返さない（テストでは省略する）
   NotificationCenter({
     required this.repository,
     required this.systemNotifier,
     AuthSession? session,
+    this.pollInterval,
   }) : _session = session {
     session?.addListener(_onSessionChanged);
     // すでにログイン済み（起動時に復元された）なら、すぐ始める
@@ -31,6 +35,9 @@ class NotificationCenter extends ChangeNotifier {
   final SystemNotifier systemNotifier;
   final AuthSession? _session;
 
+  /// ログイン中に [refresh] を繰り返す間隔。null なら繰り返さない
+  final Duration? pollInterval;
+
   /// 一度にOSの通知として出す最大件数。長く開かなかった後に、通知が何十件も一斉に出るのを防ぐ。
   /// 超えた分は、アプリの通知一覧にだけ残す（新しいものを優先して出す）
   static const int maxSystemNotificationsPerRefresh = 10;
@@ -39,6 +46,10 @@ class NotificationCenter extends ChangeNotifier {
   int _unreadCount = 0;
   bool? _permissionGranted;
   bool _disposed = false;
+  Timer? _timer;
+
+  /// いま画面で開いているチャットの会話のID。その会話の新着通知は、OSの通知を出さず既読にする
+  String? _activeChatRoomId;
 
   /// [refresh] を1つずつ順番に実行するための列（同時に動くと同じ通知を二重に出してしまう）
   Future<void> _queue = Future<void>.value();
@@ -58,8 +69,34 @@ class NotificationCenter extends ChangeNotifier {
     if (id == _userId) return;
     _userId = id;
     _unreadCount = 0;
+    _activeChatRoomId = null;
+    _restartTimer();
     notifyListeners();
     if (id != null) unawaited(refresh());
+  }
+
+  /// ログインしている間だけ、[pollInterval] ごとに [refresh] する
+  void _restartTimer() {
+    _timer?.cancel();
+    _timer = null;
+    final interval = pollInterval;
+    if (interval == null || _userId == null || _disposed) return;
+    _timer = Timer.periodic(interval, (_) => unawaited(refresh()));
+  }
+
+  /// 画面で開いているチャットの会話を伝える（閉じたら null）。
+  ///
+  /// 開いている会話に届いた通知は、画面ですでに見えているので、OSの通知を出さずに既読にする
+  void setActiveChatRoom(String? roomId) {
+    _activeChatRoomId = roomId;
+  }
+
+  /// 会話 [roomId] を閉じたことを伝える。いま開いている会話が [roomId] のときだけ解除する。
+  ///
+  /// 会話を切り替えるときは、新しい画面の開始が古い画面の破棄より先に起きる。
+  /// 無条件に null に戻すと、新しい会話の設定を消してしまうので、こちらを使う
+  void clearActiveChatRoom(String roomId) {
+    if (_activeChatRoomId == roomId) _activeChatRoomId = null;
   }
 
   /// 未配信の通知をOSの通知として表示し、未読数を数え直す。
@@ -73,13 +110,36 @@ class NotificationCenter extends ChangeNotifier {
     final userId = _userId;
     if (userId == null || _disposed) return;
     try {
+      final permissionBefore = _permissionGranted;
       await _ensurePermission();
       final pending = await repository.undelivered(userId);
       if (pending.isNotEmpty) {
-        if (_permissionGranted == true) {
-          final recent = pending.length > maxSystemNotificationsPerRefresh
-              ? pending.sublist(pending.length - maxSystemNotificationsPerRefresh)
-              : pending;
+        // 開いている会話の通知は、OSの通知を出さずに既読にする
+        final activeRoom = _activeChatRoomId;
+        final hidden = [
+          for (final n in pending)
+            if (activeRoom != null &&
+                n.kind == NotificationKind.chatMessage &&
+                n.refId == activeRoom)
+              n,
+        ];
+        final visible = [
+          for (final n in pending)
+            if (!hidden.contains(n)) n,
+        ];
+        if (hidden.isNotEmpty) {
+          await repository.markReadByRef(
+            userId,
+            kind: NotificationKind.chatMessage,
+            refId: activeRoom!,
+          );
+        }
+        if (visible.isNotEmpty && _permissionGranted == true) {
+          final recent = visible.length > maxSystemNotificationsPerRefresh
+              ? visible.sublist(
+                  visible.length - maxSystemNotificationsPerRefresh,
+                )
+              : visible;
           for (final notification in recent) {
             await _show(notification);
           }
@@ -89,7 +149,14 @@ class NotificationCenter extends ChangeNotifier {
         await repository.markDelivered([for (final n in pending) n.id]);
       }
       final unread = await repository.unreadCount(userId);
-      if (_userId == userId) _unreadCount = unread;
+      if (_userId == userId) {
+        final changed = unread != _unreadCount;
+        _unreadCount = unread;
+        // 定期更新では、何も変わらないのに画面を作り直さない
+        if (!changed && pending.isEmpty && permissionBefore == _permissionGranted) {
+          return;
+        }
+      }
     } catch (e, stack) {
       debugPrint('[通知] 更新に失敗: $e\n$stack');
     }
@@ -149,6 +216,18 @@ class NotificationCenter extends ChangeNotifier {
     await _reloadUnread(userId);
   }
 
+  /// チャットの会話 [roomId] の通知をまとめて既読にする（会話を開いたときに呼ぶ）
+  Future<void> markChatRoomRead(String roomId) async {
+    final userId = _userId;
+    if (userId == null) return;
+    await repository.markReadByRef(
+      userId,
+      kind: NotificationKind.chatMessage,
+      refId: roomId,
+    );
+    await _reloadUnread(userId);
+  }
+
   Future<void> _reloadUnread(String userId) async {
     final unread = await repository.unreadCount(userId);
     if (_disposed || _userId != userId) return;
@@ -159,6 +238,7 @@ class NotificationCenter extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _timer?.cancel();
     _session?.removeListener(_onSessionChanged);
     super.dispose();
   }

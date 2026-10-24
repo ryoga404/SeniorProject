@@ -25,6 +25,14 @@ abstract class NotificationRepository {
 
   /// [userId] 宛ての通知をすべて既読にする
   Future<void> markAllRead(String userId);
+
+  /// [userId] 宛てで、種類が [kind]・対象が [refId] の通知を既読にする。
+  /// チャットの会話を開いたとき、その会話の通知をまとめて既読にするのに使う
+  Future<void> markReadByRef(
+    String userId, {
+    required NotificationKind kind,
+    required String refId,
+  });
 }
 
 /// メモリ上に保持するだけの実装（アプリ終了でデータは消える）
@@ -46,6 +54,7 @@ class InMemoryNotificationRepository implements NotificationRepository {
           id: _nextId++,
           userId: n.userId,
           classId: n.classId,
+          refId: n.refId,
           kind: n.kind,
           title: n.title,
           body: n.body,
@@ -101,6 +110,20 @@ class InMemoryNotificationRepository implements NotificationRepository {
     );
   }
 
+  @override
+  Future<void> markReadByRef(
+    String userId, {
+    required NotificationKind kind,
+    required String refId,
+  }) async {
+    final readAt = _now();
+    _replace(
+      (n) =>
+          n.userId == userId && n.kind == kind && n.refId == refId && !n.isRead,
+      (n) => _copy(n, readAt: readAt),
+    );
+  }
+
   void _replace(
     bool Function(AppNotification) test,
     AppNotification Function(AppNotification) change,
@@ -119,6 +142,7 @@ class InMemoryNotificationRepository implements NotificationRepository {
         id: n.id,
         userId: n.userId,
         classId: n.classId,
+        refId: n.refId,
         kind: n.kind,
         title: n.title,
         body: n.body,

@@ -18,6 +18,8 @@ import 'features/auth/web_otp_sender.dart';
 import 'features/application/sqflite_application_repository.dart';
 import 'features/application/application_repository.dart';
 import 'features/application/in_memory_application_repository.dart';
+import 'features/chat/chat_center.dart';
+import 'features/chat/sqflite_chat_repository.dart';
 import 'features/class_room/class_room_repository.dart';
 import 'features/class_room/local_file_service.dart';
 import 'features/class_room/sqflite_class_room_repository.dart';
@@ -32,7 +34,6 @@ import 'features/school_class/sqflite_class_repository.dart';
 import 'features/settings/feature_settings.dart';
 import 'features/records/records_repository.dart';
 import 'features/subject/subject_repository.dart';
-import 'features/subject/subject_sample_data.dart';
 import 'features/timetable/sqflite_timetable_repository.dart';
 import 'features/timetable/timetable_repository.dart';
 import 'features/timetable/timetable_viewer.dart';
@@ -91,6 +92,10 @@ OtpSender _createOtpSender() {
   return SmtpOtpSender();
 }
 
+/// ログイン中に、通知・チャットの新着を読み直す間隔。短いほどリアルタイムに近いが、DBを読む回数が増える。
+/// 端末内のDBなので3秒でも軽い。サーバーのDBに移したら、サーバーからの即時通知（WebSocketなど）に置き換える。
+const Duration _realtimePollInterval = Duration(seconds: 3);
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   AppDatabase.initializeFactory();
@@ -106,9 +111,9 @@ Future<void> main() async {
   final filesDirectoryFuture = kIsWeb
       ? Future<String?>.value(null)
       : AppDatabase.filesDirectory();
-  // 科目は DB 接続が決まるまでメモリ上で動かす。時間割と同じインスタンスを共有し、
-  // 科目機能に登録した科目だけを時間割に入れられるようにする
-  final subjectRepository = InMemorySubjectRepository(seed: sampleSubjects);
+  // 科目は DB 接続が決まるまでメモリ上で動かす（初期登録の科目はなし）。時間割と同じインスタンスを共有し、
+  // 科目機能で教員が登録した科目だけを時間割に入れられるようにする
+  final subjectRepository = InMemorySubjectRepository();
   // ユーザー（ログイン・ユーザー作成）も同じDBに保存する。ユーザーがいなければ初期管理者の作成から始める。
   // ログイン中のユーザーIDは端末に覚えておき、次の起動でもログインしたままにする（ログアウトで忘れる）
   final session = AuthSession(
@@ -135,6 +140,18 @@ Future<void> main() async {
         ? LocalSystemNotifier()
         : const NoopSystemNotifier(),
     session: session,
+    // 別の端末・プロセスからのチャットの新着も、数秒以内にOSの通知として出す
+    pollInterval: _realtimePollInterval,
+  );
+
+  // チャット（1対1のテキスト）も同じDBに保存する。送信すると相手への通知を作り、
+  // 相手の通知センターの定期更新でOSの通知が出る
+  final chatCenter = ChatCenter(
+    repository: SqfliteChatRepository(database),
+    notifications: notificationRepository,
+    session: session,
+    notificationCenter: notificationCenter,
+    pollInterval: _realtimePollInterval,
   );
 
   runApp(
@@ -145,6 +162,7 @@ Future<void> main() async {
       classRoomRepository: configuredClassRoomRepository,
       notificationRepository: notificationRepository,
       notificationCenter: notificationCenter,
+      chatCenter: chatCenter,
       applicationRepository: SqfliteApplicationRepository(database),
       academicRecordsRepository: SqfliteAcademicRecordsRepository(database),
       subjectRepository: subjectRepository,
@@ -182,6 +200,7 @@ class NexusApp extends StatelessWidget {
     AuthSession? session,
     NotificationRepository? notificationRepository,
     NotificationCenter? notificationCenter,
+    ChatCenter? chatCenter,
   }) {
     final classes = classRepository ?? InMemoryClassRepository();
     final rooms =
@@ -208,6 +227,7 @@ class NexusApp extends StatelessWidget {
       featureSettings: featureSettings,
       session: session,
       notificationCenter: notificationCenter,
+      chatCenter: chatCenter,
       // 時間割を追加・更新したとき、そのクラスのメンバーへの通知を作る
       timetableNotifier: TimetableChangeNotifier(
         classRoomRepository: rooms,
@@ -232,6 +252,7 @@ class NexusApp extends StatelessWidget {
     required this.featureSettings,
     required this.session,
     required this.notificationCenter,
+    required this.chatCenter,
     required this.timetableNotifier,
   });
 
@@ -268,6 +289,9 @@ class NexusApp extends StatelessWidget {
   /// ログイン中のユーザーの通知（未読バッジ・通知一覧・OSの通知）。省略するとこれらは使わない。
   final NotificationCenter? notificationCenter;
 
+  /// チャット（1対1のテキスト）。省略するとサイドバーの「チャット」は何も起きない。
+  final ChatCenter? chatCenter;
+
   /// 時間割を追加・更新したときに、そのクラスのユーザーへの通知を作る。
   final TimetableChangeNotifier timetableNotifier;
 
@@ -287,6 +311,7 @@ class NexusApp extends StatelessWidget {
       featureSettings: featureSettings,
       session: session,
       notificationCenter: notificationCenter,
+      chatCenter: chatCenter,
       timetableNotifier: timetableNotifier,
     );
 

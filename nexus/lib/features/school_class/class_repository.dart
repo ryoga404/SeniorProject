@@ -49,6 +49,53 @@ class ClassCreationPermissionException extends ClassRepositoryException {
   const ClassCreationPermissionException() : super('クラスを作成できるのは教員だけです');
 }
 
+/// クラスを編集・削除する権限がない
+class ClassEditPermissionException extends ClassRepositoryException {
+  const ClassEditPermissionException()
+      : super('クラスを編集・削除できるのは、作成した教員か管理者だけです');
+}
+
+/// 指定したクラスが存在しない
+class ClassNotFoundException extends ClassRepositoryException {
+  ClassNotFoundException(String id) : super('クラスID「$id」のクラスが見つかりません');
+}
+
+/// 時間割・連絡事項・ファイル・出席・成績のいずれかが登録されているクラスは削除できない
+class ClassInUseException extends ClassRepositoryException {
+  const ClassInUseException()
+      : super('時間割・連絡事項・ファイル・出席・成績が登録されているクラスは削除できません');
+}
+
+/// クラスがある学科は削除できない
+class CourseInUseException extends ClassRepositoryException {
+  CourseInUseException(Course course)
+      : super('学科「${course.name}」にはクラスがあるため削除できません');
+}
+
+/// 修業年限を、既存クラスの学年より小さくはできない
+class CourseYearsConflictException extends ClassRepositoryException {
+  CourseYearsConflictException(Course course, int maxGrade)
+      : super(
+          '学科「${course.name}」には$maxGrade年のクラスがあるため、'
+          '修業年限を$maxGrade年未満にはできません',
+        );
+}
+
+/// [schoolClass] を編集・削除できるか。
+///
+/// 管理者と、そのクラスを作成した教員だけ（作成者が記録されていない古いクラスは、どの教員でも）。
+/// [actorRole] が null（ログインなしで動かしている開発時など）のときは制限しない。
+bool canManageClass(
+  SchoolClass schoolClass, {
+  String? actorId,
+  UserRole? actorRole,
+}) {
+  if (actorRole == null) return true;
+  if (actorRole.isAdmin) return true;
+  if (!actorRole.isTeacher) return false;
+  return schoolClass.createdBy == null || schoolClass.createdBy == actorId;
+}
+
 /// クラス・学科の保存先。
 ///
 /// 通常は [SqfliteClassRepository]（端末内のSQLite）を使い、
@@ -82,6 +129,36 @@ abstract class ClassRepository {
 
   /// クラスが登録されている年度の一覧（新しい順・重複なし）。絞り込み用
   Future<List<int>> years();
+
+  /// クラスの名前と学年を変更する。ID・年度・学科は変えられない（[schoolClass] のそれらは無視する）。
+  /// - クラスが無ければ [ClassNotFoundException]
+  /// - [canManageClass] でなければ [ClassEditPermissionException]
+  /// - 学年が 1〜修業年限 の範囲外なら [InvalidGradeException]
+  /// - 同じ年度・学科・学年・クラス名があれば [DuplicateClassNameException]
+  Future<void> update(
+    SchoolClass schoolClass, {
+    String? actorId,
+    UserRole? actorRole,
+  });
+
+  /// クラスを削除する。クラス所属のメンバーは一緒に消える。
+  /// - クラスが無ければ [ClassNotFoundException]
+  /// - [canManageClass] でなければ [ClassEditPermissionException]
+  /// - 時間割・連絡事項・ファイル・出席・成績があれば [ClassInUseException]
+  ///   （これを確かめられるのは [SqfliteClassRepository] だけ。メモリ上の実装は他のデータを知らない）
+  Future<void> delete(
+    String id, {
+    String? actorId,
+    UserRole? actorRole,
+  });
+
+  /// 学科の名前と修業年限を変更する。
+  /// - 学科が無ければ [CourseNotFoundException]
+  /// - 修業年限を既存クラスの学年より小さくすると [CourseYearsConflictException]
+  Future<void> updateCourse(Course course);
+
+  /// 学科を削除する。クラスがある学科は [CourseInUseException]、無ければ [CourseNotFoundException]
+  Future<void> deleteCourse(String id);
 }
 
 /// メモリ上に保持するだけの実装（アプリ終了でデータは消える）
@@ -155,6 +232,78 @@ class InMemoryClassRepository implements ClassRepository {
       name: schoolClass.name,
       createdBy: createdBy ?? schoolClass.createdBy,
     );
+  }
+
+  @override
+  Future<void> update(
+    SchoolClass schoolClass, {
+    String? actorId,
+    UserRole? actorRole,
+  }) async {
+    final current = _classes[schoolClass.id];
+    if (current == null) throw ClassNotFoundException(schoolClass.id);
+    if (!canManageClass(current, actorId: actorId, actorRole: actorRole)) {
+      throw const ClassEditPermissionException();
+    }
+    final course = _courses[current.courseId];
+    if (course != null &&
+        (schoolClass.grade < 1 || schoolClass.grade > course.years)) {
+      throw InvalidGradeException(course);
+    }
+    final edited = SchoolClass(
+      id: current.id,
+      year: current.year,
+      courseId: current.courseId,
+      grade: schoolClass.grade,
+      name: schoolClass.name,
+      createdBy: current.createdBy,
+    );
+    final sameName = _classes.values.any(
+      (other) =>
+          other.id != current.id &&
+          other.year == edited.year &&
+          other.courseId == edited.courseId &&
+          other.grade == edited.grade &&
+          other.name == edited.name,
+    );
+    if (sameName) throw DuplicateClassNameException(edited);
+    _classes[current.id] = edited;
+  }
+
+  @override
+  Future<void> delete(
+    String id, {
+    String? actorId,
+    UserRole? actorRole,
+  }) async {
+    final current = _classes[id];
+    if (current == null) throw ClassNotFoundException(id);
+    if (!canManageClass(current, actorId: actorId, actorRole: actorRole)) {
+      throw const ClassEditPermissionException();
+    }
+    _classes.remove(id);
+  }
+
+  @override
+  Future<void> updateCourse(Course course) async {
+    if (!_courses.containsKey(course.id)) throw CourseNotFoundException(course.id);
+    final maxGrade = _classes.values
+        .where((c) => c.courseId == course.id)
+        .fold<int>(0, (m, c) => c.grade > m ? c.grade : m);
+    if (course.years < maxGrade) {
+      throw CourseYearsConflictException(course, maxGrade);
+    }
+    _courses[course.id] = course;
+  }
+
+  @override
+  Future<void> deleteCourse(String id) async {
+    final course = _courses[id];
+    if (course == null) throw CourseNotFoundException(id);
+    if (_classes.values.any((c) => c.courseId == id)) {
+      throw CourseInUseException(course);
+    }
+    _courses.remove(id);
   }
 
   @override

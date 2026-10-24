@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'features/auth/auth_session.dart';
@@ -16,6 +18,8 @@ import 'features/class_room/class_room.dart';
 import 'features/class_room/class_room_repository.dart';
 import 'features/class_room/class_room_screen.dart';
 import 'features/class_room/local_file_service.dart';
+import 'features/chat/chat_center.dart';
+import 'features/chat/chat_screen.dart';
 import 'features/home/home_dashboard.dart';
 import 'features/notification/notification_center.dart';
 import 'features/notification/notifications_screen.dart';
@@ -37,7 +41,7 @@ import 'features/timetable/timetable_viewer.dart';
 const Key kHomeTabUserListKey = ValueKey('home_tab_user_list');
 
 /// この幅以上ならサイドバーを常時表示し、未満ならドロワーにする
-const double _kWideBreakpoint = 700;
+const double _kWideBreakpoint = kSidebarWideBreakpoint;
 
 /// アプリのホーム画面。
 ///
@@ -62,6 +66,7 @@ class HomeScreen extends StatefulWidget {
     this.session,
     this.notificationCenter,
     this.timetableNotifier,
+    this.chatCenter,
   });
 
   final SubjectRepository subjectRepository;
@@ -98,6 +103,10 @@ class HomeScreen extends StatefulWidget {
   /// 時間割を追加・更新したときに、そのクラスのユーザーへの通知を作る。省略すると作らない
   final TimetableChangeNotifier? timetableNotifier;
 
+  /// チャット（1対1のテキスト）。サイドバーの「チャット」の未読バッジと、チャット画面に使う。
+  /// 省略するか、ログインしていないときは、「チャット」を押しても何も起きない
+  final ChatCenter? chatCenter;
+
   @override
   State<HomeScreen> createState() => _HomeScreenState();
 }
@@ -107,7 +116,19 @@ class _HomeScreenState extends State<HomeScreen> {
   late final bool _ownsSettings;
 
   /// 今日の授業（時限順）。読み込み中は null
-  List<TimetableEntry>? _todayEntries;
+  final ValueNotifier<List<TimetableEntry>?> _today = ValueNotifier(null);
+
+  /// 幅が広いとき、サイドバーの右側で画面を切り替える Navigator。
+  /// サイドバーは作り直さず、この中身だけが変わる
+  final GlobalKey<NavigatorState> _contentKey = GlobalKey<NavigatorState>();
+  late final _HomeRouteObserver _observer = _HomeRouteObserver(_onReturnedHome);
+
+  /// サイドバーで選択中の項目（下線付き）。ホームなら [_homeSelected]、機能なら [_currentFeature]、
+  /// 通知なら [_notificationsSelected]、チャットなら [_chatSelected]。設定・ユーザー系の画面ではどれも選ばれない
+  bool _homeSelected = true;
+  AppFeature? _currentFeature;
+  bool _notificationsSelected = false;
+  bool _chatSelected = false;
 
   @override
   void initState() {
@@ -120,6 +141,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void dispose() {
     if (_ownsSettings) _settings.dispose();
+    _today.dispose();
     super.dispose();
   }
 
@@ -146,8 +168,44 @@ class _HomeScreenState extends State<HomeScreen> {
       mine = const [];
     }
     if (!mounted) return;
-    setState(() => _todayEntries = mine);
+    _today.value = mine;
   }
+
+  /// サイドバーを常時表示する幅か
+  bool get _isWide => MediaQuery.sizeOf(context).width >= _kWideBreakpoint;
+
+  /// 右側の画面がホームに戻ったときの後始末（戻るボタンで戻った場合も含む）。
+  /// サイドバーの選択をホームに戻し、今日の時間割を読み直す
+  void _onReturnedHome() {
+    // 画面遷移の最中に setState しないよう、次のフレームで行う
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      setState(() {
+        _homeSelected = true;
+        _currentFeature = null;
+        _notificationsSelected = false;
+        _chatSelected = false;
+      });
+      _loadToday();
+    });
+  }
+
+  /// アニメーションなしのルート（右側の画面を、サイドバーはそのままで即座に切り替える）
+  PageRoute<void> _plainRoute(Widget screen) => PageRouteBuilder<void>(
+        opaque: true,
+        transitionDuration: Duration.zero,
+        reverseTransitionDuration: Duration.zero,
+        pageBuilder: (_, __, ___) => screen,
+      );
+
+  /// 学生以外か。未ログイン（開発用にログインなしで動かす場合）は制限しない
+  bool get _isStaff {
+    final user = widget.session?.currentUser;
+    return user == null || user.role.isStaff;
+  }
+
+  /// 時間割を編集できるか。画面の設定が許可していて、かつ学生以外のときだけ
+  bool get _canEditTimetable => widget.canEditTimetable && _isStaff;
 
   /// ログイン中のアカウントの表示名（未ログインならデモ用の名前）
   String get _accountLabel {
@@ -176,14 +234,18 @@ class _HomeScreenState extends State<HomeScreen> {
           repository: widget.timetableRepository,
           classRepository: widget.classRepository,
           subjectRepository: widget.subjectRepository,
-          canEdit: widget.canEditTimetable,
+          canEdit: _canEditTimetable,
           viewer: widget.timetableViewer,
           accountName: _accountLabel,
           notificationCount: widget.notificationCenter?.unreadCount ?? 0,
           onEntrySaved: _onTimetableSaved,
+          embedded: true,
         );
       case AppFeature.subject:
-        return SubjectListScreen(repository: widget.subjectRepository);
+        return SubjectListScreen(
+          repository: widget.subjectRepository,
+          canManage: _isStaff,
+        );
       case AppFeature.schoolClass:
         final user = widget.session?.currentUser;
         return ClassListScreen(
@@ -211,21 +273,20 @@ class _HomeScreenState extends State<HomeScreen> {
             authorName:
                 widget.session?.currentUser?.displayName ?? kSystemUserName,
             // 時間割は、すでにある時間割画面をそのクラスのタブで開く
-            onOpenTimetable: () => Navigator.of(context).push<void>(
-              MaterialPageRoute(
-                builder: (_) => TimetableScreen(
-                  repository: widget.timetableRepository,
-                  classRepository: widget.classRepository,
-                  subjectRepository: widget.subjectRepository,
-                  canEdit: widget.canEditTimetable,
-                  viewer: widget.timetableViewer,
-                  initialClassId: schoolClass.id,
-                  accountName: _accountLabel,
-                  notificationCount:
-                      widget.notificationCenter?.unreadCount ?? 0,
-                  onEntrySaved: _onTimetableSaved,
-                ),
+            onOpenTimetable: () => _push(
+              TimetableScreen(
+                repository: widget.timetableRepository,
+                classRepository: widget.classRepository,
+                subjectRepository: widget.subjectRepository,
+                canEdit: _canEditTimetable,
+                viewer: widget.timetableViewer,
+                initialClassId: schoolClass.id,
+                accountName: _accountLabel,
+                notificationCount: widget.notificationCenter?.unreadCount ?? 0,
+                onEntrySaved: _onTimetableSaved,
+                embedded: true,
               ),
+              current: AppFeature.timetable,
             ),
           ),
         );
@@ -252,26 +313,91 @@ class _HomeScreenState extends State<HomeScreen> {
             user: user,
           );
         }
-        return AcademicRecordsScreen(repository: repository, user: user);
+        return AcademicRecordsScreen(
+          repository: repository,
+          user: user,
+          subjects: widget.subjectRepository,
+        );
     }
   }
 
   /// 画面を開き、戻ってきたら今日の時間割を読み込み直す（時間割を編集した直後でも最新になる）
-  Future<void> _push(Widget screen) async {
+  ///
+  /// 幅が広いときは、サイドバーはそのままで右パネルの中身だけを即座に切り替える。
+  /// 幅が狭いときは、従来どおり画面全体を重ねて開く。
+  /// [current] はサイドバーで選択中にする機能、[notifications] は「通知」を選択中にするか。
+  Future<void> _push(
+    Widget screen, {
+    AppFeature? current,
+    bool notifications = false,
+    bool chat = false,
+  }) async {
+    if (_isWide) {
+      final navigator = _contentKey.currentState;
+      if (navigator == null) return;
+      setState(() {
+        _homeSelected = false;
+        _currentFeature = current;
+        _notificationsSelected = notifications;
+        _chatSelected = chat;
+      });
+      // 重ねていくのではなく、ホーム以外を入れ替える（戻るとホーム）
+      unawaited(navigator.pushAndRemoveUntil<void>(
+        _plainRoute(screen),
+        (route) => route.isFirst,
+      ));
+      return;
+    }
     await Navigator.of(context)
         .push<void>(MaterialPageRoute(builder: (_) => screen));
     if (mounted) await _loadToday();
   }
 
-  void _openFeature(AppFeature feature) => _push(_screenFor(feature));
+  /// 右パネルをホームに戻す
+  void _goHome() {
+    _contentKey.currentState?.popUntil((route) => route.isFirst);
+  }
+
+  void _openFeature(AppFeature feature) =>
+      _push(_screenFor(feature), current: feature);
 
   void _openSettings() => _push(SettingsScreen(settings: _settings));
 
-  /// 通知一覧を開く
+  /// 通知一覧を開く。チャットの通知をタップすると、その会話を開く
   void _openNotifications() {
     final center = widget.notificationCenter;
     if (center == null) return;
-    _push(NotificationsScreen(center: center));
+    _push(
+      NotificationsScreen(
+        center: center,
+        onOpenChatRoom: _canChat ? (roomId) => _openChat(roomId: roomId) : null,
+      ),
+      notifications: true,
+    );
+  }
+
+  /// チャットを使えるか（チャットの仕組みとログインがあるとき）
+  bool get _canChat =>
+      widget.chatCenter != null &&
+      widget.session?.currentUser != null;
+
+  /// チャットを開く。[roomId] を渡すと、最初からその会話を開いておく
+  void _openChat({String? roomId}) {
+    final chat = widget.chatCenter;
+    final session = widget.session;
+    final user = session?.currentUser;
+    if (chat == null || session == null || user == null) return;
+    _push(
+      ChatScreen(
+        chat: chat,
+        user: user,
+        loadUsers: session.repository.allUsers,
+        icons: session.icons,
+        initialRoomId: roomId,
+        pollInterval: chat.pollInterval,
+      ),
+      chat: true,
+    );
   }
 
   /// ユーザー画面（自分の情報・ロールの確認とアイコンの設定）を開く
@@ -330,13 +456,22 @@ class _HomeScreenState extends State<HomeScreen> {
     if (ok == true) widget.session?.logout();
   }
 
-  /// 左のサイドバー。「チャット」は今は表示するだけで何も起きない。
+  /// 左のサイドバー。「チャット」には未読メッセージのバッジが出て、押すとチャットを開く。
   /// 「通知」には未読件数のバッジが出て、押すと通知一覧を開く。
   /// 「その他機能」の下には、時間割以外の有効な機能と、設定・ユーザー関連を並べる。
+  ///
+  /// ホーム画面では [pushed] が false、各機能の画面（[_push] で開いたもの）の中では true。
+  /// 機能の画面の中から選ぶと、いったんホームまで戻ってから選んだ画面を開く。
+  /// 選択中の項目（下線付き）は、ホームなら [home]、機能なら [current]、通知なら [notifications]、
+  /// チャットなら [chat]。
   Widget _buildSidebar(
     AppUser? user,
     List<AppFeature> features, {
     required bool inDrawer,
+    bool home = false,
+    AppFeature? current,
+    bool notifications = false,
+    bool chat = false,
   }) {
     // ドロワーから開くときは、先にドロワーを閉じる
     VoidCallback act(VoidCallback action) => () {
@@ -345,7 +480,9 @@ class _HomeScreenState extends State<HomeScreen> {
         };
 
     return AppSidebar(
-      accountName: _accountLabel,
+      // 名前だけを出し、ロールはその下に小さく出す
+      accountName: user?.displayName ?? 'アカウント名',
+      accountRole: user?.role.label,
       accountAvatar: user == null
           ? null
           : UserAvatar(
@@ -356,17 +493,32 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
       onAccountTap: user == null ? null : act(() => _openProfile(user)),
       children: [
-        const SidebarItem(label: 'ホーム', selected: true),
-        const SidebarItem(label: 'チャット'),
+        SidebarItem(
+          label: 'ホーム',
+          selected: home,
+          onTap: home ? null : act(_goHome),
+        ),
+        SidebarItem(
+          label: 'チャット',
+          badge: widget.chatCenter?.unreadCount ?? 0,
+          selected: chat,
+          onTap: !_canChat || chat ? null : act(_openChat),
+        ),
         if (features.contains(AppFeature.timetable))
           SidebarItem(
             label: AppFeature.timetable.label,
-            onTap: act(() => _openFeature(AppFeature.timetable)),
+            selected: current == AppFeature.timetable,
+            onTap: current == AppFeature.timetable
+                ? null
+                : act(() => _openFeature(AppFeature.timetable)),
           ),
         SidebarItem(
           label: '通知',
           badge: widget.notificationCenter?.unreadCount ?? 0,
-          onTap: widget.notificationCenter == null ? null : act(_openNotifications),
+          selected: notifications,
+          onTap: widget.notificationCenter == null || notifications
+              ? null
+              : act(_openNotifications),
         ),
         const SizedBox(height: 24),
         const SidebarItem(label: 'その他機能'),
@@ -375,7 +527,8 @@ class _HomeScreenState extends State<HomeScreen> {
             SidebarItem(
               label: feature.label,
               compact: true,
-              onTap: act(() => _openFeature(feature)),
+              selected: current == feature,
+              onTap: current == feature ? null : act(() => _openFeature(feature)),
             ),
         if (features.isEmpty)
           const Padding(
@@ -400,12 +553,6 @@ class _HomeScreenState extends State<HomeScreen> {
             compact: true,
             onTap: act(() => _openUserCreate(user)),
           ),
-        if (user != null)
-          SidebarItem(
-            label: 'ユーザー',
-            compact: true,
-            onTap: act(() => _openProfile(user)),
-          ),
         SidebarItem(
           label: '設定',
           compact: true,
@@ -421,20 +568,46 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  /// ホームの中身（お知らせ・今日の時間割などのカード）。
+  /// 機能の有効・無効と今日の授業の変更を自分で購読する。
+  Widget _buildHomeContent() {
+    return ListenableBuilder(
+      listenable: Listenable.merge([_settings, _today]),
+      builder: (context, _) => SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: HomeDashboard(
+          todayEntries: _today.value,
+          showTimetable:
+              _settings.enabledFeatures.contains(AppFeature.timetable),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final user = widget.session?.currentUser;
     final wide = MediaQuery.sizeOf(context).width >= _kWideBreakpoint;
 
     return ListenableBuilder(
-      // 機能の有効・無効と、通知の未読数のどちらが変わっても作り直す
+      // 機能の有効・無効と、通知・チャットの未読数のどれが変わっても作り直す
       listenable: Listenable.merge([
         _settings,
         if (widget.notificationCenter != null) widget.notificationCenter!,
+        if (widget.chatCenter != null) widget.chatCenter!,
       ]),
       builder: (context, _) {
         final features = _settings.enabledFeatures;
-        final sidebar = _buildSidebar(user, features, inDrawer: !wide);
+        final sidebar = _buildSidebar(
+          user,
+          features,
+          inDrawer: !wide,
+          // 狭い画面ではサイドバーはホームでだけ開くので、常にホーム選択中
+          home: !wide || _homeSelected,
+          current: wide ? _currentFeature : null,
+          notifications: wide && _notificationsSelected,
+          chat: wide && _chatSelected,
+        );
 
         return Scaffold(
           backgroundColor: Colors.white,
@@ -443,20 +616,41 @@ class _HomeScreenState extends State<HomeScreen> {
           body: Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (wide) SizedBox(width: 224, child: sidebar),
+              if (wide) SizedBox(width: kSidebarWidth, child: sidebar),
               Expanded(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.all(24),
-                  child: HomeDashboard(
-                    todayEntries: _todayEntries,
-                    showTimetable: features.contains(AppFeature.timetable),
-                  ),
-                ),
+                child: wide
+                    // 幅が広いときは、右側だけを切り替える Navigator の中にホームの中身を置く
+                    ? Navigator(
+                        key: _contentKey,
+                        observers: [_observer],
+                        onGenerateRoute: (_) => _plainRoute(
+                          Scaffold(
+                            backgroundColor: Colors.white,
+                            body: _buildHomeContent(),
+                          ),
+                        ),
+                      )
+                    : _buildHomeContent(),
               ),
             ],
           ),
         );
       },
     );
+  }
+}
+
+/// 右側の Navigator で、画面が閉じられてホームに戻ったことを検知する。
+///
+/// サイドバーの「ホーム」だけでなく、画面上部の戻るボタンで戻ったときも、
+/// サイドバーの選択中の表示をホームに合わせるために使う。
+class _HomeRouteObserver extends NavigatorObserver {
+  _HomeRouteObserver(this.onHome);
+
+  final VoidCallback onHome;
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    if (previousRoute != null && previousRoute.isFirst) onHome();
   }
 }

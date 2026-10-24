@@ -40,7 +40,9 @@ class AppDatabase {
   ///     users.role の制約(CHECK)を広げるため users を作り直す。データは残し、既存の `teacher` は「教員（通常）」のまま
   /// 16: ユーザーのアイコン画像(user_icons)を追加。既存データは残してテーブルを足すだけ
   /// 17: 通知(notifications)を追加。既存データは残してテーブルを足すだけ
-  static const int version = 17;
+  /// 18: チャット(chat_rooms / chat_room_members / chat_messages)を追加し、
+  ///     notifications に参照ID(ref_id)を足す。既存データは残す
+  static const int version = 18;
   static const String fileName = 'nexus.db';
 
   /// users.role に保存できる値(`UserRole.dbValue` と同じ)。役割を足すときはここと `UserRole` を同時に変え、
@@ -68,7 +70,8 @@ CREATE TABLE user_icons (
   /// - read_at: アプリの通知一覧で既読にした時刻（NULL なら未読）
   /// - delivered_at: 端末のOSの通知（Android / Linux）として表示した時刻（NULL ならまだ表示していない）
   /// class_id は、通知のきっかけになったクラス（情報として持つだけで外部キーにはしない。
-  /// クラスが消えても通知は残す）
+  /// クラスが消えても通知は残す）。
+  /// ref_id（version 18 で追加）は、通知の対象の識別子。チャットでは会話のルームID
   static const List<String> _notificationSchema = [
     '''
 CREATE TABLE notifications (
@@ -80,9 +83,41 @@ CREATE TABLE notifications (
   body            TEXT NOT NULL,
   created_at      TEXT NOT NULL,
   read_at         TEXT,
-  delivered_at    TEXT
+  delivered_at    TEXT,
+  ref_id          TEXT
 )''',
     'CREATE INDEX idx_notifications_user ON notifications (user_id, created_at)',
+  ];
+
+  /// チャット（version 18 で追加。新規作成と 17 → 18 の移行で共用）。
+  ///
+  /// - chat_rooms: 会話。いまは 1対1（kind = 'direct'）だけで、グループを足すときもテーブルはそのまま使える
+  /// - chat_room_members: 参加者。last_read_message_id より新しい相手のメッセージが未読
+  /// - chat_messages: メッセージ（テキストのみ）。message_id は連番なので、新しいものほど大きい
+  static const List<String> _chatSchema = [
+    '''
+CREATE TABLE chat_rooms (
+  room_id    TEXT PRIMARY KEY,
+  kind       TEXT NOT NULL DEFAULT 'direct' CHECK (kind IN ('direct')),
+  created_at TEXT NOT NULL
+)''',
+    '''
+CREATE TABLE chat_room_members (
+  room_id              TEXT NOT NULL REFERENCES chat_rooms (room_id) ON DELETE CASCADE,
+  user_id              TEXT NOT NULL REFERENCES users (user_id) ON DELETE CASCADE,
+  last_read_message_id INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (room_id, user_id)
+)''',
+    'CREATE INDEX idx_chat_room_members_user ON chat_room_members (user_id)',
+    '''
+CREATE TABLE chat_messages (
+  message_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  room_id    TEXT NOT NULL REFERENCES chat_rooms (room_id) ON DELETE CASCADE,
+  sender_id  TEXT NOT NULL REFERENCES users (user_id) ON DELETE CASCADE,
+  body       TEXT NOT NULL,
+  sent_at    TEXT NOT NULL
+)''',
+    'CREATE INDEX idx_chat_messages_room ON chat_messages (room_id, message_id)',
   ];
 
   /// users テーブルの定義。新規作成と、version 15 への移行（作り直し）で共用
@@ -352,12 +387,16 @@ CREATE TABLE timetable_entries (
     ..._userSchema,
     ..._iconSchema,
     ..._notificationSchema,
+    ..._chatSchema,
     ..._applicationSchema,
     ..._recordsSchema,
   ];
 
   /// テーブルを作り直すときに消す順番（外部キーの子 → 親）
   static const List<String> _tablesToDrop = [
+    'chat_messages',
+    'chat_room_members',
+    'chat_rooms',
     'notifications',
     'user_icons',
     'applications',
@@ -541,7 +580,15 @@ CREATE TABLE class_post_replies (
       }
     }
     if (oldVersion < 17) {
+      // 最新の列構成（ref_id あり）で作る
       for (final statement in _notificationSchema) {
+        await db.execute(statement);
+      }
+    } else if (oldVersion < 18) {
+      await db.execute('ALTER TABLE notifications ADD COLUMN ref_id TEXT');
+    }
+    if (oldVersion < 18) {
+      for (final statement in _chatSchema) {
         await db.execute(statement);
       }
     }

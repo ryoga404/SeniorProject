@@ -9,9 +9,16 @@ import 'subject_repository.dart';
 
 /// 授業科目の一覧画面。検索・絞り込み・CSV出力・作成/確認への入口を持つ。
 class SubjectListScreen extends StatefulWidget {
-  const SubjectListScreen({super.key, required this.repository});
+  const SubjectListScreen({
+    super.key,
+    required this.repository,
+    this.canManage = true,
+  });
 
   final SubjectRepository repository;
+
+  /// 科目の作成・編集・削除ができるか。学生は false（閲覧と検索だけ）
+  final bool canManage;
 
   @override
   State<SubjectListScreen> createState() => _SubjectListScreenState();
@@ -73,6 +80,7 @@ class _SubjectListScreenState extends State<SubjectListScreen> {
         builder: (_) => SubjectDetailScreen(
           repository: widget.repository,
           subjectId: subject.id,
+          canManage: widget.canManage,
         ),
       ),
     );
@@ -107,11 +115,13 @@ class _SubjectListScreenState extends State<SubjectListScreen> {
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _create,
-        icon: const Icon(Icons.add),
-        label: const Text('科目を作成'),
-      ),
+      floatingActionButton: widget.canManage
+          ? FloatingActionButton.extended(
+              onPressed: _create,
+              icon: const Icon(Icons.add),
+              label: const Text('科目を作成'),
+            )
+          : null,
       body: Column(
         children: [
           Padding(

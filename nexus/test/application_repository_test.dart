@@ -99,6 +99,86 @@ void main() {
     await db.close();
   });
 
+  test('就職の教員は担当外の申請を承認できず、担当の申請は承認できる', () async {
+    final (repository, db) = await createRepository();
+    await db.insert('users', {
+      'user_id': 'career-1',
+      'email': 'career@example.com',
+      'password_hash': 'hash',
+      'role': 'teacher_career',
+      'created_at': DateTime(2026).toIso8601String(),
+    });
+    final late = await repository.submit(
+      applicantUserId: 'student-1',
+      type: 'late',
+      payload: {'title': '遅刻'},
+    );
+    final resume = await repository.submit(
+      applicantUserId: 'student-1',
+      type: 'resume',
+      payload: {'title': '履歴書'},
+    );
+
+    await expectLater(
+      () => repository.approve(applicationId: late.id, reviewerUserId: 'career-1'),
+      throwsA(isA<ApplicationPermissionException>()),
+    );
+    await repository.approve(applicationId: resume.id, reviewerUserId: 'career-1');
+    expect(
+      (await repository.findById(resume.id))!.status,
+      ApplicationStatus.approved,
+    );
+    await db.close();
+  });
+
+  test('申請中の申請は本人が取り下げでき、承認済みは取り下げられない', () async {
+    final (repository, db) = await createRepository();
+    final pending = await repository.submit(
+      applicantUserId: 'student-1',
+      type: 'absence',
+      payload: {'title': '欠席'},
+    );
+    await expectLater(
+      () => repository.withdraw(
+        applicationId: pending.id,
+        applicantUserId: 'someone-else',
+      ),
+      throwsA(isA<ApplicationPermissionException>()),
+    );
+    await repository.withdraw(
+      applicationId: pending.id,
+      applicantUserId: 'student-1',
+    );
+    expect(await repository.findById(pending.id), isNull);
+
+    final approved = await repository.submit(
+      applicantUserId: 'student-1',
+      type: 'absence',
+      payload: {'title': '欠席'},
+    );
+    await repository.approve(
+      applicationId: approved.id,
+      reviewerUserId: 'teacher-1',
+    );
+    await expectLater(
+      () => repository.withdraw(
+        applicationId: approved.id,
+        applicantUserId: 'student-1',
+      ),
+      throwsA(isA<ApplicationPermissionException>()),
+    );
+    await db.close();
+  });
+
+  test('無効にした教室は選択肢に出ない', () async {
+    final (repository, db) = await createRepository();
+    final room = await repository.addClassroom(name: 'B-201', createdBy: 'teacher-1');
+    await repository.disableClassroom(room.id);
+    expect(await repository.classrooms(), isEmpty);
+    expect(await repository.classrooms(enabledOnly: false), hasLength(1));
+    await db.close();
+  });
+
   test('教室使用は承認済みの時間帯だけ重複を拒否する', () async {
     final (repository, db) = await createRepository();
     final classroom = await repository.addClassroom(

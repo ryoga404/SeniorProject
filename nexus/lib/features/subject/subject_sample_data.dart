@@ -1,6 +1,7 @@
 import 'subject.dart';
 
-/// 動作確認用のサンプルデータ（DB接続までの仮データ）
+/// テスト専用のサンプルデータ。アプリ本体の初期データには使わない
+/// （科目は、教員が科目機能で登録したものだけを使う）。
 const List<Subject> sampleSubjects = [
   Subject(
     id: 'IT101',

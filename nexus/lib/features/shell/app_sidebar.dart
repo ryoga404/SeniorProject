@@ -3,6 +3,12 @@ import 'package:flutter/material.dart';
 /// サイドバーの背景に使う水色
 const Color kSidebarColor = Color(0xFFC1E4F5);
 
+/// この幅以上ならサイドバーを常時表示し、未満ならドロワー（または非表示）にする
+const double kSidebarWideBreakpoint = 700;
+
+/// 常時表示するサイドバーの幅
+const double kSidebarWidth = 224;
+
 /// ホーム・時間割など、複数の画面で共通の左サイドバー。
 ///
 /// 上側の項目は [children]（[SidebarItem] など）で渡し、下部にはアカウント名を出す。
@@ -12,6 +18,7 @@ class AppSidebar extends StatelessWidget {
     super.key,
     required this.children,
     required this.accountName,
+    this.accountRole,
     this.accountAvatar,
     this.onAccountTap,
   });
@@ -20,6 +27,9 @@ class AppSidebar extends StatelessWidget {
 
   /// 下部に表示するアカウント名
   final String accountName;
+
+  /// アカウント名の下に小さく出すロール名。省略すると出さない
+  final String? accountRole;
 
   /// アカウント名の左に出すアイコン。省略すると既定の人型アイコン
   final Widget? accountAvatar;
@@ -53,11 +63,27 @@ class AppSidebar extends StatelessWidget {
                     accountAvatar ?? const Icon(Icons.account_circle, size: 40),
                     const SizedBox(width: 8),
                     Expanded(
-                      child: Text(
-                        accountName,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 20),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            accountName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 18),
+                          ),
+                          if (accountRole != null)
+                            Text(
+                              accountRole!,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: Colors.black54,
+                              ),
+                            ),
+                        ],
                       ),
                     ),
                   ],

@@ -139,6 +139,161 @@ class SqfliteClassRepository implements ClassRepository {
   }
 
   @override
+  Future<void> update(
+    SchoolClass schoolClass, {
+    String? actorId,
+    UserRole? actorRole,
+  }) async {
+    await _db.transaction((txn) async {
+      final current = await _findClass(txn, schoolClass.id);
+      if (current == null) throw ClassNotFoundException(schoolClass.id);
+      if (!canManageClass(current, actorId: actorId, actorRole: actorRole)) {
+        throw const ClassEditPermissionException();
+      }
+      final courseRows = await txn.query(
+        _coursesTable,
+        where: 'course_id = ?',
+        whereArgs: [current.courseId],
+        limit: 1,
+      );
+      if (courseRows.isNotEmpty) {
+        final course = _courseFromRow(courseRows.first);
+        if (schoolClass.grade < 1 || schoolClass.grade > course.years) {
+          throw InvalidGradeException(course);
+        }
+      }
+      final edited = SchoolClass(
+        id: current.id,
+        year: current.year,
+        courseId: current.courseId,
+        grade: schoolClass.grade,
+        name: schoolClass.name,
+        createdBy: current.createdBy,
+      );
+      final sameName = await txn.query(
+        _classesTable,
+        columns: ['class_id'],
+        where: 'school_year = ? AND course_id = ? AND grade = ? AND name = ? '
+            'AND class_id != ?',
+        whereArgs: [
+          edited.year,
+          edited.courseId,
+          edited.grade,
+          edited.name,
+          edited.id,
+        ],
+        limit: 1,
+      );
+      if (sameName.isNotEmpty) throw DuplicateClassNameException(edited);
+
+      await txn.update(
+        _classesTable,
+        {'grade': edited.grade, 'name': edited.name},
+        where: 'class_id = ?',
+        whereArgs: [edited.id],
+      );
+    });
+  }
+
+  /// クラスを削除する。これだけで消えてよいもの（所属メンバー）以外のデータがあれば断る。
+  static const List<String> _tablesBlockingClassDelete = [
+    'timetable_entries',
+    'class_posts',
+    'class_files',
+    'attendance_records',
+    'grade_records',
+  ];
+
+  @override
+  Future<void> delete(
+    String id, {
+    String? actorId,
+    UserRole? actorRole,
+  }) async {
+    await _db.transaction((txn) async {
+      final current = await _findClass(txn, id);
+      if (current == null) throw ClassNotFoundException(id);
+      if (!canManageClass(current, actorId: actorId, actorRole: actorRole)) {
+        throw const ClassEditPermissionException();
+      }
+      for (final table in _tablesBlockingClassDelete) {
+        final rows = await txn.query(
+          table,
+          columns: ['class_id'],
+          where: 'class_id = ?',
+          whereArgs: [id],
+          limit: 1,
+        );
+        if (rows.isNotEmpty) throw const ClassInUseException();
+      }
+      // class_members は ON DELETE CASCADE で一緒に消える
+      await txn.delete(_classesTable, where: 'class_id = ?', whereArgs: [id]);
+    });
+  }
+
+  Future<SchoolClass?> _findClass(DatabaseExecutor db, String id) async {
+    final rows = await db.query(
+      _classesTable,
+      where: 'class_id = ?',
+      whereArgs: [id],
+      limit: 1,
+    );
+    return rows.isEmpty ? null : _classFromRow(rows.first);
+  }
+
+  @override
+  Future<void> updateCourse(Course course) async {
+    await _db.transaction((txn) async {
+      final exists = await txn.query(
+        _coursesTable,
+        columns: ['course_id'],
+        where: 'course_id = ?',
+        whereArgs: [course.id],
+        limit: 1,
+      );
+      if (exists.isEmpty) throw CourseNotFoundException(course.id);
+      final maxRows = await txn.rawQuery(
+        'SELECT MAX(grade) AS max_grade FROM $_classesTable WHERE course_id = ?',
+        [course.id],
+      );
+      final maxGrade = (maxRows.first['max_grade'] as int?) ?? 0;
+      if (course.years < maxGrade) {
+        throw CourseYearsConflictException(course, maxGrade);
+      }
+      await txn.update(
+        _coursesTable,
+        {'name': course.name, 'years': course.years},
+        where: 'course_id = ?',
+        whereArgs: [course.id],
+      );
+    });
+  }
+
+  @override
+  Future<void> deleteCourse(String id) async {
+    await _db.transaction((txn) async {
+      final rows = await txn.query(
+        _coursesTable,
+        where: 'course_id = ?',
+        whereArgs: [id],
+        limit: 1,
+      );
+      if (rows.isEmpty) throw CourseNotFoundException(id);
+      final used = await txn.query(
+        _classesTable,
+        columns: ['class_id'],
+        where: 'course_id = ?',
+        whereArgs: [id],
+        limit: 1,
+      );
+      if (used.isNotEmpty) {
+        throw CourseInUseException(_courseFromRow(rows.first));
+      }
+      await txn.delete(_coursesTable, where: 'course_id = ?', whereArgs: [id]);
+    });
+  }
+
+  @override
   Future<List<int>> years() async {
     final rows = await _db.rawQuery(
       'SELECT DISTINCT school_year FROM $_classesTable '

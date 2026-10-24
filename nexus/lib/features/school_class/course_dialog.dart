@@ -4,22 +4,26 @@ import 'package:flutter/services.dart';
 import 'class_repository.dart';
 import 'course.dart';
 
-/// 学科を追加するダイアログ。追加に成功すると、その [Course] を返して閉じる。
+/// 学科を追加・編集するダイアログ。成功すると、その [Course] を返して閉じる。
 /// キャンセルしたときは null。
+///
+/// [initial] を渡すと編集になり、学科IDは変えられず、学科名と修業年限だけ変更できる。
 Future<Course?> showCourseDialog(
   BuildContext context, {
   required ClassRepository repository,
+  Course? initial,
 }) {
   return showDialog<Course>(
     context: context,
-    builder: (context) => _CourseDialog(repository: repository),
+    builder: (context) => _CourseDialog(repository: repository, initial: initial),
   );
 }
 
 class _CourseDialog extends StatefulWidget {
-  const _CourseDialog({required this.repository});
+  const _CourseDialog({required this.repository, this.initial});
 
   final ClassRepository repository;
+  final Course? initial;
 
   @override
   State<_CourseDialog> createState() => _CourseDialogState();
@@ -33,6 +37,19 @@ class _CourseDialogState extends State<_CourseDialog> {
 
   bool _saving = false;
   String? _idError;
+
+  bool get _isEdit => widget.initial != null;
+
+  @override
+  void initState() {
+    super.initState();
+    final initial = widget.initial;
+    if (initial != null) {
+      _idController.text = initial.id;
+      _nameController.text = initial.name;
+      _yearsController.text = '${initial.years}';
+    }
+  }
 
   @override
   void dispose() {
@@ -71,7 +88,11 @@ class _CourseDialogState extends State<_CourseDialog> {
     });
 
     try {
-      await widget.repository.addCourse(course);
+      if (_isEdit) {
+        await widget.repository.updateCourse(course);
+      } else {
+        await widget.repository.addCourse(course);
+      }
       if (!mounted) return;
       Navigator.of(context).pop(course);
     } on DuplicateCourseException catch (e) {
@@ -92,7 +113,7 @@ class _CourseDialogState extends State<_CourseDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('学科の追加'),
+      title: Text(_isEdit ? '学科の編集' : '学科の追加'),
       content: SingleChildScrollView(
         child: Form(
           key: _formKey,
@@ -102,6 +123,7 @@ class _CourseDialogState extends State<_CourseDialog> {
               TextFormField(
                 key: const ValueKey('course_id'),
                 controller: _idController,
+                enabled: !_isEdit,
                 decoration: const InputDecoration(
                   labelText: '学科ID',
                   border: OutlineInputBorder(),
@@ -147,7 +169,7 @@ class _CourseDialogState extends State<_CourseDialog> {
         ),
         FilledButton(
           onPressed: _saving ? null : _save,
-          child: const Text('追加する'),
+          child: Text(_isEdit ? '保存する' : '追加する'),
         ),
       ],
     );

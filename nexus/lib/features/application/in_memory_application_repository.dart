@@ -35,6 +35,39 @@ class InMemoryApplicationRepository implements ApplicationRepository {
   }
 
   @override
+  Future<void> disableClassroom(String classroomId) async {
+    final index = _classrooms.indexWhere((c) => c.id == classroomId);
+    if (index < 0) {
+      throw const ApplicationPermissionException('教室が見つかりません');
+    }
+    final current = _classrooms[index];
+    _classrooms[index] = ApplicationClassroom(
+      id: current.id,
+      name: current.name,
+      enabled: false,
+    );
+  }
+
+  @override
+  Future<void> withdraw({
+    required String applicationId,
+    required String applicantUserId,
+  }) async {
+    final index = _items.indexWhere((item) => item.id == applicationId);
+    if (index < 0) {
+      throw const ApplicationPermissionException('申請が見つかりません');
+    }
+    final current = _items[index];
+    if (current.applicantUserId != applicantUserId) {
+      throw const ApplicationPermissionException('本人の申請だけ取り下げられます');
+    }
+    if (!current.canApplicantEdit) {
+      throw const ApplicationPermissionException('承認済みの申請は取り下げられません');
+    }
+    _items.removeAt(index);
+  }
+
+  @override
   Future<List<StudentApplication>> find({
     String? applicantUserId,
     bool pendingOnly = false,

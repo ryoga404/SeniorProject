@@ -60,6 +60,41 @@ class SqfliteApplicationRepository implements ApplicationRepository {
   }
 
   @override
+  Future<void> disableClassroom(String classroomId) async {
+    final updated = await _db.update(
+      'application_classrooms',
+      {'enabled': 0},
+      where: 'classroom_id = ?',
+      whereArgs: [classroomId],
+    );
+    if (updated == 0) {
+      throw const ApplicationPermissionException('教室が見つかりません');
+    }
+  }
+
+  @override
+  Future<void> withdraw({
+    required String applicationId,
+    required String applicantUserId,
+  }) async {
+    final current = await findById(applicationId);
+    if (current == null) {
+      throw const ApplicationPermissionException('申請が見つかりません');
+    }
+    if (current.applicantUserId != applicantUserId) {
+      throw const ApplicationPermissionException('本人の申請だけ取り下げられます');
+    }
+    if (!current.canApplicantEdit) {
+      throw const ApplicationPermissionException('承認済みの申請は取り下げられません');
+    }
+    await _db.delete(
+      'applications',
+      where: 'application_id = ?',
+      whereArgs: [applicationId],
+    );
+  }
+
+  @override
   Future<List<StudentApplication>> find({
     String? applicantUserId,
     bool pendingOnly = false,
@@ -245,9 +280,22 @@ class SqfliteApplicationRepository implements ApplicationRepository {
       whereArgs: [reviewerUserId],
       limit: 1,
     );
-    if (reviewers.isEmpty ||
-        reviewers.first['role'] == UserRole.student.dbValue) {
+    if (reviewers.isEmpty) {
       throw const ApplicationPermissionException('教師以上の権限が必要です');
+    }
+    final UserRole role;
+    try {
+      role = UserRole.fromDbValue(reviewers.first['role']! as String);
+    } on ArgumentError {
+      throw const ApplicationPermissionException('教師以上の権限が必要です');
+    }
+    if (role.isStudent) {
+      throw const ApplicationPermissionException('教師以上の権限が必要です');
+    }
+    // 申請の種類ごとの担当（就職・事務・広報）に合っているかを確認する
+    final target = await findById(applicationId);
+    if (target != null && !canReviewApplication(role, target.type)) {
+      throw const ApplicationPermissionException('この種類の申請を審査する権限がありません');
     }
     final updated = await _db.update(
       'applications',

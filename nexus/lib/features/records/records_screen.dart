@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../auth/user.dart';
+import '../subject/subject.dart';
+import '../subject/subject_repository.dart';
 import 'records.dart';
 import 'records_repository.dart';
 
@@ -9,10 +11,14 @@ class AcademicRecordsScreen extends StatefulWidget {
     super.key,
     required this.repository,
     required this.user,
+    this.subjects,
   });
 
   final AcademicRecordsRepository repository;
   final AppUser user;
+
+  /// 科目名を表示するための科目の保存先。省略すると科目IDをそのまま表示する
+  final SubjectRepository? subjects;
 
   @override
   State<AcademicRecordsScreen> createState() => _AcademicRecordsScreenState();
@@ -23,6 +29,9 @@ class _AcademicRecordsScreenState extends State<AcademicRecordsScreen>
   late final TabController _tabs = TabController(length: 2, vsync: this);
   List<AttendanceRecord> _attendance = const [];
   List<GradeRecord> _grades = const [];
+
+  /// 科目ID→科目名（表示用）。見つからない科目はIDをそのまま出す
+  Map<String, String> _subjectNames = const {};
   bool _loading = true;
   String? _error;
 
@@ -50,8 +59,16 @@ class _AcademicRecordsScreenState extends State<AcademicRecordsScreen>
         userId: widget.user.id,
         role: widget.user.role,
       );
+      final subjectRepository = widget.subjects;
+      final names = <String, String>{};
+      if (subjectRepository != null) {
+        for (final subject in await subjectRepository.search(const SubjectQuery())) {
+          names[subject.id] = subject.name;
+        }
+      }
       if (!mounted) return;
       setState(() {
+        _subjectNames = names;
         _attendance = attendance;
         _grades = grades;
         _loading = false;
@@ -214,7 +231,7 @@ class _AcademicRecordsScreenState extends State<AcademicRecordsScreen>
               ),
             for (final entry in bySubject.entries)
               ListTile(
-                title: Text(entry.key),
+                title: Text(_subjectLabel(entry.key)),
                 subtitle: Text(
                   [
                     for (final status in AttendanceStatus.values)
@@ -237,8 +254,9 @@ class _AcademicRecordsScreenState extends State<AcademicRecordsScreen>
             itemBuilder: (context, index) {
               final record = _grades[index];
               return ListTile(
-                title: Text('${record.subjectId} ・ ${record.term} ・ ${record.score}点'),
-                subtitle: Text(record.studentId),
+                title: Text('${_subjectLabel(record.subjectId)} ・ ${record.term} ・ ${record.score}点'),
+                // 学生本人の画面では自分の成績だけなので、ユーザーIDは出さない
+                subtitle: _canEdit ? Text(record.studentId) : null,
                 trailing: Text(record.note),
               );
             },
@@ -246,6 +264,9 @@ class _AcademicRecordsScreenState extends State<AcademicRecordsScreen>
           if (_canEdit) _addButton(_addGrade),
         ],
       );
+
+  String _subjectLabel(String subjectId) =>
+      subjectId == 'HR' ? 'HR' : (_subjectNames[subjectId] ?? subjectId);
 
   Widget _addButton(VoidCallback onPressed) => Positioned(
         right: 16,

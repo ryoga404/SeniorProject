@@ -21,6 +21,7 @@ class SqfliteNotificationRepository implements NotificationRepository {
       batch.insert('notifications', {
         'user_id': n.userId,
         'class_id': n.classId,
+        'ref_id': n.refId,
         'kind': n.kind.dbValue,
         'title': n.title,
         'body': n.body,
@@ -91,6 +92,19 @@ class SqfliteNotificationRepository implements NotificationRepository {
     );
   }
 
+  @override
+  Future<void> markReadByRef(
+    String userId, {
+    required NotificationKind kind,
+    required String refId,
+  }) async {
+    await _db.rawUpdate(
+      'UPDATE notifications SET read_at = ? '
+      'WHERE user_id = ? AND kind = ? AND ref_id = ? AND read_at IS NULL',
+      [_now().toIso8601String(), userId, kind.dbValue, refId],
+    );
+  }
+
   AppNotification _fromRow(Map<String, Object?> row) {
     final readAt = row['read_at'] as String?;
     final deliveredAt = row['delivered_at'] as String?;
@@ -98,6 +112,7 @@ class SqfliteNotificationRepository implements NotificationRepository {
       id: row['notification_id'] as int,
       userId: row['user_id'] as String,
       classId: row['class_id'] as String?,
+      refId: row['ref_id'] as String?,
       kind: NotificationKind.fromDb(row['kind'] as String),
       title: row['title'] as String,
       body: row['body'] as String,

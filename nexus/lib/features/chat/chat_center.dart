@@ -1,0 +1,155 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+
+import '../auth/auth_session.dart';
+import '../auth/user.dart';
+import '../notification/app_notification.dart';
+import '../notification/notification_center.dart';
+import '../notification/notification_repository.dart';
+import 'chat.dart';
+import 'chat_repository.dart';
+
+/// ログイン中のユーザーのチャットをまとめて扱う窓口。
+///
+/// - [send]: メッセージを送り、相手への通知（[NotificationKind.chatMessage]）を作る。
+///   相手はログイン中であれば、[NotificationCenter] の定期更新でほぼリアルタイムにOSの通知が出る
+/// - [unreadCount]: 未読メッセージの合計（サイドバーの「チャット」のバッジ）。
+///   送信・既読などの変更を [ChatRepository.changes] で受け取り、[pollInterval] を渡したときは
+///   一定間隔でも数え直す（別の端末・プロセスからの新着を拾う）
+/// - [markRoomRead] / [setActiveRoom]: 会話を開いたときに、既読にしたり、その会話の通知を抑えたりする
+///
+/// 未読数が変わると通知されるので、画面は [ListenableBuilder] で購読する。
+class ChatCenter extends ChangeNotifier {
+  ChatCenter({
+    required this.repository,
+    required this.notifications,
+    AuthSession? session,
+    this.notificationCenter,
+    this.pollInterval,
+  }) : _session = session {
+    repository.changes.addListener(_onRepositoryChanged);
+    session?.addListener(_onSessionChanged);
+    // すでにログイン済み（起動時に復元された）なら、すぐ始める
+    _onSessionChanged();
+  }
+
+  final ChatRepository repository;
+
+  /// 相手への通知を作る先
+  final NotificationRepository notifications;
+
+  /// OSの通知・通知の既読を扱う窓口。省略すると、会話を開いても通知の既読・抑制はしない
+  final NotificationCenter? notificationCenter;
+
+  /// ログイン中に未読数を数え直す間隔。null なら繰り返さない（テストでは省略する）
+  final Duration? pollInterval;
+
+  final AuthSession? _session;
+
+  String? _userId;
+  int _unreadCount = 0;
+  bool _disposed = false;
+  Timer? _timer;
+
+  /// ログイン中のユーザー。ログアウト中は null
+  String? get userId => _userId;
+
+  /// 未読メッセージの合計
+  int get unreadCount => _unreadCount;
+
+  void _onSessionChanged() {
+    final id = _session?.currentUser?.id;
+    if (id == _userId) return;
+    _userId = id;
+    _unreadCount = 0;
+    _restartTimer();
+    notifyListeners();
+    if (id != null) unawaited(refresh());
+  }
+
+  void _onRepositoryChanged() => unawaited(refresh());
+
+  void _restartTimer() {
+    _timer?.cancel();
+    _timer = null;
+    final interval = pollInterval;
+    if (interval == null || _userId == null || _disposed) return;
+    _timer = Timer.periodic(interval, (_) => unawaited(refresh()));
+  }
+
+  /// 未読数を数え直す。失敗してもアプリは止めない
+  Future<void> refresh() async {
+    final userId = _userId;
+    if (userId == null || _disposed) return;
+    try {
+      final unread = await repository.unreadTotal(userId);
+      if (_disposed || _userId != userId || unread == _unreadCount) return;
+      _unreadCount = unread;
+      notifyListeners();
+    } catch (e, stack) {
+      debugPrint('[チャット] 未読数の更新に失敗: $e\n$stack');
+    }
+  }
+
+  /// メッセージを送り、相手への通知を作る。送ったメッセージを返す。
+  ///
+  /// 空・長すぎれば [InvalidChatInputException]、参加者でなければ [ChatRoomAccessException]。
+  /// 通知を作れなくても、メッセージは送れたものとして扱う（ログに残すだけ）
+  Future<ChatMessage> send({
+    required AppUser sender,
+    required String roomId,
+    required String body,
+  }) async {
+    final message = await repository.send(
+      roomId: roomId,
+      senderId: sender.id,
+      body: body,
+    );
+    try {
+      final partnerId = await repository.partnerOf(
+        roomId: roomId,
+        userId: sender.id,
+      );
+      await notifications.addAll([
+        NewNotification(
+          userId: partnerId,
+          kind: NotificationKind.chatMessage,
+          refId: roomId,
+          title: sender.displayName,
+          body: chatPreview(message.body),
+        ),
+      ]);
+    } catch (e, stack) {
+      debugPrint('[チャット] 相手への通知を作れませんでした: $e\n$stack');
+    }
+    return message;
+  }
+
+  /// いま画面で開いている会話を伝える（閉じたら null）。
+  /// その会話に届いた通知は、OSの通知を出さずに既読にする
+  void setActiveRoom(String? roomId) =>
+      notificationCenter?.setActiveChatRoom(roomId);
+
+  /// 会話 [roomId] を閉じたことを伝える（いま開いている会話が [roomId] のときだけ解除）
+  void clearActiveRoom(String roomId) =>
+      notificationCenter?.clearActiveChatRoom(roomId);
+
+  /// 会話をいちばん新しいメッセージまで読んだことにして、その会話の通知も既読にする
+  Future<void> markRoomRead(String roomId) async {
+    final userId = _userId;
+    if (userId == null) return;
+    await repository.markRead(roomId: roomId, userId: userId);
+    await notificationCenter?.markChatRoomRead(roomId);
+    await refresh();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _timer?.cancel();
+    repository.changes.removeListener(_onRepositoryChanged);
+    _session?.removeListener(_onSessionChanged);
+    super.dispose();
+  }
+}

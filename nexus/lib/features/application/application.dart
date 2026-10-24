@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import '../auth/user.dart';
+
 enum ApplicationStatus {
   pending('pending', '申請中'),
   approved('approved', '承認'),
@@ -37,6 +39,27 @@ class ApplicationType {
     (type) => type.value == value,
     orElse: () => const ApplicationType('other', 'その他の申請'),
   );
+}
+
+/// 申請の種類ごとの承認担当（職種）。
+///
+/// 管理者と、教員（上位・通常）はすべての申請を承認できる。就職・事務・広報の教員は、
+/// ここに書かれた種類だけを承認できる。担当を変えるときはこの表だけを直す。
+///
+/// ※ 就職・事務・広報の担当分けは仮の割り当て（学校の運用に合わせて調整すること）。
+const Map<TeacherLine, Set<String>> kApplicationReviewScope = {
+  TeacherLine.career: {'certificate', 'company_event', 'resume'},
+  TeacherLine.clerk: {'certificate', 'commuting_pass', 'bicycle', 'name_tag', 'classroom'},
+  TeacherLine.publicity: {'classroom'},
+};
+
+/// [role] の人が、種類 [type] の申請を承認・却下できるか
+bool canReviewApplication(UserRole role, String type) {
+  if (role.isStudent) return false;
+  if (role.isAdmin) return true;
+  final line = role.line;
+  if (line == null || line == TeacherLine.main) return true;
+  return kApplicationReviewScope[line]?.contains(type) ?? false;
 }
 
 class StudentApplication {

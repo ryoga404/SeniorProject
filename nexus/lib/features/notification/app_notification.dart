@@ -4,7 +4,10 @@ enum NotificationKind {
   timetableAdded('timetable_added'),
 
   /// 時間割の授業が更新された
-  timetableUpdated('timetable_updated');
+  timetableUpdated('timetable_updated'),
+
+  /// チャットでメッセージが届いた（[AppNotification.refId] が会話のルームID）
+  chatMessage('chat_message');
 
   const NotificationKind(this.dbValue);
 
@@ -31,6 +34,7 @@ class AppNotification {
     required this.body,
     required this.createdAt,
     this.classId,
+    this.refId,
     this.readAt,
     this.deliveredAt,
   });
@@ -42,6 +46,9 @@ class AppNotification {
 
   /// 通知のきっかけになったクラス。クラスに関係しない通知は null
   final String? classId;
+
+  /// 通知の対象の識別子。チャットの通知では会話のルームID。ない通知は null
+  final String? refId;
 
   final NotificationKind kind;
   final String title;
@@ -62,10 +69,12 @@ class NewNotification {
     required this.title,
     required this.body,
     this.classId,
+    this.refId,
   });
 
   final String userId;
   final String? classId;
+  final String? refId;
   final NotificationKind kind;
   final String title;
   final String body;

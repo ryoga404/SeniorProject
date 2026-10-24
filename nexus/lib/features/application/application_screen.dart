@@ -25,7 +25,14 @@ class _ApplicationScreenState extends State<ApplicationScreen> {
   List<StudentApplication> _applications = const [];
   bool _loading = true;
 
-  bool get _isReviewer => widget.session.currentUser?.role != UserRole.student;
+  /// 学生以外（申請を見て審査できる側）。実際に承認できる種類は [_canReview] で絞る
+  bool get _isReviewer => widget.session.currentUser?.role.isStaff ?? false;
+
+  /// ログイン中の人が、この申請を承認・却下できるか（職種ごとの担当）
+  bool _canReview(StudentApplication application) {
+    final role = widget.session.currentUser?.role;
+    return role != null && canReviewApplication(role, application.type);
+  }
 
   @override
   void initState() {
@@ -57,12 +64,48 @@ class _ApplicationScreenState extends State<ApplicationScreen> {
           repository: widget.repository,
           applicantUserId: user.id,
           applicantName: user.displayName,
+          applicantNumber: user.number,
           application: application,
         ),
       ),
     );
     if (result == true) {
       _reload();
+    }
+  }
+
+  /// 本人が申請を取り下げる（確認後に削除）
+  Future<void> _withdraw(StudentApplication application) async {
+    final user = widget.session.currentUser;
+    if (user == null) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('申請の取り下げ'),
+        content: Text(
+          '「${application.title.isEmpty ? application.typeLabel : application.title}」を取り下げますか？\nこの操作は元に戻せません。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('キャンセル'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('取り下げる'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await widget.repository.withdraw(
+        applicationId: application.id,
+        applicantUserId: user.id,
+      );
+      _reload();
+    } on ApplicationPermissionException catch (error) {
+      _showError(error.message);
     }
   }
 
@@ -138,14 +181,13 @@ class _ApplicationScreenState extends State<ApplicationScreen> {
       child: Scaffold(
         appBar: AppBar(
           title: const Text('各種申請'),
-          bottom: _isReviewer
-              ? const TabBar(
-                  tabs: [
-                    Tab(text: '申請一覧'),
-                    Tab(text: '教室使用状況'),
-                  ],
-                )
-              : null,
+          // 学生も教室の空きを確認できる（登録・無効化は学生以外のみ）
+          bottom: const TabBar(
+            tabs: [
+              Tab(text: '申請一覧'),
+              Tab(text: '教室使用状況'),
+            ],
+          ),
         ),
         floatingActionButton: _isReviewer
             ? null
@@ -156,17 +198,16 @@ class _ApplicationScreenState extends State<ApplicationScreen> {
               ),
         body: _loading
             ? const Center(child: CircularProgressIndicator())
-            : _isReviewer
-            ? TabBarView(
+            : TabBarView(
                 children: [
                   _buildApplicationList(),
                   ClassroomStatusScreen(
                     repository: widget.repository,
                     creatorUserId: widget.session.currentUser!.id,
+                    canManage: _isReviewer,
                   ),
                 ],
-              )
-            : _buildApplicationList(),
+              ),
       ),
     );
   }
@@ -188,14 +229,17 @@ class _ApplicationScreenState extends State<ApplicationScreen> {
                   onEdit: application.canApplicantEdit && !_isReviewer
                       ? () => _openForm(application)
                       : null,
+                  onWithdraw: application.canApplicantEdit && !_isReviewer
+                      ? () => _withdraw(application)
+                      : null,
                   onApprove:
                       application.status == ApplicationStatus.pending &&
-                          _isReviewer
+                          _canReview(application)
                       ? () => _review(application, true)
                       : null,
                   onReject:
                       application.status == ApplicationStatus.pending &&
-                          _isReviewer
+                          _canReview(application)
                       ? () => _review(application, false)
                       : null,
                 );
@@ -211,6 +255,7 @@ class _ApplicationTile extends StatelessWidget {
     required this.reviewer,
     required this.onTap,
     this.onEdit,
+    this.onWithdraw,
     this.onApprove,
     this.onReject,
   });
@@ -219,6 +264,7 @@ class _ApplicationTile extends StatelessWidget {
   final bool reviewer;
   final VoidCallback onTap;
   final VoidCallback? onEdit;
+  final VoidCallback? onWithdraw;
   final VoidCallback? onApprove;
   final VoidCallback? onReject;
 
@@ -262,12 +308,24 @@ class _ApplicationTile extends StatelessWidget {
                     ),
                 ],
               )
-            : onEdit == null
+            : (onEdit == null && onWithdraw == null)
             ? null
-            : IconButton(
-                tooltip: '編集',
-                onPressed: onEdit,
-                icon: const Icon(Icons.edit_outlined),
+            : Wrap(
+                spacing: 4,
+                children: [
+                  if (onEdit != null)
+                    IconButton(
+                      tooltip: '編集',
+                      onPressed: onEdit,
+                      icon: const Icon(Icons.edit_outlined),
+                    ),
+                  if (onWithdraw != null)
+                    IconButton(
+                      tooltip: '取り下げ',
+                      onPressed: onWithdraw,
+                      icon: const Icon(Icons.delete_outline),
+                    ),
+                ],
               ),
       ),
     );
@@ -280,12 +338,16 @@ class ApplicationFormScreen extends StatefulWidget {
     required this.repository,
     required this.applicantUserId,
     required this.applicantName,
+    this.applicantNumber,
     this.application,
   });
 
   final ApplicationRepository repository;
   final String applicantUserId;
   final String applicantName;
+
+  /// 学籍番号（学生）。あれば、学籍番号の欄に自動で入れる
+  final String? applicantNumber;
   final StudentApplication? application;
 
   @override
@@ -343,7 +405,10 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
         'studentNumber',
         'age',
       ])
-        key: TextEditingController(text: payload[key]),
+        key: TextEditingController(
+          text: payload[key] ??
+              (key == 'studentNumber' ? widget.applicantNumber : null),
+        ),
     };
     _classroomId = payload['classroomId'];
     _loadClassrooms();

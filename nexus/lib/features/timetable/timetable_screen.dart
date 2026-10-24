@@ -63,6 +63,7 @@ class TimetableScreen extends StatefulWidget {
     this.accountName = 'アカウント名',
     this.notificationCount = 0,
     this.onEntrySaved,
+    this.embedded = false,
   });
 
   final TimetableRepository repository;
@@ -92,6 +93,10 @@ class TimetableScreen extends StatefulWidget {
   /// 授業を保存（追加・更新）できたときに呼ぶ処理。対象クラスのユーザーへの通知の作成に使う。
   /// 削除では呼ばない。ここで例外が起きても保存は取り消されない
   final TimetableSavedCallback? onEntrySaved;
+
+  /// true のときは、外側の共通サイドバー（[AppShell]）の中で開かれている。
+  /// この画面独自のサイドバー・ドロワーは出さず、時間割本体だけを表示する。
+  final bool embedded;
 
   @override
   State<TimetableScreen> createState() => _TimetableScreenState();
@@ -293,6 +298,16 @@ class _TimetableScreenState extends State<TimetableScreen>
   @override
   Widget build(BuildContext context) {
     final wide = MediaQuery.sizeOf(context).width >= _kWideBreakpoint;
+    if (widget.embedded) {
+      // 幅が狭いときは共通サイドバーが出ないので、上部バーの戻るボタンで戻る
+      return Scaffold(
+        backgroundColor: Colors.white,
+        appBar: wide ? null : AppBar(title: const Text('時間割')),
+        body: _loading
+            ? const Center(child: CircularProgressIndicator())
+            : _buildMain(),
+      );
+    }
     final sidebar = AppSidebar(
       accountName: widget.accountName,
       children: [
