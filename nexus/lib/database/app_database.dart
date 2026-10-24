@@ -39,7 +39,8 @@ class AppDatabase {
   /// 15: 教員を職種ごとの役割に分ける(上位/通常/就職/事務/広報)。
   ///     users.role の制約(CHECK)を広げるため users を作り直す。データは残し、既存の `teacher` は「教員（通常）」のまま
   /// 16: ユーザーのアイコン画像(user_icons)を追加。既存データは残してテーブルを足すだけ
-  static const int version = 16;
+  /// 17: 通知(notifications)を追加。既存データは残してテーブルを足すだけ
+  static const int version = 17;
   static const String fileName = 'nexus.db';
 
   /// users.role に保存できる値(`UserRole.dbValue` と同じ)。役割を足すときはここと `UserRole` を同時に変え、
@@ -59,6 +60,29 @@ CREATE TABLE user_icons (
   image      BLOB NOT NULL,
   updated_at TEXT NOT NULL
 )''',
+  ];
+
+  /// 通知（version 17 で追加。新規作成と 16 → 17 の移行で共用）。
+  ///
+  /// 受信者（user_id）ごとに1件ずつ持つ。
+  /// - read_at: アプリの通知一覧で既読にした時刻（NULL なら未読）
+  /// - delivered_at: 端末のOSの通知（Android / Linux）として表示した時刻（NULL ならまだ表示していない）
+  /// class_id は、通知のきっかけになったクラス（情報として持つだけで外部キーにはしない。
+  /// クラスが消えても通知は残す）
+  static const List<String> _notificationSchema = [
+    '''
+CREATE TABLE notifications (
+  notification_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id         TEXT NOT NULL REFERENCES users (user_id) ON DELETE CASCADE,
+  class_id        TEXT,
+  kind            TEXT NOT NULL,
+  title           TEXT NOT NULL,
+  body            TEXT NOT NULL,
+  created_at      TEXT NOT NULL,
+  read_at         TEXT,
+  delivered_at    TEXT
+)''',
+    'CREATE INDEX idx_notifications_user ON notifications (user_id, created_at)',
   ];
 
   /// users テーブルの定義。新規作成と、version 15 への移行（作り直し）で共用
@@ -327,12 +351,14 @@ CREATE TABLE timetable_entries (
     ..._roomMembershipSchema,
     ..._userSchema,
     ..._iconSchema,
+    ..._notificationSchema,
     ..._applicationSchema,
     ..._recordsSchema,
   ];
 
   /// テーブルを作り直すときに消す順番（外部キーの子 → 親）
   static const List<String> _tablesToDrop = [
+    'notifications',
     'user_icons',
     'applications',
     'application_classrooms',
@@ -511,6 +537,11 @@ CREATE TABLE class_post_replies (
     }
     if (oldVersion < 16) {
       for (final statement in _iconSchema) {
+        await db.execute(statement);
+      }
+    }
+    if (oldVersion < 17) {
+      for (final statement in _notificationSchema) {
         await db.execute(statement);
       }
     }

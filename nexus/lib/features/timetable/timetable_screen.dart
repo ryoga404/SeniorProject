@@ -61,7 +61,8 @@ class TimetableScreen extends StatefulWidget {
     this.viewer = const TimetableViewer.everyone(),
     this.initialClassId,
     this.accountName = 'アカウント名',
-    this.notificationCount = 3,
+    this.notificationCount = 0,
+    this.onEntrySaved,
   });
 
   final TimetableRepository repository;
@@ -85,8 +86,12 @@ class TimetableScreen extends StatefulWidget {
   /// サイドバー下部に表示するアカウント名
   final String accountName;
 
-  /// サイドバーの「通知」に出す件数バッジ。通知機能ができるまでは仮の値。0 なら非表示
+  /// サイドバーの「通知」に出す未読件数のバッジ。0 なら非表示
   final int notificationCount;
+
+  /// 授業を保存（追加・更新）できたときに呼ぶ処理。対象クラスのユーザーへの通知の作成に使う。
+  /// 削除では呼ばない。ここで例外が起きても保存は取り消されない
+  final TimetableSavedCallback? onEntrySaved;
 
   @override
   State<TimetableScreen> createState() => _TimetableScreenState();
@@ -274,6 +279,7 @@ class _TimetableScreenState extends State<TimetableScreen>
         date: date,
         period: period,
         initial: entry,
+        onSaved: widget.onEntrySaved,
       );
       if (changed == true && mounted) await _load();
       return;

@@ -44,6 +44,9 @@ dependencies:
   mailer: ^6.1.2
   # Web では SMTP に直接繋げないので、メール送信サーバー（server/）を HTTP で呼ぶ
   http: ^1.2.2
+  # 時間割の追加・更新の通知を、Android の通知・Linux のデスクトップ通知として出す。
+  # 20 系で API（引数が名前付きになる）が変わるため、LocalSystemNotifier が使う 19 系に固定する
+  flutter_local_notifications: ^19.4.0
 
   # The following adds the Cupertino Icons font to your application.
   # Use with the CupertinoIcons class for iOS style icons.

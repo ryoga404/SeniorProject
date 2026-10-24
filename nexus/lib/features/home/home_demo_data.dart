@@ -2,7 +2,7 @@
 ///
 /// お知らせ・重要系・未読チャットは、機能ができるまでの仮の固定データ。
 /// 本物のデータに差し替えるときは、これらを各機能のリポジトリから取得した値に置き換える。
-/// （今日の時間割だけは、時間割のデータから動的に作られる）
+/// （今日の時間割と、サイドバーの通知バッジは、実際のデータから作られる）
 library;
 
 /// お知らせ1件
@@ -42,6 +42,3 @@ const List<DemoUnreadChat> demoUnreadChats = [
   DemoUnreadChat(label: '鈴木先生：明日の課題について…', count: 2),
   DemoUnreadChat(label: 'クラスグループ：新着メッセージ', count: 5),
 ];
-
-/// サイドバーの「通知」に出す件数バッジ（仮）
-const int demoNotificationCount = 3;

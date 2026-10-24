@@ -1,0 +1,72 @@
+/// 通知の種類。DBには [dbValue] を保存する。
+enum NotificationKind {
+  /// 時間割に授業が追加された
+  timetableAdded('timetable_added'),
+
+  /// 時間割の授業が更新された
+  timetableUpdated('timetable_updated');
+
+  const NotificationKind(this.dbValue);
+
+  final String dbValue;
+
+  /// DBの値から種類を求める。未知の値（新しい版で足された種類など）は更新扱いにする
+  static NotificationKind fromDb(String value) => values.firstWhere(
+        (k) => k.dbValue == value,
+        orElse: () => NotificationKind.timetableUpdated,
+      );
+}
+
+/// ユーザー宛ての通知1件。
+///
+/// 通知は受信者（[userId]）ごとに1件ずつ作る。
+/// - [readAt]: アプリの通知一覧で既読にした時刻。null なら未読
+/// - [deliveredAt]: 端末のOSの通知（Android / Linux）として表示した時刻。null ならまだ表示していない
+class AppNotification {
+  const AppNotification({
+    required this.id,
+    required this.userId,
+    required this.kind,
+    required this.title,
+    required this.body,
+    required this.createdAt,
+    this.classId,
+    this.readAt,
+    this.deliveredAt,
+  });
+
+  final int id;
+
+  /// 受信者
+  final String userId;
+
+  /// 通知のきっかけになったクラス。クラスに関係しない通知は null
+  final String? classId;
+
+  final NotificationKind kind;
+  final String title;
+  final String body;
+  final DateTime createdAt;
+  final DateTime? readAt;
+  final DateTime? deliveredAt;
+
+  bool get isRead => readAt != null;
+  bool get isDelivered => deliveredAt != null;
+}
+
+/// これから作る通知（IDや時刻はリポジトリが決める）
+class NewNotification {
+  const NewNotification({
+    required this.userId,
+    required this.kind,
+    required this.title,
+    required this.body,
+    this.classId,
+  });
+
+  final String userId;
+  final String? classId;
+  final NotificationKind kind;
+  final String title;
+  final String body;
+}

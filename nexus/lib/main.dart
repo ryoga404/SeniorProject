@@ -21,6 +21,12 @@ import 'features/application/in_memory_application_repository.dart';
 import 'features/class_room/class_room_repository.dart';
 import 'features/class_room/local_file_service.dart';
 import 'features/class_room/sqflite_class_room_repository.dart';
+import 'features/notification/local_system_notifier.dart';
+import 'features/notification/notification_center.dart';
+import 'features/notification/notification_repository.dart';
+import 'features/notification/sqflite_notification_repository.dart';
+import 'features/notification/system_notifier.dart';
+import 'features/notification/timetable_change_notifier.dart';
 import 'features/school_class/class_repository.dart';
 import 'features/school_class/sqflite_class_repository.dart';
 import 'features/settings/feature_settings.dart';
@@ -119,12 +125,26 @@ Future<void> main() async {
     filesDirectory: filesDirectory == null ? null : Directory(filesDirectory),
   );
 
+  // 通知は端末内のDBに保存する。ログイン中のユーザーの未読数を数え、まだ表示していないものを
+  // OSの通知として出す（Android / Linux。それ以外の環境ではアプリ内の一覧だけ）。
+  // ログイン状態の変化は session を見て自動で追いかける
+  final notificationRepository = SqfliteNotificationRepository(database);
+  final notificationCenter = NotificationCenter(
+    repository: notificationRepository,
+    systemNotifier: isSystemNotificationSupported
+        ? LocalSystemNotifier()
+        : const NoopSystemNotifier(),
+    session: session,
+  );
+
   runApp(
     NexusApp(
       session: session,
       featureSettings: featureSettings,
       classRepository: classRepository,
       classRoomRepository: configuredClassRoomRepository,
+      notificationRepository: notificationRepository,
+      notificationCenter: notificationCenter,
       applicationRepository: SqfliteApplicationRepository(database),
       academicRecordsRepository: SqfliteAcademicRecordsRepository(database),
       subjectRepository: subjectRepository,
@@ -160,8 +180,12 @@ class NexusApp extends StatelessWidget {
     TimetableViewer timetableViewer = const TimetableViewer.everyone(),
     FeatureSettings? featureSettings,
     AuthSession? session,
+    NotificationRepository? notificationRepository,
+    NotificationCenter? notificationCenter,
   }) {
     final classes = classRepository ?? InMemoryClassRepository();
+    final rooms =
+        classRoomRepository ?? InMemoryClassRoomRepository(classRepository: classes);
     return NexusApp._(
       key: key,
       subjectRepository: subjectRepository,
@@ -172,9 +196,7 @@ class NexusApp extends StatelessWidget {
             subjectRepository: subjectRepository,
           ),
       classRepository: classes,
-      classRoomRepository:
-          classRoomRepository ??
-          InMemoryClassRoomRepository(classRepository: classes),
+      classRoomRepository: rooms,
       applicationRepository:
           applicationRepository ?? InMemoryApplicationRepository(),
         academicRecordsRepository:
@@ -185,6 +207,13 @@ class NexusApp extends StatelessWidget {
       timetableViewer: timetableViewer,
       featureSettings: featureSettings,
       session: session,
+      notificationCenter: notificationCenter,
+      // 時間割を追加・更新したとき、そのクラスのメンバーへの通知を作る
+      timetableNotifier: TimetableChangeNotifier(
+        classRoomRepository: rooms,
+        classRepository: classes,
+        notifications: notificationRepository ?? InMemoryNotificationRepository(),
+      ),
     );
   }
 
@@ -202,6 +231,8 @@ class NexusApp extends StatelessWidget {
     required this.timetableViewer,
     required this.featureSettings,
     required this.session,
+    required this.notificationCenter,
+    required this.timetableNotifier,
   });
 
   final SubjectRepository subjectRepository;
@@ -234,6 +265,12 @@ class NexusApp extends StatelessWidget {
   /// ログイン状態。渡すとログイン画面から始まる。省略するとログインなしでホームを開く。
   final AuthSession? session;
 
+  /// ログイン中のユーザーの通知（未読バッジ・通知一覧・OSの通知）。省略するとこれらは使わない。
+  final NotificationCenter? notificationCenter;
+
+  /// 時間割を追加・更新したときに、そのクラスのユーザーへの通知を作る。
+  final TimetableChangeNotifier timetableNotifier;
+
   @override
   Widget build(BuildContext context) {
     Widget homeFor() => HomeScreen(
@@ -249,6 +286,8 @@ class NexusApp extends StatelessWidget {
       timetableViewer: timetableViewer,
       featureSettings: featureSettings,
       session: session,
+      notificationCenter: notificationCenter,
+      timetableNotifier: timetableNotifier,
     );
 
     final auth = session;

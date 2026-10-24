@@ -43,11 +43,21 @@ Future<void> showTimetableDetailDialog(
   );
 }
 
+/// 登録・編集ダイアログで、授業を保存できたときに呼ばれる処理。
+///
+/// [entry] は保存した内容、[previous] は保存前の内容（新規登録なら null）。
+/// 通知の作成など、保存のあとに続けてやることに使う。ここで例外が起きても保存は取り消されない。
+typedef TimetableSavedCallback = Future<void> Function(
+  TimetableEntry entry,
+  TimetableEntry? previous,
+);
+
 /// 登録・編集用ダイアログ。[initial] があれば編集（削除も可能）、なければ新規登録。
 ///
 /// 科目は、[subjectRepository]（科目機能）に登録済みのものから選ぶ。自由入力はできない。
 ///
 /// 保存または削除に成功したら `true` を返して閉じる。
+/// 保存（追加・更新）に成功したときだけ [onSaved] を呼ぶ（削除では呼ばない）。
 Future<bool?> showTimetableEditDialog(
   BuildContext context, {
   required TimetableRepository repository,
@@ -56,6 +66,7 @@ Future<bool?> showTimetableEditDialog(
   required DateTime date,
   required int period,
   TimetableEntry? initial,
+  TimetableSavedCallback? onSaved,
 }) {
   return showDialog<bool>(
     context: context,
@@ -66,6 +77,7 @@ Future<bool?> showTimetableEditDialog(
       date: date,
       period: period,
       initial: initial,
+      onSaved: onSaved,
     ),
   );
 }
@@ -146,6 +158,7 @@ class _TimetableEditDialog extends StatefulWidget {
     required this.date,
     required this.period,
     this.initial,
+    this.onSaved,
   });
 
   final TimetableRepository repository;
@@ -154,6 +167,7 @@ class _TimetableEditDialog extends StatefulWidget {
   final DateTime date;
   final int period;
   final TimetableEntry? initial;
+  final TimetableSavedCallback? onSaved;
 
   @override
   State<_TimetableEditDialog> createState() => _TimetableEditDialogState();
@@ -278,6 +292,7 @@ class _TimetableEditDialogState extends State<_TimetableEditDialog> {
     });
     try {
       await widget.repository.save(entry);
+      await _runOnSaved(entry);
       if (!mounted) return;
       Navigator.of(context).pop(true);
     } on TimetableRepositoryException catch (e) {
@@ -286,6 +301,15 @@ class _TimetableEditDialogState extends State<_TimetableEditDialog> {
         _busy = false;
         _error = e.message;
       });
+    }
+  }
+
+  /// 保存後の処理（通知の作成など）を行う。失敗しても、保存は成功させる
+  Future<void> _runOnSaved(TimetableEntry entry) async {
+    try {
+      await widget.onSaved?.call(entry, widget.initial);
+    } catch (e, stack) {
+      debugPrint('[時間割] 保存後の処理に失敗: $e\n$stack');
     }
   }
 
