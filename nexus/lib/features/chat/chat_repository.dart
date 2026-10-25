@@ -41,12 +41,40 @@ abstract class ChatRepository {
   });
 
   /// メッセージを送る。参加者でなければ [ChatRoomAccessException]、
-  /// 空・長すぎれば [InvalidChatInputException]。送った本人は、その会話を読んだ扱いになる
+  /// 空・長すぎれば [InvalidChatInputException]。送った本人は、その会話を読んだ扱いになる。
+  ///
+  /// [image] を渡すと画像つきで送る（1メッセージ1枚。本文は空でもよい）。
+  /// 画像が空・大きすぎる・対応していない形式なら [InvalidChatInputException]
   Future<ChatMessage> send({
     required String roomId,
     required String senderId,
     required String body,
+    ChatImage? image,
   });
+
+  /// 自分が送ったメッセージの本文を書き換える。編集した時刻（[ChatMessage.editedAt]）が付く。
+  /// 画像は差し替えられない（本文だけ）。
+  ///
+  /// メッセージが無い・自分が送ったものではないときは [ChatEditNotAllowedException]、
+  /// 本文が空（画像つきなら空でもよい）・長すぎれば [InvalidChatInputException]。
+  /// 本文が変わらないときは何もしない（編集済みにもならない）。更新後のメッセージを返す
+  Future<ChatMessage> edit({
+    required int messageId,
+    required String userId,
+    required String body,
+  });
+
+  /// [roomId] のメッセージのうち、[after] より後に編集されたものを返す（新着の取得では拾えない、
+  /// 相手の編集を画面に反映するため）。参加者でなければ [ChatRoomAccessException]
+  Future<List<ChatMessage>> editedMessages(
+    String roomId, {
+    required String userId,
+    required DateTime after,
+  });
+
+  /// メッセージに添えられた画像の中身。画像が無ければ null。
+  /// メッセージが無い・会話の参加者でなければ [ChatRoomAccessException]
+  Future<ChatImage?> image(int messageId, {required String userId});
 
   /// [userId] が [roomId] をいちばん新しいメッセージまで読んだことにする。
   /// 参加者でなければ [ChatRoomAccessException]
@@ -75,6 +103,9 @@ class InMemoryChatRepository implements ChatRepository {
   /// '会話ID|ユーザーID' → 最後に読んだメッセージID
   final Map<String, int> _lastRead = {};
   final List<ChatMessage> _messages = [];
+
+  /// メッセージID → 添付画像
+  final Map<int, ChatImage> _images = {};
   int _nextId = 1;
 
   String _key(String roomId, String userId) => '$roomId|$userId';
@@ -154,8 +185,10 @@ class InMemoryChatRepository implements ChatRepository {
     required String roomId,
     required String senderId,
     required String body,
+    ChatImage? image,
   }) async {
-    final text = validateChatBody(body);
+    if (image != null) validateChatImage(image);
+    final text = validateChatBody(body, allowEmpty: image != null);
     _requireMember(roomId, senderId);
     final message = ChatMessage(
       id: _nextId++,
@@ -163,11 +196,56 @@ class InMemoryChatRepository implements ChatRepository {
       senderId: senderId,
       body: text,
       sentAt: _now(),
+      hasImage: image != null,
     );
     _messages.add(message);
+    if (image != null) _images[message.id] = image;
     _lastRead[_key(roomId, senderId)] = message.id;
     _signal.changed();
     return message;
+  }
+
+  @override
+  Future<ChatMessage> edit({
+    required int messageId,
+    required String userId,
+    required String body,
+  }) async {
+    final index = _messages.indexWhere((m) => m.id == messageId);
+    if (index < 0 || _messages[index].senderId != userId) {
+      throw const ChatEditNotAllowedException();
+    }
+    final current = _messages[index];
+    final text = validateChatBody(body, allowEmpty: current.hasImage);
+    if (text == current.body) return current;
+    final updated = current.edited(body: text, at: _now());
+    _messages[index] = updated;
+    _signal.changed();
+    return updated;
+  }
+
+  @override
+  Future<List<ChatMessage>> editedMessages(
+    String roomId, {
+    required String userId,
+    required DateTime after,
+  }) async {
+    _requireMember(roomId, userId);
+    return [
+      for (final m in _messages)
+        if (m.roomId == roomId &&
+            m.editedAt != null &&
+            m.editedAt!.isAfter(after))
+          m,
+    ];
+  }
+
+  @override
+  Future<ChatImage?> image(int messageId, {required String userId}) async {
+    final index = _messages.indexWhere((m) => m.id == messageId);
+    if (index < 0) throw const ChatRoomAccessException();
+    _requireMember(_messages[index].roomId, userId);
+    return _images[messageId];
   }
 
   @override

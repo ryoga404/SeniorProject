@@ -94,17 +94,20 @@ class ChatCenter extends ChangeNotifier {
 
   /// メッセージを送り、相手への通知を作る。送ったメッセージを返す。
   ///
-  /// 空・長すぎれば [InvalidChatInputException]、参加者でなければ [ChatRoomAccessException]。
+  /// [image] を渡すと画像つきで送る（本文は空でもよい）。通知には「[画像]」と出る。
+  /// 空・長すぎ・画像が使えないときは [InvalidChatInputException]、参加者でなければ [ChatRoomAccessException]。
   /// 通知を作れなくても、メッセージは送れたものとして扱う（ログに残すだけ）
   Future<ChatMessage> send({
     required AppUser sender,
     required String roomId,
     required String body,
+    ChatImage? image,
   }) async {
     final message = await repository.send(
       roomId: roomId,
       senderId: sender.id,
       body: body,
+      image: image,
     );
     try {
       final partnerId = await repository.partnerOf(
@@ -117,13 +120,31 @@ class ChatCenter extends ChangeNotifier {
           kind: NotificationKind.chatMessage,
           refId: roomId,
           title: sender.displayName,
-          body: chatPreview(message.body),
+          body: chatMessagePreview(message),
         ),
       ]);
     } catch (e, stack) {
       debugPrint('[チャット] 相手への通知を作れませんでした: $e\n$stack');
     }
     return message;
+  }
+
+  /// 自分が送ったメッセージの本文を編集する。更新後のメッセージを返す。
+  ///
+  /// 相手への通知は新しく作らない（編集のたびに通知が鳴らないように）。相手の画面には、
+  /// 開いていれば数秒以内に編集内容が反映される。
+  /// 自分が送ったものではない・無いときは [ChatEditNotAllowedException]、
+  /// 空・長すぎるときは [InvalidChatInputException]
+  Future<ChatMessage> edit({
+    required AppUser sender,
+    required int messageId,
+    required String body,
+  }) {
+    return repository.edit(
+      messageId: messageId,
+      userId: sender.id,
+      body: body,
+    );
   }
 
   /// いま画面で開いている会話を伝える（閉じたら null）。

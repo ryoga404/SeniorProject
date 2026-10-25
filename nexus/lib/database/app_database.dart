@@ -42,7 +42,9 @@ class AppDatabase {
   /// 17: 通知(notifications)を追加。既存データは残してテーブルを足すだけ
   /// 18: チャット(chat_rooms / chat_room_members / chat_messages)を追加し、
   ///     notifications に参照ID(ref_id)を足す。既存データは残す
-  static const int version = 18;
+  /// 19: チャットに画像(chat_attachments)と、送信後の編集(chat_messages.edited_at)を追加。
+  ///     chat_messages に画像の有無(has_image)も足す。既存データは残す
+  static const int version = 19;
   static const String fileName = 'nexus.db';
 
   /// users.role に保存できる値(`UserRole.dbValue` と同じ)。役割を足すときはここと `UserRole` を同時に変え、
@@ -93,7 +95,11 @@ CREATE TABLE notifications (
   ///
   /// - chat_rooms: 会話。いまは 1対1（kind = 'direct'）だけで、グループを足すときもテーブルはそのまま使える
   /// - chat_room_members: 参加者。last_read_message_id より新しい相手のメッセージが未読
-  /// - chat_messages: メッセージ（テキストのみ）。message_id は連番なので、新しいものほど大きい
+  /// - chat_messages: メッセージ。message_id は連番なので、新しいものほど大きい。
+  ///   body は装飾つきの文字列（[b]太字[/b] など）で、画像だけのメッセージでは空文字。
+  ///   has_image（version 19）は画像の有無、edited_at（version 19）は送信後に編集した最後の時刻（未編集は NULL）
+  /// - chat_attachments（version 19）: メッセージに添えた画像の中身。1メッセージ1枚。
+  ///   画像は大きいので、メッセージ一覧の取得には含めず、表示するときに別に読む
   static const List<String> _chatSchema = [
     '''
 CREATE TABLE chat_rooms (
@@ -115,10 +121,21 @@ CREATE TABLE chat_messages (
   room_id    TEXT NOT NULL REFERENCES chat_rooms (room_id) ON DELETE CASCADE,
   sender_id  TEXT NOT NULL REFERENCES users (user_id) ON DELETE CASCADE,
   body       TEXT NOT NULL,
-  sent_at    TEXT NOT NULL
+  sent_at    TEXT NOT NULL,
+  has_image  INTEGER NOT NULL DEFAULT 0 CHECK (has_image IN (0, 1)),
+  edited_at  TEXT
 )''',
     'CREATE INDEX idx_chat_messages_room ON chat_messages (room_id, message_id)',
+    _chatAttachmentSql,
   ];
+
+  /// チャットの画像（version 19 で追加。新規作成と 18 → 19 の移行で共用）
+  static const String _chatAttachmentSql = '''
+CREATE TABLE chat_attachments (
+  message_id INTEGER PRIMARY KEY REFERENCES chat_messages (message_id) ON DELETE CASCADE,
+  mime       TEXT NOT NULL,
+  image      BLOB NOT NULL
+)''';
 
   /// users テーブルの定義。新規作成と、version 15 への移行（作り直し）で共用
   static const String _usersTableSql = '''
@@ -394,6 +411,7 @@ CREATE TABLE timetable_entries (
 
   /// テーブルを作り直すときに消す順番（外部キーの子 → 親）
   static const List<String> _tablesToDrop = [
+    'chat_attachments',
     'chat_messages',
     'chat_room_members',
     'chat_rooms',
@@ -588,9 +606,16 @@ CREATE TABLE class_post_replies (
       await db.execute('ALTER TABLE notifications ADD COLUMN ref_id TEXT');
     }
     if (oldVersion < 18) {
+      // 最新の列構成（画像・編集あり）で作るので、これで version 19 まで完了する
       for (final statement in _chatSchema) {
         await db.execute(statement);
       }
+    } else if (oldVersion < 19) {
+      await db.execute(
+        'ALTER TABLE chat_messages ADD COLUMN has_image INTEGER NOT NULL DEFAULT 0',
+      );
+      await db.execute('ALTER TABLE chat_messages ADD COLUMN edited_at TEXT');
+      await db.execute(_chatAttachmentSql);
     }
   }
 

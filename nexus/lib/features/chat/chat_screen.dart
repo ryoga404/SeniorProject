@@ -3,10 +3,12 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../auth/image_picker_service.dart';
 import '../auth/user.dart';
 import '../auth/user_avatar.dart';
 import 'chat.dart';
 import 'chat_center.dart';
+import 'chat_markup.dart';
 
 /// テスト用のキー
 const Key kChatNewButtonKey = ValueKey('chat_new_button');
@@ -14,9 +16,21 @@ const Key kChatInputKey = ValueKey('chat_input');
 const Key kChatSendKey = ValueKey('chat_send');
 const Key kChatSearchKey = ValueKey('chat_search');
 const Key kChatBackKey = ValueKey('chat_back');
+const Key kChatBoldKey = ValueKey('chat_format_bold');
+const Key kChatItalicKey = ValueKey('chat_format_italic');
+const Key kChatUnderlineKey = ValueKey('chat_format_underline');
+const Key kChatImageButtonKey = ValueKey('chat_image_button');
+const Key kChatImageRemoveKey = ValueKey('chat_image_remove');
+const Key kChatPendingImageKey = ValueKey('chat_pending_image');
+const Key kChatEditBannerKey = ValueKey('chat_edit_banner');
+const Key kChatEditCancelKey = ValueKey('chat_edit_cancel');
+const Key kChatEditMenuItemKey = ValueKey('chat_edit_menu_item');
 
 Key chatRoomTileKey(String roomId) => ValueKey('chat_room_$roomId');
 Key chatUserTileKey(String userId) => ValueKey('chat_user_$userId');
+Key chatMessageKey(int messageId) => ValueKey('chat_message_$messageId');
+Key chatMessageMenuKey(int messageId) => ValueKey('chat_message_menu_$messageId');
+Key chatImageKey(int messageId) => ValueKey('chat_image_$messageId');
 
 /// この幅以上なら、会話一覧とメッセージ画面を左右に並べる。未満なら、どちらか一方を出す
 const double kChatWideBreakpoint = 640;
@@ -24,13 +38,14 @@ const double kChatWideBreakpoint = 640;
 /// 会話一覧の幅（横に並べるとき）
 const double _kRoomListWidth = 320;
 
-/// チャット画面（1対1のテキストチャット）。
+/// チャット画面（1対1のチャット。文字の装飾・画像の送信・送信後の編集ができる）。
 ///
 /// 左に会話一覧、右に選んだ会話のメッセージを出す。幅が狭いときは、一覧と会話を切り替える。
 /// 新しい会話は、右上の「新しい会話」からユーザーを選んで始める。
+/// 会話一覧には、会話の相手の名前とアイコンを出す（自分の名前ではない）。
 ///
-/// 新着は [ChatRepository.changes]（同じプロセス内の送信）と、[pollInterval] ごとの読み直し
-/// （別の端末・プロセスからの送信）で拾う。[pollInterval] を省略すると読み直さない（テストでは省略する）。
+/// 新着・編集は [ChatRepository.changes]（同じプロセス内の変更）と、[pollInterval] ごとの読み直し
+/// （別の端末・プロセスからの変更）で拾う。[pollInterval] を省略すると読み直さない（テストでは省略する）。
 class ChatScreen extends StatefulWidget {
   const ChatScreen({
     super.key,
@@ -40,6 +55,7 @@ class ChatScreen extends StatefulWidget {
     this.icons,
     this.initialRoomId,
     this.pollInterval,
+    this.imagePicker = const FilePickerImagePicker(),
   });
 
   final ChatCenter chat;
@@ -57,6 +73,9 @@ class ChatScreen extends StatefulWidget {
 
   /// 会話一覧・メッセージを読み直す間隔。null なら読み直さない
   final Duration? pollInterval;
+
+  /// 送る画像を端末から選ぶ窓口（テストでは偽物に差し替える）
+  final ImagePickerService imagePicker;
 
   @override
   State<ChatScreen> createState() => _ChatScreenState();
@@ -168,6 +187,7 @@ class _ChatScreenState extends State<ChatScreen> {
                 resolvePartner: _resolvePartner,
                 icons: widget.icons,
                 pollInterval: widget.pollInterval,
+                imagePicker: widget.imagePicker,
                 onBack:
                     wide ? null : () => setState(() => _selectedRoomId = null),
               );
@@ -241,6 +261,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Widget _buildRoomTile(ChatRoomSummary room) {
     final theme = Theme.of(context);
+    // 一覧に出すのは、いつも会話の相手（自分ではない）の名前とアイコン
     final name = _partnerName(room.partnerId);
     final last = room.lastMessage;
     final mine = last.senderId == widget.user.id;
@@ -261,7 +282,7 @@ class _ChatScreenState extends State<ChatScreen> {
         style: TextStyle(fontWeight: unread > 0 ? FontWeight.bold : null),
       ),
       subtitle: Text(
-        '${mine ? 'あなた: ' : ''}${chatPreview(last.body)}',
+        '${mine ? 'あなた: ' : ''}${chatMessagePreview(last)}',
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
       ),
@@ -398,6 +419,9 @@ class _NewChatDialogState extends State<_NewChatDialog> {
 
 /// 1つの会話のメッセージ画面。上に相手の名前、真ん中にメッセージ、下に入力欄。
 ///
+/// 入力欄の上には、文字の装飾（太字・斜体・下線）と画像の添付のボタンがある。
+/// 自分のメッセージは、横のメニューから編集できる（編集中は入力欄にそのメッセージが入る）。
+///
 /// 開いている間は、その会話の新着を読むたびに既読にし、その会話の通知（OSの通知を含む）を抑える。
 /// 会話を切り替えるときは、呼び出し側が [key] に会話のIDを渡して作り直す。
 class _ChatConversation extends StatefulWidget {
@@ -407,6 +431,7 @@ class _ChatConversation extends StatefulWidget {
     required this.user,
     required this.roomId,
     required this.resolvePartner,
+    required this.imagePicker,
     this.partner,
     this.icons,
     this.pollInterval,
@@ -420,6 +445,7 @@ class _ChatConversation extends StatefulWidget {
   /// 相手。分かっていれば渡す（無ければ [resolvePartner] で調べる）
   final AppUser? partner;
   final Future<AppUser?> Function(String roomId) resolvePartner;
+  final ImagePickerService imagePicker;
   final UserIconCache? icons;
   final Duration? pollInterval;
 
@@ -431,14 +457,30 @@ class _ChatConversation extends StatefulWidget {
 }
 
 class _ChatConversationState extends State<_ChatConversation> {
-  final TextEditingController _controller = TextEditingController();
+  final ChatRichTextController _controller = ChatRichTextController();
+  final FocusNode _focusNode = FocusNode();
   final List<ChatMessage> _messages = [];
+
+  /// メッセージID → 画像（読み込み中・読み込み済み）。同じ画像を何度も読まないように持っておく
+  final Map<int, Future<ChatImage?>> _imageFutures = {};
   AppUser? _partner;
   bool _loaded = false;
   bool _loading = false;
   bool _sending = false;
   String? _error;
   Timer? _timer;
+
+  /// 送る前に選んだ画像
+  ChatImage? _pendingImage;
+
+  /// 編集中のメッセージ。null なら新しいメッセージを書いている
+  ChatMessage? _editing;
+
+  /// 編集を始める前に入力欄に書いていた下書き（編集を終えたら戻す）
+  String _draft = '';
+
+  /// ここまでに見た、いちばん新しい編集の時刻。これより後の編集だけを取りに行く
+  DateTime _editMark = DateTime.fromMillisecondsSinceEpoch(0);
 
   int get _lastId => _messages.isEmpty ? 0 : _messages.last.id;
 
@@ -462,6 +504,7 @@ class _ChatConversationState extends State<_ChatConversation> {
     widget.chat.repository.changes.removeListener(_loadNew);
     widget.chat.clearActiveRoom(widget.roomId);
     _controller.dispose();
+    _focusNode.dispose();
     super.dispose();
   }
 
@@ -475,21 +518,42 @@ class _ChatConversationState extends State<_ChatConversation> {
     }
   }
 
-  /// 新着を読み込む。初回は新しい方から、以降は最後に見たメッセージより新しいものだけ
+  void _trackEdits(Iterable<ChatMessage> messages) {
+    for (final m in messages) {
+      final at = m.editedAt;
+      if (at != null && at.isAfter(_editMark)) _editMark = at;
+    }
+  }
+
+  /// 新着と、相手の編集を読み込む。初回は新しい方から、以降は最後に見たメッセージより新しいものだけ
   Future<void> _loadNew() async {
     if (_loading || !mounted) return;
     _loading = true;
     try {
-      final fetched = await widget.chat.repository.messages(
+      final repository = widget.chat.repository;
+      final fetched = await repository.messages(
         widget.roomId,
         userId: widget.user.id,
         afterId: _loaded ? _lastId : null,
       );
+      // 新着を先に足してから、編集を当てる（新着と編集が同時にあっても、新しい内容が残る）
+      final edited = _loaded
+          ? await repository.editedMessages(
+              widget.roomId,
+              userId: widget.user.id,
+              after: _editMark,
+            )
+          : const <ChatMessage>[];
       if (!mounted) return;
+      _trackEdits(fetched);
+      _trackEdits(edited);
       final fromPartner = fetched.any((m) => m.senderId != widget.user.id);
-      if (fetched.isNotEmpty || !_loaded || _error != null) {
+      if (fetched.isNotEmpty || edited.isNotEmpty || !_loaded || _error != null) {
         setState(() {
           _messages.addAll(fetched);
+          for (final m in edited) {
+            _replaceMessage(m);
+          }
           _loaded = true;
           _error = null;
         });
@@ -509,11 +573,39 @@ class _ChatConversationState extends State<_ChatConversation> {
     }
   }
 
+  void _replaceMessage(ChatMessage message) {
+    final index = _messages.indexWhere((m) => m.id == message.id);
+    if (index >= 0) _messages[index] = message;
+  }
+
+  Future<ChatImage?> _imageFor(int messageId) {
+    return _imageFutures.putIfAbsent(
+      messageId,
+      () => widget.chat.repository
+          .image(messageId, userId: widget.user.id)
+          .then<ChatImage?>((image) => image, onError: (_) => null),
+    );
+  }
+
+  void _showMessage(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  // ---- 送信・編集 ----
+
   Future<void> _send() async {
     if (_sending) return;
+    final editing = _editing;
+    if (editing != null) return _saveEdit(editing);
+
     final text = _controller.text;
-    if (text.trim().isEmpty) return;
-    setState(() => _sending = true);
+    final image = _pendingImage;
+    if (text.trim().isEmpty && image == null) return;
+    setState(() {
+      _sending = true;
+      _pendingImage = null;
+    });
     // 送信を待つ間に入力欄を空にする。失敗したら元に戻す
     _controller.clear();
     try {
@@ -521,22 +613,100 @@ class _ChatConversationState extends State<_ChatConversation> {
         sender: widget.user,
         roomId: widget.roomId,
         body: text,
+        image: image,
       );
       await _loadNew();
     } on ChatException catch (e) {
       if (!mounted) return;
       _controller.text = text;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+      setState(() => _pendingImage = image);
+      _showMessage(e.message);
     } catch (_) {
       if (!mounted) return;
       _controller.text = text;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('送信できませんでした。もう一度お試しください')),
-      );
+      setState(() => _pendingImage = image);
+      _showMessage('送信できませんでした。もう一度お試しください');
     } finally {
       if (mounted) setState(() => _sending = false);
     }
   }
+
+  void _startEdit(ChatMessage message) {
+    if (_sending) return;
+    setState(() {
+      // すでに別のメッセージを編集中なら、最初の下書きを残す
+      if (_editing == null) _draft = _controller.text;
+      _editing = message;
+      _pendingImage = null;
+      _controller.value = TextEditingValue(
+        text: message.body,
+        selection: TextSelection.collapsed(offset: message.body.length),
+      );
+    });
+    _focusNode.requestFocus();
+  }
+
+  void _endEdit() {
+    setState(() {
+      _editing = null;
+      _controller.value = TextEditingValue(
+        text: _draft,
+        selection: TextSelection.collapsed(offset: _draft.length),
+      );
+      _draft = '';
+    });
+  }
+
+  Future<void> _saveEdit(ChatMessage message) async {
+    setState(() => _sending = true);
+    try {
+      final updated = await widget.chat.edit(
+        sender: widget.user,
+        messageId: message.id,
+        body: _controller.text,
+      );
+      if (!mounted) return;
+      setState(() => _replaceMessage(updated));
+      _endEdit();
+    } on ChatException catch (e) {
+      _showMessage(e.message);
+    } catch (_) {
+      _showMessage('保存できませんでした。もう一度お試しください');
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  // ---- 画像・装飾 ----
+
+  Future<void> _pickImage() async {
+    if (_editing != null || _sending) return;
+    try {
+      final picked = await widget.imagePicker.pickImage();
+      if (picked == null) return;
+      // 大きすぎる画像は、読み込む前に断る
+      if (picked.size > kMaxChatImageBytes) {
+        throw const InvalidChatInputException(
+          '画像が大きすぎます（${kMaxChatImageBytes ~/ (1024 * 1024)}MB以内にしてください）',
+        );
+      }
+      final image = chatImageFromBytes(await picked.readBytes());
+      if (!mounted) return;
+      setState(() => _pendingImage = image);
+      _focusNode.requestFocus();
+    } on ChatException catch (e) {
+      _showMessage(e.message);
+    } catch (_) {
+      _showMessage('画像を読み込めませんでした');
+    }
+  }
+
+  void _toggleFormat(ChatFormat format) {
+    _controller.value = toggleChatFormat(_controller.value, format);
+    _focusNode.requestFocus();
+  }
+
+  // ---- 表示 ----
 
   @override
   Widget build(BuildContext context) {
@@ -621,13 +791,17 @@ class _ChatConversationState extends State<_ChatConversation> {
         final message = newestFirst[i];
         final older = i + 1 < newestFirst.length ? newestFirst[i + 1] : null;
         final startsDay = older == null || !_sameDay(older.sentAt, message.sentAt);
+        final mine = message.senderId == widget.user.id;
         return Column(
           children: [
             if (startsDay) _DayDivider(label: _dayLabel(message.sentAt)),
             _MessageBubble(
-              key: ValueKey('chat_message_${message.id}'),
+              key: chatMessageKey(message.id),
               message: message,
-              mine: message.senderId == widget.user.id,
+              mine: mine,
+              imageFuture: message.hasImage ? _imageFor(message.id) : null,
+              highlighted: message.id == _editing?.id,
+              onEdit: mine ? () => _startEdit(message) : null,
             ),
           ],
         );
@@ -637,60 +811,211 @@ class _ChatConversationState extends State<_ChatConversation> {
 
   Widget _buildInput() {
     final theme = Theme.of(context);
+    final editing = _editing != null;
+    final hasImage = _pendingImage != null;
     return SafeArea(
       top: false,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
+        padding: const EdgeInsets.fromLTRB(16, 4, 8, 8),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Expanded(
-              // 改行は Enter、送信は送信ボタンか Ctrl+Enter（日本語入力の確定の Enter で送信されないように）
-              child: CallbackShortcuts(
-                bindings: {
-                  const SingleActivator(LogicalKeyboardKey.enter, control: true):
-                      _send,
-                  const SingleActivator(LogicalKeyboardKey.enter, meta: true):
-                      _send,
-                },
-                child: TextField(
-                  key: kChatInputKey,
-                  controller: _controller,
-                  minLines: 1,
-                  maxLines: 5,
-                  maxLength: kMaxChatMessageLength,
-                  buildCounter: (
-                    _, {
-                    required currentLength,
-                    required isFocused,
-                    required maxLength,
-                  }) =>
-                      null,
-                  textInputAction: TextInputAction.newline,
-                  decoration: InputDecoration(
-                    hintText: 'メッセージを入力（Ctrl+Enter で送信）',
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    isDense: true,
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 10,
+            if (editing) _buildEditBanner(),
+            if (hasImage) _buildPendingImage(_pendingImage!),
+            _buildToolbar(),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Expanded(
+                  // 改行は Enter、送信は送信ボタンか Ctrl+Enter（日本語入力の確定の Enter で送信されないように）。
+                  // Ctrl+B / I / U で装飾
+                  child: CallbackShortcuts(
+                    bindings: {
+                      const SingleActivator(LogicalKeyboardKey.enter, control: true):
+                          _send,
+                      const SingleActivator(LogicalKeyboardKey.enter, meta: true):
+                          _send,
+                      for (final format in ChatFormat.values) ...{
+                        SingleActivator(_formatKey(format), control: true): () =>
+                            _toggleFormat(format),
+                        SingleActivator(_formatKey(format), meta: true): () =>
+                            _toggleFormat(format),
+                      },
+                    },
+                    child: TextField(
+                      key: kChatInputKey,
+                      controller: _controller,
+                      focusNode: _focusNode,
+                      minLines: 1,
+                      maxLines: 5,
+                      maxLength: kMaxChatMessageLength,
+                      buildCounter: (
+                        _, {
+                        required currentLength,
+                        required isFocused,
+                        required maxLength,
+                      }) =>
+                          null,
+                      textInputAction: TextInputAction.newline,
+                      decoration: InputDecoration(
+                        hintText: editing
+                            ? 'メッセージを編集（Ctrl+Enter で保存）'
+                            : hasImage
+                                ? '画像に添えるメッセージ（省略できます）'
+                                : 'メッセージを入力（Ctrl+Enter で送信）',
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        isDense: true,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 10,
+                        ),
+                      ),
                     ),
                   ),
                 ),
+                const SizedBox(width: 4),
+                IconButton.filled(
+                  key: kChatSendKey,
+                  tooltip: editing ? '保存' : '送信',
+                  icon: Icon(editing ? Icons.check : Icons.send),
+                  style: IconButton.styleFrom(
+                    backgroundColor: theme.colorScheme.primary,
+                    foregroundColor: theme.colorScheme.onPrimary,
+                  ),
+                  onPressed: _sending ? null : _send,
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  LogicalKeyboardKey _formatKey(ChatFormat format) => switch (format) {
+    ChatFormat.bold => LogicalKeyboardKey.keyB,
+    ChatFormat.italic => LogicalKeyboardKey.keyI,
+    ChatFormat.underline => LogicalKeyboardKey.keyU,
+  };
+
+  Widget _buildToolbar() {
+    Widget formatButton(Key key, String tooltip, IconData icon, ChatFormat f) {
+      return IconButton(
+        key: key,
+        tooltip: tooltip,
+        iconSize: 20,
+        visualDensity: VisualDensity.compact,
+        icon: Icon(icon),
+        onPressed: () => _toggleFormat(f),
+      );
+    }
+
+    return Row(
+      children: [
+        formatButton(
+          kChatBoldKey,
+          '太字（Ctrl+B）',
+          Icons.format_bold,
+          ChatFormat.bold,
+        ),
+        formatButton(
+          kChatItalicKey,
+          '斜体（Ctrl+I）',
+          Icons.format_italic,
+          ChatFormat.italic,
+        ),
+        formatButton(
+          kChatUnderlineKey,
+          '下線（Ctrl+U）',
+          Icons.format_underlined,
+          ChatFormat.underline,
+        ),
+        const SizedBox(height: 20, child: VerticalDivider(width: 16)),
+        IconButton(
+          key: kChatImageButtonKey,
+          tooltip: '画像を添付',
+          iconSize: 20,
+          visualDensity: VisualDensity.compact,
+          icon: const Icon(Icons.image_outlined),
+          // 編集では画像を差し替えられない
+          onPressed: _editing != null || _sending ? null : _pickImage,
+        ),
+      ],
+    );
+  }
+
+  Widget _buildEditBanner() {
+    final theme = Theme.of(context);
+    return Container(
+      key: kChatEditBannerKey,
+      margin: const EdgeInsets.only(top: 4, bottom: 4, right: 8),
+      padding: const EdgeInsets.only(left: 12),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.secondaryContainer,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.edit, size: 16, color: theme.colorScheme.onSecondaryContainer),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'メッセージを編集中',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSecondaryContainer,
               ),
             ),
-            const SizedBox(width: 4),
-            IconButton.filled(
-              key: kChatSendKey,
-              tooltip: '送信',
-              icon: const Icon(Icons.send),
-              style: IconButton.styleFrom(
-                backgroundColor: theme.colorScheme.primary,
-                foregroundColor: theme.colorScheme.onPrimary,
+          ),
+          IconButton(
+            key: kChatEditCancelKey,
+            tooltip: '編集をやめる',
+            iconSize: 18,
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.close),
+            onPressed: _sending ? null : _endEdit,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPendingImage(ChatImage image) {
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Padding(
+        padding: const EdgeInsets.only(top: 4, bottom: 4),
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: Image.memory(
+                image.bytes,
+                key: kChatPendingImageKey,
+                width: 72,
+                height: 72,
+                fit: BoxFit.cover,
+                errorBuilder: (_, __, ___) => const SizedBox(
+                  width: 72,
+                  height: 72,
+                  child: Icon(Icons.broken_image_outlined),
+                ),
               ),
-              onPressed: _sending ? null : _send,
+            ),
+            Positioned(
+              top: -8,
+              right: -8,
+              child: IconButton.filledTonal(
+                key: kChatImageRemoveKey,
+                tooltip: '画像を取り消す',
+                iconSize: 14,
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.close),
+                onPressed: _sending ? null : () => setState(() => _pendingImage = null),
+              ),
             ),
           ],
         ),
@@ -717,17 +1042,61 @@ class _DayDivider extends StatelessWidget {
   }
 }
 
-/// メッセージの吹き出し。自分のものは右、相手のものは左に寄せる
+/// メッセージの吹き出し。自分のものは右、相手のものは左に寄せる。
+///
+/// 画像があれば本文の上に出し、タップで大きく表示する。自分のメッセージには、横に編集のメニューが付く。
+/// 編集したことがあれば、時刻の横に「編集済み」と出す
 class _MessageBubble extends StatelessWidget {
-  const _MessageBubble({super.key, required this.message, required this.mine});
+  const _MessageBubble({
+    super.key,
+    required this.message,
+    required this.mine,
+    this.imageFuture,
+    this.highlighted = false,
+    this.onEdit,
+  });
 
   final ChatMessage message;
   final bool mine;
+
+  /// 画像の読み込み。画像が無いメッセージは null
+  final Future<ChatImage?>? imageFuture;
+
+  /// 編集中のメッセージとして目立たせる
+  final bool highlighted;
+
+  /// 「編集」を選んだとき。null ならメニューを出さない（相手のメッセージ）
+  final VoidCallback? onEdit;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final hasText = stripChatMarkup(message.body).trim().isNotEmpty;
+    final bubble = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: mine ? scheme.primaryContainer : scheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(16),
+        border: highlighted ? Border.all(color: scheme.primary, width: 2) : null,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (imageFuture != null)
+            Padding(
+              padding: EdgeInsets.only(bottom: hasText ? 8 : 0),
+              child: _BubbleImage(messageId: message.id, future: imageFuture!),
+            ),
+          if (hasText)
+            SelectableText.rich(
+              chatMessageSpan(message.body, style: theme.textTheme.bodyMedium),
+            ),
+        ],
+      ),
+    );
+
     return Align(
       alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
       child: ConstrainedBox(
@@ -740,21 +1109,138 @@ class _MessageBubble extends StatelessWidget {
             crossAxisAlignment:
                 mine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
             children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                decoration: BoxDecoration(
-                  color: mine ? scheme.primaryContainer : scheme.surfaceContainerHighest,
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                child: SelectableText(message.body),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  if (onEdit != null)
+                    SizedBox(
+                      width: 28,
+                      height: 28,
+                      child: PopupMenuButton<String>(
+                        key: chatMessageMenuKey(message.id),
+                        tooltip: 'メニュー',
+                        padding: EdgeInsets.zero,
+                        iconSize: 18,
+                        icon: Icon(Icons.more_horiz, color: scheme.outline),
+                        onSelected: (_) => onEdit!(),
+                        itemBuilder: (_) => const [
+                          PopupMenuItem(
+                            key: kChatEditMenuItemKey,
+                            value: 'edit',
+                            child: Text('編集'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  Flexible(child: bubble),
+                ],
               ),
               const SizedBox(height: 2),
               Text(
-                _hhmm(message.sentAt),
+                message.isEdited
+                    ? '編集済み ・ ${_hhmm(message.sentAt)}'
+                    : _hhmm(message.sentAt),
                 style: theme.textTheme.labelSmall?.copyWith(color: scheme.outline),
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 吹き出しの中の画像。読み込みが終わるまでは読み込み中の表示を出し、タップすると拡大する
+class _BubbleImage extends StatelessWidget {
+  const _BubbleImage({required this.messageId, required this.future});
+
+  final int messageId;
+  final Future<ChatImage?> future;
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<ChatImage?>(
+      future: future,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const SizedBox(
+            width: 160,
+            height: 120,
+            child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+          );
+        }
+        final image = snapshot.data;
+        if (image == null) return const _BrokenImage();
+        return GestureDetector(
+          key: chatImageKey(messageId),
+          onTap: () => _showFullImage(context, image),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(10),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 260, maxHeight: 260),
+              child: Image.memory(
+                image.bytes,
+                fit: BoxFit.contain,
+                gaplessPlayback: true,
+                errorBuilder: (_, __, ___) => const _BrokenImage(),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  void _showFullImage(BuildContext context, ChatImage image) {
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => Dialog(
+        child: Stack(
+          children: [
+            InteractiveViewer(
+              child: Image.memory(
+                image.bytes,
+                fit: BoxFit.contain,
+                errorBuilder: (_, __, ___) => const _BrokenImage(),
+              ),
+            ),
+            Positioned(
+              top: 4,
+              right: 4,
+              child: IconButton.filledTonal(
+                tooltip: '閉じる',
+                icon: const Icon(Icons.close),
+                onPressed: () => Navigator.of(dialogContext).pop(),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 画像を読み込めなかったときの表示
+class _BrokenImage extends StatelessWidget {
+  const _BrokenImage();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return SizedBox(
+      width: 160,
+      height: 80,
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.broken_image_outlined, color: scheme.outline),
+            Text(
+              '画像を表示できません',
+              style: TextStyle(fontSize: 12, color: scheme.outline),
+            ),
+          ],
         ),
       ),
     );

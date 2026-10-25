@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/foundation.dart';
 import 'package:sqflite/sqflite.dart';
 
@@ -169,8 +171,10 @@ ORDER BY last_id DESC''', [userId]);
     required String roomId,
     required String senderId,
     required String body,
+    ChatImage? image,
   }) async {
-    final text = validateChatBody(body);
+    if (image != null) validateChatImage(image);
+    final text = validateChatBody(body, allowEmpty: image != null);
     final sentAt = _now();
     final id = await _db.transaction((txn) async {
       await _requireMember(txn, roomId, senderId);
@@ -179,7 +183,15 @@ ORDER BY last_id DESC''', [userId]);
         'sender_id': senderId,
         'body': text,
         'sent_at': sentAt.toIso8601String(),
+        'has_image': image == null ? 0 : 1,
       });
+      if (image != null) {
+        await txn.insert('chat_attachments', {
+          'message_id': id,
+          'mime': image.mime,
+          'image': image.bytes,
+        });
+      }
       // 送った本人は、その会話をいちばん新しいところまで読んだ扱いにする
       await txn.update(
         'chat_room_members',
@@ -196,7 +208,79 @@ ORDER BY last_id DESC''', [userId]);
       senderId: senderId,
       body: text,
       sentAt: sentAt,
+      hasImage: image != null,
     );
+  }
+
+  @override
+  Future<ChatMessage> edit({
+    required int messageId,
+    required String userId,
+    required String body,
+  }) async {
+    final editedAt = _now();
+    final updated = await _db.transaction<ChatMessage>((txn) async {
+      final rows = await txn.query(
+        'chat_messages',
+        where: 'message_id = ? AND sender_id = ?',
+        whereArgs: [messageId, userId],
+        limit: 1,
+      );
+      if (rows.isEmpty) throw const ChatEditNotAllowedException();
+      final current = _fromRow(rows.first);
+      final text = validateChatBody(body, allowEmpty: current.hasImage);
+      if (text == current.body) return current;
+      await txn.update(
+        'chat_messages',
+        {'body': text, 'edited_at': editedAt.toIso8601String()},
+        where: 'message_id = ?',
+        whereArgs: [messageId],
+      );
+      return current.edited(body: text, at: editedAt);
+    });
+    _signal.changed();
+    return updated;
+  }
+
+  @override
+  Future<List<ChatMessage>> editedMessages(
+    String roomId, {
+    required String userId,
+    required DateTime after,
+  }) async {
+    await _requireMember(_db, roomId, userId);
+    final rows = await _db.query(
+      'chat_messages',
+      where: 'room_id = ? AND edited_at > ?',
+      whereArgs: [roomId, after.toIso8601String()],
+      orderBy: 'message_id ASC',
+    );
+    return rows.map(_fromRow).toList();
+  }
+
+  @override
+  Future<ChatImage?> image(int messageId, {required String userId}) async {
+    final owner = await _db.query(
+      'chat_messages',
+      columns: ['room_id'],
+      where: 'message_id = ?',
+      whereArgs: [messageId],
+      limit: 1,
+    );
+    if (owner.isEmpty) throw const ChatRoomAccessException();
+    await _requireMember(_db, owner.first['room_id']! as String, userId);
+    final rows = await _db.query(
+      'chat_attachments',
+      where: 'message_id = ?',
+      whereArgs: [messageId],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    final value = rows.first['image'];
+    final bytes = value is Uint8List
+        ? value
+        : Uint8List.fromList((value! as List).cast<int>());
+    return ChatImage(bytes: bytes, mime: rows.first['mime']! as String);
   }
 
   @override
@@ -236,5 +320,9 @@ WHERE c.sender_id <> ? AND c.message_id > m.last_read_message_id''',
         senderId: row['sender_id']! as String,
         body: row['body']! as String,
         sentAt: DateTime.parse(row['sent_at']! as String),
+        hasImage: (row['has_image']! as int) == 1,
+        editedAt: row['edited_at'] == null
+            ? null
+            : DateTime.parse(row['edited_at']! as String),
       );
 }

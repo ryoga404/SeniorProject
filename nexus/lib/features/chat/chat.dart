@@ -1,8 +1,21 @@
-/// チャットのメッセージ1件の最大文字数（入力チェック用）
+import 'dart:typed_data';
+
+/// チャットのメッセージ1件の最大文字数（入力チェック用。装飾の記号 `[b]` なども数える）
 const int kMaxChatMessageLength = 2000;
 
 /// 通知やルーム一覧に出す、メッセージの要約の最大文字数
 const int kChatPreviewLength = 60;
+
+/// チャットに添付できる画像の大きさの上限（5MB）
+const int kMaxChatImageBytes = 5 * 1024 * 1024;
+
+/// 添付できる画像の種類（MIME タイプ）
+const List<String> kChatImageMimeTypes = [
+  'image/png',
+  'image/jpeg',
+  'image/gif',
+  'image/webp',
+];
 
 /// チャットで起きる想定内のエラー（画面にそのまま表示できるメッセージを持つ）
 class ChatException implements Exception {
@@ -14,7 +27,7 @@ class ChatException implements Exception {
   String toString() => message;
 }
 
-/// メッセージが空・長すぎる
+/// メッセージが空・長すぎる、画像が使えない
 class InvalidChatInputException extends ChatException {
   const InvalidChatInputException(super.message);
 }
@@ -34,6 +47,11 @@ class ChatRoomAccessException extends ChatException {
   const ChatRoomAccessException() : super('この会話は開けません');
 }
 
+/// メッセージが無い、または自分が送ったものではないので編集できない
+class ChatEditNotAllowedException extends ChatException {
+  const ChatEditNotAllowedException() : super('このメッセージは編集できません');
+}
+
 /// 1対1の会話のID。同じ2人なら、どちらから作っても同じIDになる
 /// （ユーザー ID を並べ替えてつなぐ）。
 String directRoomId(String userA, String userB) {
@@ -42,29 +60,239 @@ String directRoomId(String userA, String userB) {
 }
 
 /// メッセージの入力チェック。問題があれば [InvalidChatInputException]。
-/// 前後の空白は取り除いた文字列を返す
-String validateChatBody(String body) {
+/// 前後の空白は取り除いた文字列を返す。
+///
+/// 画像つきのメッセージは本文が空でもよいので、そのときは [allowEmpty] を true にする。
+/// 装飾の記号（`[b]` など）だけで中身が無い本文も、空として扱う
+String validateChatBody(String body, {bool allowEmpty = false}) {
   final text = body.trim();
-  if (text.isEmpty) {
-    throw const InvalidChatInputException('メッセージを入力してください');
-  }
   if (text.length > kMaxChatMessageLength) {
     throw const InvalidChatInputException(
       'メッセージは$kMaxChatMessageLength文字以内で入力してください',
     );
   }
+  if (stripChatMarkup(text).trim().isEmpty) {
+    if (allowEmpty) return '';
+    throw const InvalidChatInputException('メッセージを入力してください');
+  }
   return text;
 }
 
-/// 通知・ルーム一覧用の短い要約。改行や連続した空白は1つの空白にし、長ければ省略する
+/// 通知・ルーム一覧用の短い要約。装飾の記号は取り除き、改行や連続した空白は1つの空白にし、
+/// 長ければ省略する
 String chatPreview(String body) {
-  final oneLine = body.trim().replaceAll(RegExp(r'\s+'), ' ');
+  final oneLine = stripChatMarkup(body).trim().replaceAll(RegExp(r'\s+'), ' ');
   return oneLine.length > kChatPreviewLength
       ? '${oneLine.substring(0, kChatPreviewLength)}…'
       : oneLine;
 }
 
-/// チャットのメッセージ1件（テキストのみ）
+/// メッセージ1件の要約。画像つきなら先頭に「[画像]」を付ける（画像だけなら「[画像]」のみ）
+String chatMessagePreview(ChatMessage message) {
+  final text = chatPreview(message.body);
+  if (!message.hasImage) return text;
+  return text.isEmpty ? '[画像]' : '[画像] $text';
+}
+
+// ---------------------------------------------------------------------------
+// 文字の装飾（太字・斜体・下線）
+// ---------------------------------------------------------------------------
+
+/// 装飾を表す記号。`[b]太字[/b]` / `[i]斜体[/i]` / `[u]下線[/u]`（重ねてもよい）。
+///
+/// 本文は装飾の記号を含んだ文字列のまま保存する。開く記号に対応する閉じる記号が後ろに無いとき、
+/// 閉じる記号だけがあるときは、記号ではなく普通の文字として扱う
+final RegExp _markupTag = RegExp(r'\[(/?)([biu])\]');
+
+/// 装飾を解釈した本文の一部分。同じ装飾が続く範囲ごとに分かれる
+class ChatSegment {
+  const ChatSegment(
+    this.text, {
+    this.bold = false,
+    this.italic = false,
+    this.underline = false,
+    this.isTag = false,
+  });
+
+  final String text;
+  final bool bold;
+  final bool italic;
+  final bool underline;
+
+  /// 装飾の記号そのもの（`[b]` など）。表示するときは取り除き、入力欄では薄く見せる
+  final bool isTag;
+
+  @override
+  bool operator ==(Object other) =>
+      other is ChatSegment &&
+      other.text == text &&
+      other.bold == bold &&
+      other.italic == italic &&
+      other.underline == underline &&
+      other.isTag == isTag;
+
+  @override
+  int get hashCode => Object.hash(text, bold, italic, underline, isTag);
+
+  @override
+  String toString() =>
+      'ChatSegment($text${bold ? ', b' : ''}${italic ? ', i' : ''}'
+      '${underline ? ', u' : ''}${isTag ? ', tag' : ''})';
+}
+
+/// 装飾つきの本文を、[ChatSegment] の並びにする。つなげると元の文字列に戻る
+List<ChatSegment> parseChatMarkup(String source) {
+  final segments = <ChatSegment>[];
+  final buffer = StringBuffer();
+  var bold = false;
+  var italic = false;
+  var underline = false;
+
+  void flush() {
+    if (buffer.isEmpty) return;
+    segments.add(
+      ChatSegment(
+        buffer.toString(),
+        bold: bold,
+        italic: italic,
+        underline: underline,
+      ),
+    );
+    buffer.clear();
+  }
+
+  var pos = 0;
+  while (pos < source.length) {
+    final match = _markupTag.matchAsPrefix(source, pos);
+    if (match != null) {
+      final closing = match.group(1) == '/';
+      final kind = match.group(2)!;
+      final isOpen = switch (kind) {
+        'b' => bold,
+        'i' => italic,
+        _ => underline,
+      };
+      // 開くのは、閉じる記号が後ろにあるときだけ。閉じるのは、開いているときだけ
+      final valid = closing
+          ? isOpen
+          : !isOpen && source.contains('[/$kind]', match.end);
+      if (valid) {
+        flush();
+        segments.add(
+          ChatSegment(
+            match.group(0)!,
+            bold: bold,
+            italic: italic,
+            underline: underline,
+            isTag: true,
+          ),
+        );
+        final next = !closing;
+        switch (kind) {
+          case 'b':
+            bold = next;
+          case 'i':
+            italic = next;
+          default:
+            underline = next;
+        }
+        pos = match.end;
+        continue;
+      }
+    }
+    buffer.writeCharCode(source.codeUnitAt(pos));
+    pos++;
+  }
+  flush();
+  return segments;
+}
+
+/// 装飾の記号を取り除いた、表示される文字だけの本文
+String stripChatMarkup(String source) => parseChatMarkup(source)
+    .where((s) => !s.isTag)
+    .map((s) => s.text)
+    .join();
+
+// ---------------------------------------------------------------------------
+// 画像
+// ---------------------------------------------------------------------------
+
+/// チャットに添付する画像（中身と種類）
+class ChatImage {
+  const ChatImage({required this.bytes, required this.mime});
+
+  final Uint8List bytes;
+
+  /// `image/png` など（[kChatImageMimeTypes] のどれか）
+  final String mime;
+}
+
+/// 先頭のバイト列から画像の種類を判別する。PNG・JPEG・GIF・WebP 以外は null。
+///
+/// ファイル名の拡張子は偽れるので、中身で見る
+String? detectChatImageMime(Uint8List bytes) {
+  bool startsWith(List<int> prefix, [int offset = 0]) {
+    if (bytes.length < offset + prefix.length) return false;
+    for (var i = 0; i < prefix.length; i++) {
+      if (bytes[offset + i] != prefix[i]) return false;
+    }
+    return true;
+  }
+
+  if (startsWith(const [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])) {
+    return 'image/png';
+  }
+  if (startsWith(const [0xFF, 0xD8, 0xFF])) return 'image/jpeg';
+  if (startsWith(const [0x47, 0x49, 0x46, 0x38])) return 'image/gif';
+  // WebP は「RIFF ???? WEBP」
+  if (startsWith(const [0x52, 0x49, 0x46, 0x46]) &&
+      startsWith(const [0x57, 0x45, 0x42, 0x50], 8)) {
+    return 'image/webp';
+  }
+  return null;
+}
+
+/// 選んだ画像のバイト列を、添付できる [ChatImage] にする。
+/// 空・大きすぎる・対応していない形式なら [InvalidChatInputException]
+ChatImage chatImageFromBytes(Uint8List bytes) {
+  if (bytes.isEmpty) {
+    throw const InvalidChatInputException('画像が空です');
+  }
+  if (bytes.length > kMaxChatImageBytes) {
+    throw InvalidChatInputException(
+      '画像が大きすぎます（${kMaxChatImageBytes ~/ (1024 * 1024)}MB以内にしてください）',
+    );
+  }
+  final mime = detectChatImageMime(bytes);
+  if (mime == null) {
+    throw const InvalidChatInputException(
+      '対応していない画像です（PNG・JPEG・GIF・WebP を選んでください）',
+    );
+  }
+  return ChatImage(bytes: bytes, mime: mime);
+}
+
+/// 保存する前の最終チェック。リポジトリが呼ぶ（画面を通らない経路でも守る）
+void validateChatImage(ChatImage image) {
+  if (!kChatImageMimeTypes.contains(image.mime)) {
+    throw const InvalidChatInputException('対応していない画像です');
+  }
+  if (image.bytes.isEmpty) {
+    throw const InvalidChatInputException('画像が空です');
+  }
+  if (image.bytes.length > kMaxChatImageBytes) {
+    throw InvalidChatInputException(
+      '画像が大きすぎます（${kMaxChatImageBytes ~/ (1024 * 1024)}MB以内にしてください）',
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// メッセージ・会話一覧
+// ---------------------------------------------------------------------------
+
+/// チャットのメッセージ1件。本文は装飾の記号を含む文字列（[parseChatMarkup] で解釈する）。
+/// 画像の中身は大きいので持たず、[hasImage] だけを持つ（表示するときに別に読む）
 class ChatMessage {
   const ChatMessage({
     required this.id,
@@ -72,6 +300,8 @@ class ChatMessage {
     required this.senderId,
     required this.body,
     required this.sentAt,
+    this.hasImage = false,
+    this.editedAt,
   });
 
   /// メッセージID。連番なので、新しいものほど大きい
@@ -79,8 +309,30 @@ class ChatMessage {
 
   final String roomId;
   final String senderId;
+
+  /// 本文。画像だけのメッセージでは空文字
   final String body;
   final DateTime sentAt;
+
+  /// 画像が添えられているか
+  final bool hasImage;
+
+  /// 送信後に編集した最後の時刻。一度も編集していなければ null
+  final DateTime? editedAt;
+
+  bool get isEdited => editedAt != null;
+
+  /// 本文と編集時刻を差し替えたもの
+  ChatMessage edited({required String body, required DateTime at}) =>
+      ChatMessage(
+        id: id,
+        roomId: roomId,
+        senderId: senderId,
+        body: body,
+        sentAt: sentAt,
+        hasImage: hasImage,
+        editedAt: at,
+      );
 
   @override
   bool operator ==(Object other) =>
@@ -90,10 +342,13 @@ class ChatMessage {
           other.roomId == roomId &&
           other.senderId == senderId &&
           other.body == body &&
-          other.sentAt == sentAt;
+          other.sentAt == sentAt &&
+          other.hasImage == hasImage &&
+          other.editedAt == editedAt;
 
   @override
-  int get hashCode => Object.hash(id, roomId, senderId, body, sentAt);
+  int get hashCode =>
+      Object.hash(id, roomId, senderId, body, sentAt, hasImage, editedAt);
 }
 
 /// 会話一覧の1行。自分から見た会話（相手・最後のメッセージ・未読数）
