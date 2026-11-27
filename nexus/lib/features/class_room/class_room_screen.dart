@@ -1,11 +1,16 @@
 import 'package:flutter/material.dart';
 
 import '../auth/auth_repository.dart';
+import '../auth/image_picker_service.dart';
 import '../auth/user.dart';
 import '../auth/user_avatar.dart';
+import '../chat/chat.dart' show stripChatMarkup;
+import '../chat/chat_markup.dart';
+import '../notification/class_room_notifier.dart';
 import '../school_class/school_class.dart';
 import 'class_room.dart';
 import 'class_room_files_screen.dart';
+import 'class_room_post_widgets.dart';
 import 'class_room_repository.dart';
 import 'local_file_service.dart';
 
@@ -16,6 +21,7 @@ const Key kPostBodyFieldKey = ValueKey('class_room_post_body');
 const Key kPostSubmitKey = ValueKey('class_room_post_submit');
 const Key kPostReplyFieldKey = ValueKey('class_room_post_reply');
 const Key kPostReplySubmitKey = ValueKey('class_room_post_reply_submit');
+const Key kPostImageErrorKey = ValueKey('class_room_post_image_error');
 const Key kFilesButtonKey = ValueKey('class_room_files_button');
 const Key kMembersButtonKey = ValueKey('class_room_members_button');
 const Key kTimetableButtonKey = ValueKey('class_room_timetable_button');
@@ -23,11 +29,15 @@ const Key kTimetableButtonKey = ValueKey('class_room_timetable_button');
 /// クラスルーム画面。
 ///
 /// 上にクラス名、真ん中に掲示板（Teams のようにタイトルと本文の投稿）、
-/// 下に「ファイル｜時間割」の入口が並ぶ。
+/// 下に「ファイル｜メンバー｜時間割」の入口が並ぶ。
 ///
-/// - 掲示板: 新しい投稿が上。投稿者は、ログイン中のユーザー名（ログインしていないときは [kSystemUserName]）
+/// - 掲示板: 新しい投稿が上。投稿者は、ログイン中のユーザー名（ログインしていないときは [kSystemUserName]）。
+///   投稿には、文字装飾（太字・斜体・下線）と画像（4枚まで）を付けられ、投稿者本人は投稿後も編集できる。
+///   投稿・コメントにはリアクションを付けられ、コメントには返信（コメントへのコメント）もできる
 /// - ファイル: [ClassRoomFilesScreen] を開く（アップロード・ダウンロード・削除）
 /// - 時間割: すでにある時間割画面へ移る。移動の中身は [onOpenTimetable] で渡す
+///
+/// [notifier] を渡すと、投稿・編集・コメント・リアクションの内容を関係する人への通知にする。
 class ClassRoomScreen extends StatefulWidget {
   const ClassRoomScreen({
     super.key,
@@ -41,6 +51,8 @@ class ClassRoomScreen extends StatefulWidget {
     this.actorRole,
     this.courseName,
     this.authorName = kSystemUserName,
+    this.imagePicker = const FilePickerImagePicker(),
+    this.notifier,
   });
 
   /// このルームのクラス（クラス機能で登録済みのもの）
@@ -65,6 +77,12 @@ class ClassRoomScreen extends StatefulWidget {
   /// 投稿・アップロードする人の名前（ログイン中のユーザー名。ログインしていないときは [kSystemUserName]）
   final String authorName;
 
+  /// 投稿に添える画像を端末から選ぶ窓口（テストでは偽物に差し替える）
+  final ImagePickerService imagePicker;
+
+  /// 投稿・編集・コメント・リアクションの通知を作る。省略すると通知は作らない
+  final ClassRoomNotifier? notifier;
+
   @override
   State<ClassRoomScreen> createState() => _ClassRoomScreenState();
 }
@@ -73,6 +91,9 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
   List<ClassPost> _posts = const [];
   bool _loading = true;
   String? _loadError;
+
+  /// 操作する人のID（ログインしていないときは名前で代用する）
+  String get _actorId => effectiveActorId(widget.actorId, widget.authorName);
 
   @override
   void initState() {
@@ -103,30 +124,43 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
         .showSnackBar(SnackBar(content: Text(message)));
   }
 
+  /// 投稿を書く（[existing] を渡すと、その投稿の編集）。保存できたら、関係する人への通知も作る
   Future<void> _compose([ClassPost? existing]) async {
     final input = await showDialog<_PostInput>(
       context: context,
-      builder: (_) => _PostComposeDialog(existing: existing),
+      builder: (_) => _PostComposeDialog(
+        existing: existing,
+        imageLoader: widget.repository.postImage,
+        imagePicker: widget.imagePicker,
+      ),
     );
     if (input == null) return;
     try {
       if (existing == null) {
-        await widget.repository.addPost(
+        final created = await widget.repository.addPost(
           classId: widget.schoolClass.id,
           author: widget.authorName,
           title: input.title,
           body: input.body,
           authorId: widget.actorId,
           authorRole: widget.actorRole,
+          images: input.addImages,
         );
+        await widget.notifier?.notifyPostCreated(created);
       } else {
-        await widget.repository.updatePost(
+        final updated = await widget.repository.updatePost(
           id: existing.id,
           title: input.title,
           body: input.body,
           actorId: widget.actorId,
           actorRole: widget.actorRole,
+          removeImageIds: input.removeImageIds,
+          addImages: input.addImages,
         );
+        // 何も変えずに保存したときは編集扱いにならないので、通知もしない
+        if (updated.editedAt != existing.editedAt) {
+          await widget.notifier?.notifyPostEdited(updated);
+        }
       }
     } on ClassRoomException catch (e) {
       if (mounted) _showMessage(e.message);
@@ -166,20 +200,55 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
     if (mounted) await _load();
   }
 
-  Future<void> _reply(ClassPost post) async {
+  /// 投稿にコメントする。[parent] を渡すと、そのコメントへの返信になる
+  Future<void> _comment(ClassPost post, [ClassReply? parent]) async {
     final body = await showDialog<String>(
       context: context,
-      builder: (_) => const _ReplyDialog(),
+      builder: (_) => _ReplyDialog(replyTo: parent),
     );
     if (body == null) return;
     try {
-      await widget.repository.addReply(
+      final reply = await widget.repository.addReply(
         postId: post.id,
         author: widget.authorName,
         body: body,
         authorId: widget.actorId,
         authorRole: widget.actorRole,
+        parentReplyId: parent?.id,
       );
+      await widget.notifier?.notifyComment(post: post, reply: reply);
+    } on ClassRoomException catch (e) {
+      if (mounted) _showMessage(e.message);
+      return;
+    }
+    if (mounted) await _load();
+  }
+
+  /// リアクションを付ける・外す。[reply] が null なら投稿へのリアクション。
+  /// 付けたときだけ、その投稿・コメントをした人に通知する
+  Future<void> _toggleReaction(
+    ClassPost post,
+    String emoji, {
+    ClassReply? reply,
+  }) async {
+    try {
+      final added = await widget.repository.toggleReaction(
+        target: reply == null
+            ? ClassReactionTarget.post
+            : ClassReactionTarget.reply,
+        targetId: reply?.id ?? post.id,
+        userId: _actorId,
+        emoji: emoji,
+      );
+      if (added) {
+        await widget.notifier?.notifyReaction(
+          post: post,
+          reply: reply,
+          emoji: emoji,
+          actorId: _actorId,
+          actorName: widget.authorName,
+        );
+      }
     } on ClassRoomException catch (e) {
       if (mounted) _showMessage(e.message);
       return;
@@ -512,30 +581,36 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
       separatorBuilder: (_, __) => const SizedBox(height: 8),
       itemBuilder: (context, index) {
         final post = _posts[index];
-        final actorId = widget.actorId ?? widget.authorName;
         final actorRole = widget.actorRole ?? UserRole.admin;
-        final canEdit = post.authorId == actorId;
+        // 編集できるのは投稿者本人だけ。削除は本人か上位のロール
+        final canEdit = post.authorId == _actorId;
         final canDelete = canManageClassRoomContent(
           ownerId: post.authorId,
           ownerRole: post.authorRole,
-          actorId: actorId,
+          actorId: _actorId,
           actorRole: actorRole,
         );
-        return _PostCard(
+        return ClassPostCard(
           post: post,
+          currentUserId: _actorId,
           iconCache: widget.iconCache,
+          imageLoader: widget.repository.postImage,
           canEdit: canEdit,
           canDelete: canDelete,
           onEdit: () => _compose(post),
           onDelete: () => _delete(post),
-          onReply: () => _reply(post),
+          onComment: () => _comment(post),
+          onReplyTo: (parent) => _comment(post, parent),
           onRead: () => _showReaders(post),
+          onTogglePostReaction: (emoji) => _toggleReaction(post, emoji),
+          onToggleReplyReaction: (reply, emoji) =>
+              _toggleReaction(post, emoji, reply: reply),
         );
       },
     );
   }
 
-  /// 下部の「ファイル｜時間割」
+  /// 下部の「ファイル｜メンバー｜時間割」
   Widget _buildBottomBar() {
     final scheme = Theme.of(context).colorScheme;
 
@@ -603,164 +678,34 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
   }
 }
 
-/// 掲示板の投稿1件（タイトル・本文・投稿者と日時）
-class _PostCard extends StatelessWidget {
-  const _PostCard({
-    required this.post,
-    required this.canEdit,
-    required this.canDelete,
-    required this.onEdit,
-    required this.onDelete,
-    required this.onReply,
-    required this.onRead,
-    this.iconCache,
-  });
-
-  final ClassPost post;
-  final bool canEdit;
-  final bool canDelete;
-  final VoidCallback onEdit;
-  final VoidCallback onDelete;
-  final VoidCallback onReply;
-  final VoidCallback onRead;
-
-  /// 投稿者・返信者の名前の横に出すアイコンの入れ物
-  final UserIconCache? iconCache;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    // タイトルが無い古い投稿（タイトル追加前のデータ）は、本文だけを出す
-    final hasTitle = post.title.isNotEmpty;
-
-    return Card(
-      margin: EdgeInsets.zero,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 4, 12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                UserAvatar(
-                  userId: post.authorId,
-                  name: post.author,
-                  cache: iconCache,
-                  radius: 16,
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(post.author, style: theme.textTheme.labelLarge),
-                      Text(
-                        formatClassRoomDateTime(post.createdAt),
-                        style: theme.textTheme.bodySmall
-                            ?.copyWith(color: scheme.onSurfaceVariant),
-                      ),
-                    ],
-                  ),
-                ),
-                if (canEdit)
-                  IconButton(
-                    tooltip: '編集',
-                    icon: const Icon(Icons.edit_outlined),
-                    onPressed: onEdit,
-                  ),
-                if (canDelete)
-                  IconButton(
-                    tooltip: '削除',
-                    icon: const Icon(Icons.delete_outline),
-                    onPressed: onDelete,
-                  ),
-                IconButton(
-                  tooltip: '既読者',
-                  icon: const Icon(Icons.visibility_outlined),
-                  onPressed: onRead,
-                ),
-              ],
-            ),
-            if (hasTitle) ...[
-              const SizedBox(height: 10),
-              Padding(
-                padding: const EdgeInsets.only(right: 12),
-                child: Text(
-                  post.title,
-                  style: theme.textTheme.titleMedium
-                      ?.copyWith(fontWeight: FontWeight.bold),
-                ),
-              ),
-            ],
-            const SizedBox(height: 6),
-            Padding(
-              padding: const EdgeInsets.only(right: 12),
-              child: Text(post.body),
-            ),
-              if (post.replies.isNotEmpty)
-                for (final reply in post.replies)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 10, right: 12),
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: scheme.surfaceContainerHighest,
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.all(10),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                UserAvatar(
-                                  userId: reply.authorId,
-                                  name: reply.author,
-                                  cache: iconCache,
-                                  radius: 10,
-                                ),
-                                const SizedBox(width: 6),
-                                Text(
-                                  reply.author,
-                                  style: theme.textTheme.labelMedium,
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 4),
-                            Text(reply.body),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton.icon(
-                  onPressed: onReply,
-                  icon: const Icon(Icons.reply_outlined),
-                  label: const Text('返信'),
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
+/// 投稿ダイアログの入力結果。
+/// [addImages] はこれから付ける画像、[removeImageIds] は編集で外す、すでに付いていた画像のID
 class _PostInput {
-  const _PostInput(this.title, this.body);
+  const _PostInput({
+    required this.title,
+    required this.body,
+    this.addImages = const [],
+    this.removeImageIds = const [],
+  });
 
   final String title;
   final String body;
+  final List<ClassPostImage> addImages;
+  final List<int> removeImageIds;
 }
 
-/// 新しい投稿の入力ダイアログ（タイトルと本文）
+/// 投稿の入力ダイアログ（タイトル・文字装飾つきの本文・画像）。
+/// [existing] を渡すと、その投稿の編集（今の内容が入った状態で開く）
 class _PostComposeDialog extends StatefulWidget {
-  const _PostComposeDialog({this.existing});
+  const _PostComposeDialog({
+    required this.imageLoader,
+    required this.imagePicker,
+    this.existing,
+  });
 
   final ClassPost? existing;
+  final ClassPostImageLoader imageLoader;
+  final ImagePickerService imagePicker;
 
   @override
   State<_PostComposeDialog> createState() => _PostComposeDialogState();
@@ -769,31 +714,87 @@ class _PostComposeDialog extends StatefulWidget {
 class _PostComposeDialogState extends State<_PostComposeDialog> {
   final _formKey = GlobalKey<FormState>();
   final _title = TextEditingController();
-  final _body = TextEditingController();
+  final _body = ChatRichTextController();
+  final _bodyFocus = FocusNode();
+
+  /// 編集前から付いていて、まだ外していない画像のID
+  late List<int> _existingIds;
+
+  /// 編集で外した画像のID
+  final List<int> _removedIds = [];
+
+  /// これから付ける画像
+  final List<ClassPostImage> _added = [];
+
+  String? _imageError;
+  bool _picking = false;
+
+  bool get _hasImages => _existingIds.isNotEmpty || _added.isNotEmpty;
+
+  bool get _canAddImage =>
+      _existingIds.length + _added.length < kMaxPostImages && !_picking;
 
   @override
   void initState() {
     super.initState();
     _title.text = widget.existing?.title ?? '';
     _body.text = widget.existing?.body ?? '';
+    _existingIds = [...?widget.existing?.imageIds];
   }
 
   @override
   void dispose() {
     _title.dispose();
     _body.dispose();
+    _bodyFocus.dispose();
     super.dispose();
+  }
+
+  Future<void> _pickImage() async {
+    if (!_canAddImage) return;
+    setState(() {
+      _picking = true;
+      _imageError = null;
+    });
+    try {
+      final picked = await widget.imagePicker.pickImage();
+      if (picked == null) return;
+      // 大きいファイルは、読み込む前にサイズで弾く
+      if (picked.size > kMaxPostImageBytes) {
+        throw InvalidClassRoomInputException(
+          '画像が大きすぎます（${kMaxPostImageBytes ~/ (1024 * 1024)}MB以内にしてください）',
+        );
+      }
+      final image = classPostImageFromBytes(await picked.readBytes());
+      if (!mounted) return;
+      setState(() => _added.add(image));
+    } on ClassRoomException catch (e) {
+      if (mounted) setState(() => _imageError = e.message);
+    } catch (_) {
+      if (mounted) setState(() => _imageError = '画像を選べませんでした');
+    } finally {
+      if (mounted) setState(() => _picking = false);
+    }
   }
 
   void _submit() {
     if (!_formKey.currentState!.validate()) return;
-    Navigator.of(context).pop(_PostInput(_title.text, _body.text));
+    Navigator.of(context).pop(
+      _PostInput(
+        title: _title.text,
+        body: _body.text,
+        addImages: List.of(_added),
+        removeImageIds: List.of(_removedIds),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    final editing = widget.existing != null;
+    final theme = Theme.of(context);
     return AlertDialog(
-      title: Text(widget.existing == null ? '新しい投稿' : '投稿を編集'),
+      title: Text(editing ? '投稿を編集' : '新しい投稿'),
       content: SizedBox(
         width: 480,
         child: Form(
@@ -801,6 +802,7 @@ class _PostComposeDialogState extends State<_PostComposeDialog> {
           child: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 TextFormField(
                   key: kPostTitleFieldKey,
@@ -815,21 +817,54 @@ class _PostComposeDialogState extends State<_PostComposeDialog> {
                   validator: (value) =>
                       (value ?? '').trim().isEmpty ? 'タイトルを入力してください' : null,
                 ),
-                const SizedBox(height: 12),
-                TextFormField(
-                  key: kPostBodyFieldKey,
+                const SizedBox(height: 4),
+                ClassRoomMarkupField(
                   controller: _body,
+                  focusNode: _bodyFocus,
+                  fieldKey: kPostBodyFieldKey,
+                  label: '本文',
                   minLines: 5,
                   maxLines: 10,
                   maxLength: kMaxPostBodyLength,
-                  decoration: const InputDecoration(
-                    labelText: '本文',
-                    alignLabelWithHint: true,
-                    border: OutlineInputBorder(),
-                  ),
+                  // 画像があれば、本文は空でもよい（装飾の記号だけの本文は空として扱う）
                   validator: (value) =>
-                      (value ?? '').trim().isEmpty ? '本文を入力してください' : null,
+                      stripChatMarkup(value ?? '').trim().isEmpty && !_hasImages
+                          ? '本文を入力してください'
+                          : null,
                 ),
+                ClassComposeImages(
+                  existingIds: _existingIds,
+                  loader: widget.imageLoader,
+                  added: _added,
+                  enabled: !_picking,
+                  onRemoveExisting: (id) => setState(() {
+                    _existingIds.remove(id);
+                    _removedIds.add(id);
+                  }),
+                  onRemoveAdded: (index) =>
+                      setState(() => _added.removeAt(index)),
+                ),
+                const SizedBox(height: 8),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    key: kClassImageButtonKey,
+                    onPressed: _canAddImage ? _pickImage : null,
+                    icon: const Icon(Icons.image_outlined),
+                    label: Text(
+                      '画像を添付（${_existingIds.length + _added.length}/$kMaxPostImages）',
+                    ),
+                  ),
+                ),
+                if (_imageError != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      _imageError!,
+                      key: kPostImageErrorKey,
+                      style: TextStyle(color: theme.colorScheme.error),
+                    ),
+                  ),
               ],
             ),
           ),
@@ -843,48 +878,64 @@ class _PostComposeDialogState extends State<_PostComposeDialog> {
         FilledButton(
           key: kPostSubmitKey,
           onPressed: _submit,
-          child: Text(widget.existing == null ? '投稿する' : '更新する'),
+          child: Text(editing ? '更新する' : '投稿する'),
         ),
       ],
     );
   }
 }
 
+/// コメントの入力ダイアログ（文字装飾つき）。[replyTo] を渡すと、そのコメントへの返信
 class _ReplyDialog extends StatefulWidget {
-  const _ReplyDialog();
+  const _ReplyDialog({this.replyTo});
+
+  final ClassReply? replyTo;
 
   @override
   State<_ReplyDialog> createState() => _ReplyDialogState();
 }
 
 class _ReplyDialogState extends State<_ReplyDialog> {
-  final _body = TextEditingController();
+  final _formKey = GlobalKey<FormState>();
+  final _body = ChatRichTextController();
+  final _focus = FocusNode();
 
   @override
   void dispose() {
     _body.dispose();
+    _focus.dispose();
     super.dispose();
   }
 
   void _submit() {
-    if (_body.text.trim().isEmpty) return;
+    if (!_formKey.currentState!.validate()) return;
     Navigator.of(context).pop(_body.text);
   }
 
   @override
   Widget build(BuildContext context) {
+    final parent = widget.replyTo;
     return AlertDialog(
-      title: const Text('返信'),
-      content: TextField(
-        key: kPostReplyFieldKey,
-        controller: _body,
-        autofocus: true,
-        minLines: 3,
-        maxLines: 8,
-        maxLength: kMaxPostBodyLength,
-        decoration: const InputDecoration(
-          labelText: '本文',
-          border: OutlineInputBorder(),
+      title: Text(parent == null ? 'コメント' : '${parent.author}さんへの返信'),
+      content: SizedBox(
+        width: 480,
+        child: Form(
+          key: _formKey,
+          child: SingleChildScrollView(
+            child: ClassRoomMarkupField(
+              controller: _body,
+              focusNode: _focus,
+              fieldKey: kPostReplyFieldKey,
+              label: '本文',
+              autofocus: true,
+              minLines: 3,
+              maxLines: 8,
+              maxLength: kMaxPostBodyLength,
+              validator: (value) => stripChatMarkup(value ?? '').trim().isEmpty
+                  ? '本文を入力してください'
+                  : null,
+            ),
+          ),
         ),
       ),
       actions: [
@@ -895,7 +946,7 @@ class _ReplyDialogState extends State<_ReplyDialog> {
         FilledButton(
           key: kPostReplySubmitKey,
           onPressed: _submit,
-          child: const Text('返信する'),
+          child: Text(parent == null ? 'コメントする' : '返信する'),
         ),
       ],
     );

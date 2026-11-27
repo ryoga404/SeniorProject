@@ -36,6 +36,44 @@ class TimetableSubjectNotFoundException extends TimetableRepositoryException {
       : super('科目ID「$id」は登録されていないため、時間割に登録できません');
 }
 
+/// 行事の入力が正しくない（題名が空・長すぎる、メモが長すぎる）
+class InvalidTimetableEventException extends TimetableRepositoryException {
+  const InvalidTimetableEventException(super.message);
+}
+
+/// 対象の日に行事が登録されていない
+class TimetableEventNotFoundException extends TimetableRepositoryException {
+  TimetableEventNotFoundException(DateTime date)
+      : super('${date.month}月${date.day}日には行事が登録されていません');
+}
+
+/// 行事の入力チェック。題名・メモの前後の空白を取り除いた行事を返す。
+/// 題名が空・長すぎる、メモが長すぎるときは [InvalidTimetableEventException]。
+/// 各リポジトリが保存前に呼ぶ。
+TimetableEvent validatedTimetableEvent(TimetableEvent event) {
+  final title = event.title.trim();
+  final note = event.note.trim();
+  if (title.isEmpty) {
+    throw const InvalidTimetableEventException('行事の題名を入力してください');
+  }
+  if (title.length > kMaxTimetableEventTitleLength) {
+    throw const InvalidTimetableEventException(
+      '行事の題名は$kMaxTimetableEventTitleLength文字以内で入力してください',
+    );
+  }
+  if (note.length > kMaxTimetableEventNoteLength) {
+    throw const InvalidTimetableEventException(
+      '行事のメモは$kMaxTimetableEventNoteLength文字以内で入力してください',
+    );
+  }
+  return TimetableEvent(
+    classId: event.classId,
+    date: timetableDateOnly(event.date),
+    title: title,
+    note: note,
+  );
+}
+
 /// 時間割の保存先。時間割はクラスごと、日付ごとに持つ。
 ///
 /// クラスはクラス機能（[ClassRepository]）で登録したものだけが対象で、
@@ -66,6 +104,22 @@ abstract class TimetableRepository {
 
   /// 削除。登録がなければ [TimetableEntryNotFoundException]
   Future<void> delete(String classId, DateTime date, int period);
+
+  /// 登録済みの行事を、クラス → 日付の順で返す。
+  /// [classId] を指定するとそのクラスのみ、[from] と [to] を指定するとその日付範囲（両端を含む）のみ
+  Future<List<TimetableEvent>> findEvents({
+    String? classId,
+    DateTime? from,
+    DateTime? to,
+  });
+
+  /// 行事を登録または上書き（同じクラス・日付があれば置き換える）。
+  /// 題名が空・長すぎる、メモが長すぎるときは [InvalidTimetableEventException]、
+  /// クラスが登録されていなければ [TimetableClassNotFoundException]
+  Future<void> saveEvent(TimetableEvent event);
+
+  /// 行事を削除。登録がなければ [TimetableEventNotFoundException]
+  Future<void> deleteEvent(String classId, DateTime date);
 }
 
 /// メモリ上に保持するだけの実装（アプリ終了でデータは消える）。
@@ -89,6 +143,7 @@ class InMemoryTimetableRepository implements TimetableRepository {
   final ClassRepository _classRepository;
   final SubjectRepository _subjectRepository;
   final Map<(String, DateTime, int), TimetableEntry> _items = {};
+  final Map<(String, DateTime), TimetableEvent> _events = {};
 
   @override
   Future<List<TimetableEntry>> findAll({
@@ -141,6 +196,42 @@ class InMemoryTimetableRepository implements TimetableRepository {
   Future<void> delete(String classId, DateTime date, int period) async {
     if (_items.remove((classId, timetableDateOnly(date), period)) == null) {
       throw TimetableEntryNotFoundException(date, period);
+    }
+  }
+
+  @override
+  Future<List<TimetableEvent>> findEvents({
+    String? classId,
+    DateTime? from,
+    DateTime? to,
+  }) async {
+    return _events.values
+        .where(
+          (e) =>
+              (classId == null || e.classId == classId) &&
+              (from == null || !e.date.isBefore(timetableDateOnly(from))) &&
+              (to == null || !e.date.isAfter(timetableDateOnly(to))),
+        )
+        .toList()
+      ..sort((a, b) {
+        final byClass = a.classId.compareTo(b.classId);
+        return byClass != 0 ? byClass : a.date.compareTo(b.date);
+      });
+  }
+
+  @override
+  Future<void> saveEvent(TimetableEvent event) async {
+    final valid = validatedTimetableEvent(event);
+    if (await _classRepository.findById(valid.classId) == null) {
+      throw TimetableClassNotFoundException(valid.classId);
+    }
+    _events[(valid.classId, valid.date)] = valid;
+  }
+
+  @override
+  Future<void> deleteEvent(String classId, DateTime date) async {
+    if (_events.remove((classId, timetableDateOnly(date))) == null) {
+      throw TimetableEventNotFoundException(date);
     }
   }
 }

@@ -1,6 +1,8 @@
 import 'dart:typed_data';
 
 import '../auth/user.dart';
+import '../chat/chat.dart'
+    show detectChatImageMime, kChatImageMimeTypes, stripChatMarkup;
 import '../school_class/class_repository.dart';
 import '../school_class/school_class.dart';
 import 'class_room.dart';
@@ -24,6 +26,11 @@ class ClassRoomClassNotFoundException extends ClassRoomException {
 /// 連絡事項が存在しない
 class ClassPostNotFoundException extends ClassRoomException {
   const ClassPostNotFoundException() : super('連絡事項が見つかりません');
+}
+
+/// コメントが存在しない
+class ClassReplyNotFoundException extends ClassRoomException {
+  const ClassReplyNotFoundException() : super('コメントが見つかりません');
 }
 
 /// 共有ファイルが存在しない（記録はあるが中身が失われている場合も含む）
@@ -61,11 +68,15 @@ bool canManageClassRoomContent({
     ownerId.isNotEmpty &&
     (ownerId == actorId || actorRole.level > ownerRole.level);
 
-/// タイトル・本文・投稿者名の入力チェック。問題があれば [InvalidClassRoomInputException]
+/// タイトル・本文・投稿者名の入力チェック。問題があれば [InvalidClassRoomInputException]。
+///
+/// 画像がある投稿は、本文が空でもよい（[hasImages]）。装飾の記号（`[b]` など）だけで
+/// 中身が無い本文も、空として扱う
 void validatePostInput({
   required String author,
   required String title,
   required String body,
+  bool hasImages = false,
 }) {
   validateAuthor(author);
   if (title.trim().isEmpty) {
@@ -76,12 +87,24 @@ void validatePostInput({
       'タイトルは$kMaxPostTitleLength文字以内で入力してください',
     );
   }
-  if (body.trim().isEmpty) {
+  if (stripChatMarkup(body).trim().isEmpty && !hasImages) {
     throw const InvalidClassRoomInputException('本文を入力してください');
   }
   if (body.length > kMaxPostBodyLength) {
     throw const InvalidClassRoomInputException(
       '本文は$kMaxPostBodyLength文字以内で入力してください',
+    );
+  }
+}
+
+/// コメント（返信）の入力チェック
+void validateReplyBody(String body) {
+  if (stripChatMarkup(body).trim().isEmpty) {
+    throw const InvalidClassRoomInputException('返信を入力してください');
+  }
+  if (body.trim().length > kMaxPostBodyLength) {
+    throw const InvalidClassRoomInputException(
+      '返信は$kMaxPostBodyLength文字以内で入力してください',
     );
   }
 }
@@ -95,6 +118,56 @@ void validateAuthor(String author) {
     throw const InvalidClassRoomInputException(
       '投稿者名は$kMaxAuthorLength文字以内で入力してください',
     );
+  }
+}
+
+/// 選んだ画像のバイト列を、添付できる [ClassPostImage] にする。
+/// 空・大きすぎる・対応していない形式なら [InvalidClassRoomInputException]
+ClassPostImage classPostImageFromBytes(Uint8List bytes) {
+  if (bytes.isEmpty) {
+    throw const InvalidClassRoomInputException('画像が空です');
+  }
+  if (bytes.length > kMaxPostImageBytes) {
+    throw InvalidClassRoomInputException(
+      '画像が大きすぎます（${kMaxPostImageBytes ~/ (1024 * 1024)}MB以内にしてください）',
+    );
+  }
+  final mime = detectChatImageMime(bytes);
+  if (mime == null) {
+    throw const InvalidClassRoomInputException(
+      '対応していない画像です（PNG・JPEG・GIF・WebP を選んでください）',
+    );
+  }
+  return ClassPostImage(bytes: bytes, mime: mime);
+}
+
+/// 保存する前の画像の最終チェック。[existing] は、すでに付いている画像の枚数。
+/// リポジトリが呼ぶ（画面を通らない経路でも守る）
+void validatePostImages(List<ClassPostImage> images, {int existing = 0}) {
+  if (existing + images.length > kMaxPostImages) {
+    throw const InvalidClassRoomInputException(
+      '画像は1つの投稿に$kMaxPostImages枚までです',
+    );
+  }
+  for (final image in images) {
+    if (!kChatImageMimeTypes.contains(image.mime)) {
+      throw const InvalidClassRoomInputException('対応していない画像です');
+    }
+    if (image.bytes.isEmpty) {
+      throw const InvalidClassRoomInputException('画像が空です');
+    }
+    if (image.bytes.length > kMaxPostImageBytes) {
+      throw InvalidClassRoomInputException(
+        '画像が大きすぎます（${kMaxPostImageBytes ~/ (1024 * 1024)}MB以内にしてください）',
+      );
+    }
+  }
+}
+
+/// リアクションの絵文字のチェック
+void validateReactionEmoji(String emoji) {
+  if (!kClassReactionEmojis.contains(emoji)) {
+    throw const InvalidClassRoomInputException('使えないリアクションです');
   }
 }
 
@@ -126,7 +199,8 @@ abstract class ClassRoomRepository {
   /// クラスの連絡事項を、新しい順で返す
   Future<List<ClassPost>> posts(String classId);
 
-  /// 連絡事項を投稿する。入力が正しくなければ [InvalidClassRoomInputException]、
+  /// 連絡事項を投稿する（画像は [images]。最大 [kMaxPostImages] 枚）。
+  /// 入力が正しくなければ [InvalidClassRoomInputException]、
   /// クラスが無ければ [ClassRoomClassNotFoundException]
   Future<ClassPost> addPost({
     required String classId,
@@ -135,14 +209,21 @@ abstract class ClassRoomRepository {
     required String body,
     String? authorId,
     UserRole? authorRole,
+    List<ClassPostImage> images = const [],
   });
 
-  Future<void> updatePost({
+  /// 連絡事項を編集する。投稿者本人だけができる。更新後の投稿を返す。
+  ///
+  /// 画像は、[removeImageIds] を外して [addImages] を足す。
+  /// タイトル・本文・画像のどれも変わらなければ何もせず、編集済みにもしない
+  Future<ClassPost> updatePost({
     required int id,
     required String title,
     required String body,
     String? actorId,
     UserRole? actorRole,
+    List<int> removeImageIds = const [],
+    List<ClassPostImage> addImages = const [],
   });
 
   /// 連絡事項を削除。本人または上位ロールのみ。
@@ -152,13 +233,28 @@ abstract class ClassRoomRepository {
     UserRole? actorRole,
   });
 
+  /// 投稿にコメントする。[parentReplyId] を渡すと、そのコメントへの返信になる
+  /// （同じ投稿のコメントでなければ [ClassReplyNotFoundException]）
   Future<ClassReply> addReply({
     required int postId,
     required String author,
     required String body,
     String? authorId,
     UserRole? authorRole,
+    int? parentReplyId,
   });
+
+  /// リアクションを付ける。すでに同じ絵文字を付けていれば外す。
+  /// 付けたら true、外したら false。使えない絵文字は [InvalidClassRoomInputException]
+  Future<bool> toggleReaction({
+    required ClassReactionTarget target,
+    required int targetId,
+    required String userId,
+    required String emoji,
+  });
+
+  /// 投稿の添付画像の中身。無ければ null
+  Future<ClassPostImage?> postImage(int imageId);
 
   Future<List<ClassMember>> members(String classId);
 
@@ -225,6 +321,13 @@ abstract class ClassRoomRepository {
   });
 }
 
+class _StoredImage {
+  _StoredImage(this.id, this.image);
+
+  final int id;
+  final ClassPostImage image;
+}
+
 /// メモリ上に保持するだけの実装（アプリ終了でデータは消える）。
 ///
 /// [classRepository] を渡すと、クラスが登録済みかを確認する。
@@ -245,12 +348,16 @@ class InMemoryClassRoomRepository implements ClassRoomRepository {
 
   final Map<int, ClassPost> _posts = {};
   final Map<int, List<ClassReply>> _replies = {};
+  final Map<int, List<_StoredImage>> _images = {};
+  final Map<int, List<MapEntry<String, String>>> _postReactions = {};
+  final Map<int, List<MapEntry<String, String>>> _replyReactions = {};
   final Map<int, ClassFile> _files = {};
   final Map<int, Uint8List> _contents = {};
   final Map<String, Map<String, ClassMember>> _members = {};
   final Map<int, Map<String, ClassReadReceipt>> _reads = {};
   int _nextPostId = 1;
   int _nextReplyId = 1;
+  int _nextImageId = 1;
   int _nextFileId = 1;
 
   Future<void> _requireClass(String classId) async {
@@ -260,23 +367,27 @@ class InMemoryClassRoomRepository implements ClassRoomRepository {
     }
   }
 
+  /// 保存している投稿に、画像・リアクション・コメントを付けて返す
+  ClassPost _view(ClassPost post) {
+    return post.copyWith(
+      imageIds: [
+        for (final image in _images[post.id] ?? const <_StoredImage>[]) image.id,
+      ],
+      reactions: groupClassReactions(_postReactions[post.id] ?? const []),
+      replies: List.unmodifiable([
+        for (final reply in _replies[post.id] ?? const <ClassReply>[])
+          reply.copyWith(
+            reactions: groupClassReactions(_replyReactions[reply.id] ?? const []),
+          ),
+      ]),
+    );
+  }
+
   @override
   Future<List<ClassPost>> posts(String classId) async {
     return _posts.values
         .where((p) => p.classId == classId)
-        .map(
-          (p) => ClassPost(
-            id: p.id,
-            classId: p.classId,
-            authorId: p.authorId,
-            authorRole: p.authorRole,
-            author: p.author,
-            title: p.title,
-            body: p.body,
-            createdAt: p.createdAt,
-            replies: List.unmodifiable(_replies[p.id] ?? const []),
-          ),
-        )
+        .map(_view)
         .toList()
       ..sort((a, b) {
         final byTime = b.createdAt.compareTo(a.createdAt);
@@ -292,8 +403,15 @@ class InMemoryClassRoomRepository implements ClassRoomRepository {
     required String body,
     String? authorId,
     UserRole? authorRole,
+    List<ClassPostImage> images = const [],
   }) async {
-    validatePostInput(author: author, title: title, body: body);
+    validatePostInput(
+      author: author,
+      title: title,
+      body: body,
+      hasImages: images.isNotEmpty,
+    );
+    validatePostImages(images);
     await _requireClass(classId);
     final post = ClassPost(
       id: _nextPostId++,
@@ -306,16 +424,23 @@ class InMemoryClassRoomRepository implements ClassRoomRepository {
       createdAt: _now(),
     );
     _posts[post.id] = post;
-    return post;
+    if (images.isNotEmpty) {
+      _images[post.id] = [
+        for (final image in images) _StoredImage(_nextImageId++, image),
+      ];
+    }
+    return _view(post);
   }
 
   @override
-  Future<void> updatePost({
+  Future<ClassPost> updatePost({
     required int id,
     required String title,
     required String body,
     String? actorId,
     UserRole? actorRole,
+    List<int> removeImageIds = const [],
+    List<ClassPostImage> addImages = const [],
   }) async {
     final current = _posts[id];
     if (current == null) throw const ClassPostNotFoundException();
@@ -328,18 +453,39 @@ class InMemoryClassRoomRepository implements ClassRoomRepository {
         current.authorId != effectiveActorId(actorId, current.author)) {
       throw const ClassRoomPermissionException();
     }
-    validatePostInput(author: current.author, title: title, body: body);
-    _posts[id] = ClassPost(
-      id: current.id,
-      classId: current.classId,
-      authorId: current.authorId,
-      authorRole: current.authorRole,
+    final stored = _images[id] ?? <_StoredImage>[];
+    final removing = [
+      for (final image in stored)
+        if (removeImageIds.contains(image.id)) image,
+    ];
+    final remaining = stored.length - removing.length;
+    validatePostInput(
       author: current.author,
-      title: title.trim(),
-      body: body.trim(),
-      createdAt: current.createdAt,
-      replies: current.replies,
+      title: title,
+      body: body,
+      hasImages: remaining + addImages.length > 0,
     );
+    validatePostImages(addImages, existing: remaining);
+
+    final newTitle = title.trim();
+    final newBody = body.trim();
+    final changed = newTitle != current.title ||
+        newBody != current.body ||
+        removing.isNotEmpty ||
+        addImages.isNotEmpty;
+    if (!changed) return _view(current);
+
+    stored.removeWhere((image) => removeImageIds.contains(image.id));
+    for (final image in addImages) {
+      stored.add(_StoredImage(_nextImageId++, image));
+    }
+    _images[id] = stored;
+    _posts[id] = current.copyWith(
+      title: newTitle,
+      body: newBody,
+      editedAt: _now(),
+    );
+    return _view(_posts[id]!);
   }
 
   @override
@@ -359,7 +505,12 @@ class InMemoryClassRoomRepository implements ClassRoomRepository {
       throw const ClassRoomPermissionException();
     }
     _posts.remove(id);
-    _replies.remove(id);
+    for (final reply in _replies.remove(id) ?? const <ClassReply>[]) {
+      _replyReactions.remove(reply.id);
+    }
+    _postReactions.remove(id);
+    _images.remove(id);
+    _reads.remove(id);
   }
 
   @override
@@ -369,27 +520,73 @@ class InMemoryClassRoomRepository implements ClassRoomRepository {
     required String body,
     String? authorId,
     UserRole? authorRole,
+    int? parentReplyId,
   }) async {
     final post = _posts[postId];
     if (post == null) throw const ClassPostNotFoundException();
     validateAuthor(author);
-    if (body.trim().isEmpty) {
-      throw const InvalidClassRoomInputException('返信を入力してください');
-    }
-    if (body.trim().length > kMaxPostBodyLength) {
-      throw const InvalidClassRoomInputException('返信は5000文字以内で入力してください');
+    validateReplyBody(body);
+    if (parentReplyId != null &&
+        !(_replies[postId] ?? const <ClassReply>[])
+            .any((reply) => reply.id == parentReplyId)) {
+      throw const ClassReplyNotFoundException();
     }
     final reply = ClassReply(
-        id: _nextReplyId++,
+      id: _nextReplyId++,
       postId: postId,
       authorId: effectiveActorId(authorId, author),
       authorRole: effectiveRole(authorRole),
       author: author.trim(),
       body: body.trim(),
       createdAt: _now(),
+      parentReplyId: parentReplyId,
     );
     _replies.putIfAbsent(postId, () => []).add(reply);
     return reply;
+  }
+
+  @override
+  Future<bool> toggleReaction({
+    required ClassReactionTarget target,
+    required int targetId,
+    required String userId,
+    required String emoji,
+  }) async {
+    validateReactionEmoji(emoji);
+    final Map<int, List<MapEntry<String, String>>> store;
+    switch (target) {
+      case ClassReactionTarget.post:
+        if (!_posts.containsKey(targetId)) {
+          throw const ClassPostNotFoundException();
+        }
+        store = _postReactions;
+      case ClassReactionTarget.reply:
+        final exists = _replies.values.any(
+          (replies) => replies.any((reply) => reply.id == targetId),
+        );
+        if (!exists) throw const ClassReplyNotFoundException();
+        store = _replyReactions;
+    }
+    final list = store.putIfAbsent(targetId, () => []);
+    final index = list.indexWhere(
+      (entry) => entry.key == emoji && entry.value == userId,
+    );
+    if (index >= 0) {
+      list.removeAt(index);
+      return false;
+    }
+    list.add(MapEntry(emoji, userId));
+    return true;
+  }
+
+  @override
+  Future<ClassPostImage?> postImage(int imageId) async {
+    for (final images in _images.values) {
+      for (final image in images) {
+        if (image.id == imageId) return image.image;
+      }
+    }
+    return null;
   }
 
   @override

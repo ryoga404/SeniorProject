@@ -155,3 +155,70 @@ class TimetableEntry {
   String toString() =>
       'TimetableEntry($classId ${date.month}/${date.day}（${day.label}）$period限, subjectId: $subjectId, subjectName: $subjectName, teacher: $teacher, room: $room, notice: $notice, isExam: $isExam)';
 }
+
+/// 行事の題名の最大文字数（表の小さなマスに入るので短くしておく）
+const int kMaxTimetableEventTitleLength = 30;
+
+/// 行事のメモの最大文字数
+const int kMaxTimetableEventNoteLength = 500;
+
+/// 時間割の「行事」（クラス × 日付に1件）。
+///
+/// 遠足・健康診断・文化祭のように、何限かは決まっていないが「その日にある」ことを載せる。
+/// 授業（[TimetableEntry]）とは別に持ち、時間割の表では曜日の見出しと1限の間の行に出す。
+/// 1日に複数の行事があるときは、題名にまとめて書く（例: 「遠足・午後は短縮」）。
+class TimetableEvent {
+  const TimetableEvent({
+    required this.classId,
+    required this.date,
+    required this.title,
+    this.note = '',
+  });
+
+  /// どのクラスの時間割か（クラス機能で登録済みのクラスのID）
+  final String classId;
+
+  /// 行事の日付（時刻は使わない。[timetableDateOnly] の形で渡す）
+  final DateTime date;
+
+  /// 題名（表のマスに出る。必須）
+  final String title;
+
+  /// 詳しい説明（持ち物・集合時間など）。無くてもよい
+  final String note;
+
+  /// 日付から求めた曜日
+  TimetableDay get day => TimetableDay.values[date.weekday - 1];
+
+  /// クラス・日付は識別子なので変更できない。題名とメモだけコピー可能
+  TimetableEvent copyWith({String? title, String? note}) => TimetableEvent(
+        classId: classId,
+        date: date,
+        title: title ?? this.title,
+        note: note ?? this.note,
+      );
+
+  /// 同じ内容で別の日付にしたもの
+  TimetableEvent withDate(DateTime newDate) => TimetableEvent(
+        classId: classId,
+        date: timetableDateOnly(newDate),
+        title: title,
+        note: note,
+      );
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TimetableEvent &&
+          other.classId == classId &&
+          other.date == date &&
+          other.title == title &&
+          other.note == note;
+
+  @override
+  int get hashCode => Object.hash(classId, date, title, note);
+
+  @override
+  String toString() =>
+      'TimetableEvent($classId ${date.month}/${date.day}（${day.label}）, title: $title, note: $note)';
+}

@@ -13,6 +13,7 @@ class NotificationsScreen extends StatefulWidget {
     super.key,
     required this.center,
     this.onOpenChatRoom,
+    this.onOpenClassRoom,
   });
 
   final NotificationCenter center;
@@ -20,6 +21,10 @@ class NotificationsScreen extends StatefulWidget {
   /// チャットの通知をタップしたときに、その会話（ルームID）を開く動作。
   /// 省略すると、他の通知と同じように内容をポップアップで表示する
   final void Function(String roomId)? onOpenChatRoom;
+
+  /// クラスルームの通知（投稿・編集・コメント・リアクション）をタップしたときに、
+  /// そのクラス（クラスID）のクラスルームを開く動作。省略すると内容をポップアップで表示する
+  final void Function(String classId)? onOpenClassRoom;
 
   @override
   State<NotificationsScreen> createState() => _NotificationsScreenState();
@@ -55,6 +60,15 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         roomId != null &&
         openChat != null) {
       openChat(roomId);
+      return;
+    }
+    // クラスルームの通知も同じように、そのクラスルームを開く
+    final classId = notification.classId;
+    final openClassRoom = widget.onOpenClassRoom;
+    if (notification.kind.isClassRoom &&
+        classId != null &&
+        openClassRoom != null) {
+      openClassRoom(classId);
       return;
     }
     await showDialog<void>(
@@ -156,6 +170,11 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
           NotificationKind.timetableAdded => Icons.event_available_outlined,
           NotificationKind.chatMessage => Icons.chat_bubble_outline,
           NotificationKind.timetableUpdated => Icons.edit_calendar_outlined,
+          NotificationKind.classPostCreated => Icons.campaign_outlined,
+          NotificationKind.classPostEdited => Icons.edit_note_outlined,
+          NotificationKind.classPostComment => Icons.comment_outlined,
+          NotificationKind.classReplyReply => Icons.reply_outlined,
+          NotificationKind.classReaction => Icons.add_reaction_outlined,
         },
         color: unread ? theme.colorScheme.primary : theme.colorScheme.outline,
       ),

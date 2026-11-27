@@ -47,8 +47,9 @@ const double _kWideBreakpoint = kSidebarWideBreakpoint;
 ///
 /// 左のサイドバーから、有効な機能・設定・ユーザー関連の画面を開く。
 /// 本体には、お知らせ・重要系・今日の時間割・未読チャットのカードを並べる。
-/// このうち「今日の時間割」だけは時間割のデータから動的に作り、他はデモ用の固定データ
-/// （[home_demo_data.dart]）を表示する。機能の有効／無効は設定画面で切り替える。
+/// このうち「今日の時間割」は時間割のデータから、「未読チャット」はチャットの会話一覧から
+/// 動的に作り、お知らせ・重要系はデモ用の固定データ（[home_demo_data.dart]）を表示する。
+/// 機能の有効／無効は設定画面で切り替える。
 class HomeScreen extends StatefulWidget {
   const HomeScreen({
     super.key,
@@ -118,6 +119,9 @@ class _HomeScreenState extends State<HomeScreen> {
   /// 今日の授業（時限順）。読み込み中は null
   final ValueNotifier<List<TimetableEntry>?> _today = ValueNotifier(null);
 
+  /// 今日の行事（今日の授業があるクラス、学生なら所属クラスのもの）
+  final ValueNotifier<List<TimetableEvent>> _todayEvents = ValueNotifier(const []);
+
   /// 幅が広いとき、サイドバーの右側で画面を切り替える Navigator。
   /// サイドバーは作り直さず、この中身だけが変わる
   final GlobalKey<NavigatorState> _contentKey = GlobalKey<NavigatorState>();
@@ -142,6 +146,7 @@ class _HomeScreenState extends State<HomeScreen> {
   void dispose() {
     if (_ownsSettings) _settings.dispose();
     _today.dispose();
+    _todayEvents.dispose();
     super.dispose();
   }
 
@@ -151,6 +156,7 @@ class _HomeScreenState extends State<HomeScreen> {
   /// 全員対象のときは、複数クラスが混ざらないよう先頭のクラスだけを出す。
   Future<void> _loadToday() async {
     List<TimetableEntry> mine;
+    var events = <TimetableEvent>[];
     try {
       final today = timetableDateOnly(DateTime.now());
       final all = await widget.timetableRepository.findAll(
@@ -163,11 +169,26 @@ class _HomeScreenState extends State<HomeScreen> {
         mine = mine.where((e) => e.classId == classId).toList();
       }
       mine.sort((a, b) => a.period.compareTo(b.period));
+      // 行事は、今日の授業があるクラスと、学生なら所属するクラスのものを出す
+      final classIds = {
+        for (final e in mine) e.classId,
+        ...widget.timetableViewer.classIds,
+      };
+      final todays = await widget.timetableRepository.findEvents(
+        from: today,
+        to: today,
+      );
+      events = [
+        for (final e in todays)
+          if (classIds.contains(e.classId)) e,
+      ];
     } catch (_) {
       // 読み込めないときは「授業なし」として表示を続ける（ホーム全体は止めない）
       mine = const [];
+      events = const [];
     }
     if (!mounted) return;
+    _todayEvents.value = events;
     _today.value = mine;
   }
 
@@ -226,6 +247,18 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  /// 行事を保存（追加・更新）したときも、同じようにそのクラスのユーザーへの通知を作る
+  Future<void> _onTimetableEventSaved(
+    TimetableEvent event,
+    TimetableEvent? previous,
+  ) async {
+    await widget.timetableNotifier?.notifyEventSaved(
+      event: event,
+      previous: previous,
+      actorId: widget.session?.currentUser?.id,
+    );
+  }
+
   /// 機能ボタンの遷移先
   Widget _screenFor(AppFeature feature) {
     switch (feature) {
@@ -239,6 +272,7 @@ class _HomeScreenState extends State<HomeScreen> {
           accountName: _accountLabel,
           notificationCount: widget.notificationCenter?.unreadCount ?? 0,
           onEntrySaved: _onTimetableSaved,
+          onEventSaved: _onTimetableEventSaved,
           embedded: true,
         );
       case AppFeature.subject:
@@ -284,6 +318,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 accountName: _accountLabel,
                 notificationCount: widget.notificationCenter?.unreadCount ?? 0,
                 onEntrySaved: _onTimetableSaved,
+                onEventSaved: _onTimetableEventSaved,
                 embedded: true,
               ),
               current: AppFeature.timetable,
@@ -572,13 +607,21 @@ class _HomeScreenState extends State<HomeScreen> {
   /// 機能の有効・無効と今日の授業の変更を自分で購読する。
   Widget _buildHomeContent() {
     return ListenableBuilder(
-      listenable: Listenable.merge([_settings, _today]),
+      listenable: Listenable.merge([_settings, _today, _todayEvents]),
       builder: (context, _) => SingleChildScrollView(
         padding: const EdgeInsets.all(24),
         child: HomeDashboard(
           todayEntries: _today.value,
+          todayEvents: _todayEvents.value,
           showTimetable:
               _settings.enabledFeatures.contains(AppFeature.timetable),
+          // 未読チャットは、チャットの会話一覧から作る。押すとその会話を開く
+          chatCenter: widget.chatCenter,
+          user: widget.session?.currentUser,
+          loadUsers: widget.session?.repository.allUsers,
+          onOpenChat: _canChat
+              ? ({String? roomId}) => _openChat(roomId: roomId)
+              : null,
         ),
       ),
     );

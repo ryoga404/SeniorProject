@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import '../auth/user.dart';
 
 /// 連絡事項のタイトル・本文・投稿者名の上限（入力チェック用）
@@ -10,6 +12,35 @@ const String kSystemUserName = 'システム';
 
 /// 共有ファイル1件の大きさの上限（50MB）
 const int kMaxClassFileBytes = 50 * 1024 * 1024;
+
+/// 1つの投稿に添付できる画像の最大枚数
+const int kMaxPostImages = 4;
+
+/// 添付できる画像1枚の大きさの上限（5MB）
+const int kMaxPostImageBytes = 5 * 1024 * 1024;
+
+/// リアクションに使える絵文字。この中からだけ選べる（表示もこの順）
+const List<String> kClassReactionEmojis = ['👍', '❤️', '😊', '🎉', '👀'];
+
+/// リアクションを付ける対象
+enum ClassReactionTarget { post, reply }
+
+/// 絵文字ごとの、リアクションしたユーザーIDの一覧（押した順）
+typedef ClassReactions = Map<String, List<String>>;
+
+/// （絵文字, ユーザーID）の並びを、絵文字ごとにまとめる。
+///
+/// 並びは [kClassReactionEmojis] の順で、使えない絵文字は捨てる。
+ClassReactions groupClassReactions(Iterable<MapEntry<String, String>> pairs) {
+  final grouped = <String, List<String>>{};
+  for (final pair in pairs) {
+    grouped.putIfAbsent(pair.key, () => []).add(pair.value);
+  }
+  return {
+    for (final emoji in kClassReactionEmojis)
+      if (grouped.containsKey(emoji)) emoji: List.unmodifiable(grouped[emoji]!),
+  };
+}
 
 class ClassMember {
   const ClassMember({
@@ -47,7 +78,20 @@ class ClassReadSummary {
   final int memberCount;
 }
 
+/// 投稿に添える画像（中身と種類）
+class ClassPostImage {
+  const ClassPostImage({required this.bytes, required this.mime});
+
+  final Uint8List bytes;
+
+  /// `image/png` など
+  final String mime;
+}
+
 /// クラスルームの連絡事項（Teams の投稿のように、タイトルと本文を持つ）
+///
+/// 本文は装飾の記号（`[b]太字[/b]` など。チャットと同じ）を含む文字列。
+/// 画像の中身は大きいので持たず、[imageIds] だけを持つ（表示するときに別に読む）。
 class ClassPost {
   const ClassPost({
     required this.id,
@@ -58,6 +102,9 @@ class ClassPost {
     required this.title,
     required this.body,
     required this.createdAt,
+    this.editedAt,
+    this.imageIds = const [],
+    this.reactions = const {},
     this.replies = const [],
   });
 
@@ -78,13 +125,48 @@ class ClassPost {
   /// タイトル
   final String title;
 
-  /// 本文
+  /// 本文（装飾の記号を含む。画像だけの投稿では空文字）
   final String body;
 
   /// 投稿日時
   final DateTime createdAt;
 
+  /// 投稿後に編集した最後の時刻。一度も編集していなければ null
+  final DateTime? editedAt;
+
+  /// 添付画像のID（表示順）
+  final List<int> imageIds;
+
+  /// 投稿へのリアクション
+  final ClassReactions reactions;
+
   final List<ClassReply> replies;
+
+  bool get isEdited => editedAt != null;
+
+  ClassPost copyWith({
+    String? title,
+    String? body,
+    DateTime? editedAt,
+    List<int>? imageIds,
+    ClassReactions? reactions,
+    List<ClassReply>? replies,
+  }) {
+    return ClassPost(
+      id: id,
+      classId: classId,
+      authorId: authorId,
+      authorRole: authorRole,
+      author: author,
+      title: title ?? this.title,
+      body: body ?? this.body,
+      createdAt: createdAt,
+      editedAt: editedAt ?? this.editedAt,
+      imageIds: imageIds ?? this.imageIds,
+      reactions: reactions ?? this.reactions,
+      replies: replies ?? this.replies,
+    );
+  }
 
   @override
   bool operator ==(Object other) {
@@ -98,6 +180,7 @@ class ClassPost {
             other.title == title &&
             other.body == body &&
             other.createdAt == createdAt &&
+            other.editedAt == editedAt &&
             other.replies == replies;
   }
 
@@ -111,6 +194,7 @@ class ClassPost {
         title,
         body,
         createdAt,
+        editedAt,
         replies,
       );
 
@@ -119,6 +203,7 @@ class ClassPost {
       'ClassPost(id: $id, classId: $classId, title: $title, createdAt: $createdAt)';
 }
 
+/// 投稿へのコメント。[parentReplyId] があれば、そのコメントへの返信
 class ClassReply {
   const ClassReply({
     required this.id,
@@ -128,6 +213,8 @@ class ClassReply {
     required this.author,
     required this.body,
     required this.createdAt,
+    this.parentReplyId,
+    this.reactions = const {},
   });
 
   final int id;
@@ -137,6 +224,26 @@ class ClassReply {
   final String author;
   final String body;
   final DateTime createdAt;
+
+  /// 返信先のコメントのID。投稿への直接のコメントなら null
+  final int? parentReplyId;
+
+  /// コメントへのリアクション
+  final ClassReactions reactions;
+
+  ClassReply copyWith({ClassReactions? reactions}) {
+    return ClassReply(
+      id: id,
+      postId: postId,
+      authorId: authorId,
+      authorRole: authorRole,
+      author: author,
+      body: body,
+      createdAt: createdAt,
+      parentReplyId: parentReplyId,
+      reactions: reactions ?? this.reactions,
+    );
+  }
 }
 
 /// クラスルームの共有ファイルの情報。中身は [ClassRoomRepository.readFile] で取り出す。

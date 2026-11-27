@@ -43,6 +43,41 @@ Future<void> showTimetableDetailDialog(
   );
 }
 
+/// 日付の表示名（例: 10月5日（月））
+String timetableDateLabel(DateTime date) {
+  final day = TimetableDay.values[date.weekday - 1];
+  return '${date.month}月${date.day}日（${day.label}）';
+}
+
+/// 行事の閲覧用ポップアップ。登録済みの行事名とメモを表示する。
+Future<void> showTimetableEventDetailDialog(
+  BuildContext context,
+  TimetableEvent event,
+) {
+  return showDialog<void>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: Text('${timetableDateLabel(event.date)}の行事'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _InfoRow(label: '行事名', value: event.title),
+            _InfoRow(label: 'メモ', value: event.note),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('閉じる'),
+        ),
+      ],
+    ),
+  );
+}
+
 /// 登録・編集ダイアログで、授業を保存できたときに呼ばれる処理。
 ///
 /// [entry] は保存した内容、[previous] は保存前の内容（新規登録なら null）。
@@ -76,6 +111,41 @@ Future<bool?> showTimetableEditDialog(
       classId: classId,
       date: date,
       period: period,
+      initial: initial,
+      onSaved: onSaved,
+    ),
+  );
+}
+
+/// 行事の登録・編集ダイアログで、行事を保存できたときに呼ばれる処理。
+///
+/// [event] は保存した内容（題名・メモの前後の空白を取り除いたもの）、[previous] は保存前の内容（新規登録なら null）。
+/// 通知の作成などに使う。ここで例外が起きても保存は取り消されない。
+typedef TimetableEventSavedCallback = Future<void> Function(
+  TimetableEvent event,
+  TimetableEvent? previous,
+);
+
+/// 行事の登録・編集ダイアログ。[initial] があれば編集（削除も可能）、なければ新規登録。
+///
+/// 行事はクラス × 日付に1件。項目は行事名（必須）とメモ（任意）。
+///
+/// 保存または削除に成功したら `true` を返して閉じる。
+/// 保存（追加・更新）に成功したときだけ [onSaved] を呼ぶ（削除では呼ばない）。
+Future<bool?> showTimetableEventEditDialog(
+  BuildContext context, {
+  required TimetableRepository repository,
+  required String classId,
+  required DateTime date,
+  TimetableEvent? initial,
+  TimetableEventSavedCallback? onSaved,
+}) {
+  return showDialog<bool>(
+    context: context,
+    builder: (context) => _TimetableEventEditDialog(
+      repository: repository,
+      classId: classId,
+      date: date,
       initial: initial,
       onSaved: onSaved,
     ),
@@ -407,6 +477,205 @@ class _TimetableEditDialogState extends State<_TimetableEditDialog> {
                 value: _isExam,
                 activeThumbColor: theme.colorScheme.error,
                 onChanged: _busy ? null : (v) => setState(() => _isExam = v),
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: 12),
+                Text(
+                  _error!,
+                  style: theme.textTheme.bodyMedium
+                      ?.copyWith(color: theme.colorScheme.error),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        if (_isEdit)
+          TextButton(
+            onPressed: _busy ? null : _delete,
+            style: TextButton.styleFrom(foregroundColor: theme.colorScheme.error),
+            child: const Text('削除'),
+          ),
+        TextButton(
+          onPressed: _busy ? null : () => Navigator.of(context).pop(false),
+          child: const Text('キャンセル'),
+        ),
+        FilledButton(
+          onPressed: _busy ? null : _save,
+          child: Text(_isEdit ? '更新する' : '登録する'),
+        ),
+      ],
+    );
+  }
+}
+
+class _TimetableEventEditDialog extends StatefulWidget {
+  const _TimetableEventEditDialog({
+    required this.repository,
+    required this.classId,
+    required this.date,
+    this.initial,
+    this.onSaved,
+  });
+
+  final TimetableRepository repository;
+  final String classId;
+  final DateTime date;
+  final TimetableEvent? initial;
+  final TimetableEventSavedCallback? onSaved;
+
+  @override
+  State<_TimetableEventEditDialog> createState() =>
+      _TimetableEventEditDialogState();
+}
+
+class _TimetableEventEditDialogState extends State<_TimetableEventEditDialog> {
+  final _formKey = GlobalKey<FormState>();
+  late final TextEditingController _titleController;
+  late final TextEditingController _noteController;
+
+  bool _busy = false;
+  String? _error;
+
+  bool get _isEdit => widget.initial != null;
+
+  @override
+  void initState() {
+    super.initState();
+    final initial = widget.initial;
+    _titleController = TextEditingController(text: initial?.title ?? '');
+    _noteController = TextEditingController(text: initial?.note ?? '');
+  }
+
+  @override
+  void dispose() {
+    _titleController.dispose();
+    _noteController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    if (_busy) return;
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      // 前後の空白を取り除いた内容で保存し、通知にも同じ内容を渡す
+      final event = validatedTimetableEvent(
+        TimetableEvent(
+          classId: widget.classId,
+          date: timetableDateOnly(widget.date),
+          title: _titleController.text,
+          note: _noteController.text,
+        ),
+      );
+      await widget.repository.saveEvent(event);
+      await _runOnSaved(event);
+      if (!mounted) return;
+      Navigator.of(context).pop(true);
+    } on TimetableRepositoryException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = e.message;
+      });
+    }
+  }
+
+  /// 保存後の処理（通知の作成など）を行う。失敗しても、保存は成功させる
+  Future<void> _runOnSaved(TimetableEvent event) async {
+    try {
+      await widget.onSaved?.call(event, widget.initial);
+    } catch (e, stack) {
+      debugPrint('[時間割] 行事の保存後の処理に失敗: $e\n$stack');
+    }
+  }
+
+  Future<void> _delete() async {
+    if (_busy) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('行事の削除'),
+        content: Text(
+          '${timetableDateLabel(widget.date)}の'
+          '「${widget.initial?.title ?? ''}」を削除しますか？',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('キャンセル'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('削除する'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await widget.repository.deleteEvent(widget.classId, widget.date);
+      if (!mounted) return;
+      Navigator.of(context).pop(true);
+    } on TimetableRepositoryException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = e.message;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return AlertDialog(
+      title: Text('${timetableDateLabel(widget.date)}の行事'),
+      content: SingleChildScrollView(
+        child: Form(
+          key: _formKey,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextFormField(
+                key: const ValueKey('event_title_field'),
+                controller: _titleController,
+                autofocus: true,
+                maxLength: kMaxTimetableEventTitleLength,
+                decoration: const InputDecoration(
+                  labelText: '行事名',
+                  hintText: '例: 遠足、健康診断、文化祭',
+                  border: OutlineInputBorder(),
+                ),
+                textInputAction: TextInputAction.next,
+                validator: (v) =>
+                    (v ?? '').trim().isEmpty ? '行事名を入力してください' : null,
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                key: const ValueKey('event_note_field'),
+                controller: _noteController,
+                maxLength: kMaxTimetableEventNoteLength,
+                decoration: const InputDecoration(
+                  labelText: 'メモ（任意）',
+                  hintText: '集合時間・持ち物など',
+                  alignLabelWithHint: true,
+                  border: OutlineInputBorder(),
+                ),
+                minLines: 3,
+                maxLines: 5,
+                keyboardType: TextInputType.multiline,
               ),
               if (_error != null) ...[
                 const SizedBox(height: 12),

@@ -7,11 +7,36 @@ enum NotificationKind {
   timetableUpdated('timetable_updated'),
 
   /// チャットでメッセージが届いた（[AppNotification.refId] が会話のルームID）
-  chatMessage('chat_message');
+  chatMessage('chat_message'),
+
+  /// クラスルームに新しい投稿があった（クラスのメンバー全員へ。[AppNotification.refId] が投稿ID）
+  classPostCreated('class_post_created'),
+
+  /// クラスルームの投稿が編集された（クラスのメンバー全員へ）
+  classPostEdited('class_post_edited'),
+
+  /// 自分の投稿にコメントが付いた
+  classPostComment('class_post_comment'),
+
+  /// 自分のコメントに返信が付いた
+  classReplyReply('class_reply_reply'),
+
+  /// 自分の投稿・コメントにリアクションが付いた
+  classReaction('class_reaction');
 
   const NotificationKind(this.dbValue);
 
   final String dbValue;
+
+  /// クラスルームに関する通知か（タップしたときにそのクラスルームを開く）
+  bool get isClassRoom => switch (this) {
+    classPostCreated ||
+    classPostEdited ||
+    classPostComment ||
+    classReplyReply ||
+    classReaction => true,
+    _ => false,
+  };
 
   /// DBの値から種類を求める。未知の値（新しい版で足された種類など）は更新扱いにする
   static NotificationKind fromDb(String value) => values.firstWhere(

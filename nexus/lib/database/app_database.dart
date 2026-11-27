@@ -44,7 +44,12 @@ class AppDatabase {
   ///     notifications に参照ID(ref_id)を足す。既存データは残す
   /// 19: チャットに画像(chat_attachments)と、送信後の編集(chat_messages.edited_at)を追加。
   ///     chat_messages に画像の有無(has_image)も足す。既存データは残す
-  static const int version = 19;
+  /// 20: 時間割に行事(timetable_events：クラス × 日付に1件、何限かは決まっていないその日の予定)を追加。
+  ///     既存データは残してテーブルを足すだけ
+  /// 21: クラスルームの投稿に画像(class_post_images)・編集時刻(class_posts.edited_at)・リアクション
+  ///     (class_post_reactions / class_reply_reactions)を追加し、コメントに返信先(class_post_replies.parent_reply_id)を足す。
+  ///     既存データは残す
+  static const int version = 21;
   static const String fileName = 'nexus.db';
 
   /// users.role に保存できる値(`UserRole.dbValue` と同じ)。役割を足すときはここと `UserRole` を同時に変え、
@@ -277,8 +282,8 @@ CREATE TABLE applications (
     'CREATE INDEX idx_applications_status ON applications (status, updated_at)',
   ];
 
-  /// クラスルームのテーブル・索引（version 4 で追加、version 5 でタイトル列を追加。
-  /// 新規作成と 3 → 5 の移行で共用）
+  /// クラスルームのテーブル・索引（version 4 で追加、version 5 でタイトル列を追加、
+  /// version 21 で編集時刻・返信先・画像・リアクションを追加。新規作成と 3 → 21 の移行で共用）
   static const List<String> _roomSchema = [
     '''
 CREATE TABLE class_posts (
@@ -289,7 +294,8 @@ CREATE TABLE class_posts (
   author     TEXT NOT NULL,
   title      TEXT NOT NULL DEFAULT '',
   body       TEXT NOT NULL,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  edited_at  TEXT
 )''',
     'CREATE INDEX idx_class_posts_class ON class_posts (class_id, created_at)',
     '''
@@ -300,7 +306,8 @@ CREATE TABLE class_post_replies (
   author_role TEXT NOT NULL DEFAULT 'student',
   author     TEXT NOT NULL,
   body       TEXT NOT NULL,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  parent_reply_id INTEGER REFERENCES class_post_replies (reply_id) ON DELETE CASCADE
 )''',
     'CREATE INDEX idx_class_post_replies_post ON class_post_replies (post_id, created_at)',
     '''
@@ -315,6 +322,42 @@ CREATE TABLE class_files (
   uploaded_at TEXT NOT NULL
 )''',
     'CREATE INDEX idx_class_files_class ON class_files (class_id, uploaded_at)',
+    ..._roomExtraSchema,
+  ];
+
+  /// クラスルームの投稿の画像・リアクション（version 21 で追加。新規作成と 20 → 21 の移行で共用）。
+  ///
+  /// - class_post_images: 投稿に添えた画像の中身。1投稿に最大4枚で、sort_order が表示順。
+  ///   画像は大きいので投稿の一覧には含めず、表示するときに別に読む
+  /// - class_post_reactions / class_reply_reactions: 投稿・コメントへの絵文字リアクション。
+  ///   同じ人が同じ絵文字を1回だけ付けられる。user_id は外部キーにしない
+  ///   （ログインが無い開発用の動作では、ユーザーIDの代わりに名前が入るため）
+  static const List<String> _roomExtraSchema = [
+    '''
+CREATE TABLE class_post_images (
+  image_id   INTEGER PRIMARY KEY AUTOINCREMENT,
+  post_id    INTEGER NOT NULL REFERENCES class_posts (post_id) ON DELETE CASCADE,
+  mime       TEXT NOT NULL,
+  image      BLOB NOT NULL,
+  sort_order INTEGER NOT NULL DEFAULT 0
+)''',
+    'CREATE INDEX idx_class_post_images_post ON class_post_images (post_id, sort_order)',
+    '''
+CREATE TABLE class_post_reactions (
+  post_id    INTEGER NOT NULL REFERENCES class_posts (post_id) ON DELETE CASCADE,
+  user_id    TEXT NOT NULL,
+  emoji      TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (post_id, user_id, emoji)
+)''',
+    '''
+CREATE TABLE class_reply_reactions (
+  reply_id   INTEGER NOT NULL REFERENCES class_post_replies (reply_id) ON DELETE CASCADE,
+  user_id    TEXT NOT NULL,
+  emoji      TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (reply_id, user_id, emoji)
+)''',
   ];
 
   static const List<String> _roomMembershipSchema = [
@@ -366,6 +409,22 @@ CREATE TABLE grade_records (
     'CREATE INDEX idx_grades_student ON grade_records (student_id, subject_id, term)',
   ];
 
+  /// 時間割の行事（version 20 で追加。新規作成と 19 → 20 の移行で共用）。
+  ///
+  /// 遠足・健康診断など、何限かは決まっていないが「その日にある」こと。クラス × 日付に1件。
+  /// クラスを消すと、そのクラスの行事も一締に消える（時間割の授業と違い、行事だけでクラスの削除を止めない）。
+  static const List<String> _timetableEventSchema = [
+    '''
+CREATE TABLE timetable_events (
+  class_id TEXT NOT NULL REFERENCES classes (class_id) ON DELETE CASCADE,
+  date     TEXT NOT NULL,
+  title    TEXT NOT NULL,
+  note     TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (class_id, date)
+)''',
+    'CREATE INDEX idx_timetable_events_date ON timetable_events (date)',
+  ];
+
   /// このバージョンで作るテーブル・索引
   static const List<String> schema = [
     '''
@@ -399,6 +458,7 @@ CREATE TABLE timetable_entries (
   PRIMARY KEY (class_id, date, period)
 )''',
     'CREATE INDEX idx_timetable_entries_date ON timetable_entries (date)',
+    ..._timetableEventSchema,
     ..._roomSchema,
     ..._roomMembershipSchema,
     ..._userSchema,
@@ -428,6 +488,9 @@ CREATE TABLE timetable_entries (
     'teachers',
     'teacher_masters',
     'users',
+    'class_reply_reactions',
+    'class_post_reactions',
+    'class_post_images',
     'class_post_replies',
     'class_post_reads',
     'class_members',
@@ -436,6 +499,7 @@ CREATE TABLE timetable_entries (
     'grade_records',
     'attendance_records',
     'timetable_entries',
+    'timetable_events',
     'classes',
     'courses',
   ];
@@ -616,6 +680,23 @@ CREATE TABLE class_post_replies (
       );
       await db.execute('ALTER TABLE chat_messages ADD COLUMN edited_at TEXT');
       await db.execute(_chatAttachmentSql);
+    }
+    if (oldVersion < 20) {
+      for (final statement in _timetableEventSchema) {
+        await db.execute(statement);
+      }
+    }
+    // version 4 未満からの場合は上で最新の列構成（編集時刻・返信先・画像・リアクションあり）で作っているので足さない
+    if (oldVersion >= 4 && oldVersion < 21) {
+      // 既存の投稿は未編集、既存のコメントは投稿への直接のコメントとして残す
+      await db.execute('ALTER TABLE class_posts ADD COLUMN edited_at TEXT');
+      await db.execute(
+        'ALTER TABLE class_post_replies ADD COLUMN parent_reply_id INTEGER '
+        'REFERENCES class_post_replies (reply_id) ON DELETE CASCADE',
+      );
+      for (final statement in _roomExtraSchema) {
+        await db.execute(statement);
+      }
     }
   }
 

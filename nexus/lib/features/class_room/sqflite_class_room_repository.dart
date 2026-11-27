@@ -15,6 +15,9 @@ import 'class_room_repository.dart';
 /// ファイルの中身は [filesDirectory] の中に「ファイルID」の名前で保存する。
 /// （元のファイル名は DB に持つので、同じ名前のファイルを複数置いても衝突しない）
 ///
+/// 投稿に添える画像は、ファイルと違って小さく数も限られるので、DB（class_post_images）に直接入れる。
+/// コメント・リアクションも DB（class_post_replies / class_post_reactions / class_reply_reactions）。
+///
 /// Web（ブラウザ）ではフォルダを使えないため [filesDirectory] を null にする。
 /// そのときファイルの中身は、同じ DB の `class_file_contents` テーブル（初回に自動で作る）に保存する。
 class SqfliteClassRoomRepository implements ClassRoomRepository {
@@ -108,39 +111,93 @@ class SqfliteClassRoomRepository implements ClassRoomRepository {
     if (rows.isEmpty) throw ClassRoomClassNotFoundException(classId);
   }
 
-  @override
-  Future<List<ClassPost>> posts(String classId) async {
-    final rows = await _db.query(
-      _postsTable,
-      where: 'class_id = ?',
-      whereArgs: [classId],
-      orderBy: 'created_at DESC, post_id DESC',
+  /// 投稿を、画像・コメント・リアクションつきで読む。新しい順。
+  ///
+  /// [filter] は class_posts（別名 p）への条件（例: `p.class_id = ?`）。
+  /// 投稿ごとに問い合わせを繰り返さないよう、種類ごとに1回でまとめて読んで振り分ける
+  Future<List<ClassPost>> _loadPosts(String filter, List<Object?> args) async {
+    final postRows = await _db.rawQuery(
+      'SELECT p.* FROM $_postsTable p WHERE $filter '
+      'ORDER BY p.created_at DESC, p.post_id DESC',
+      args,
     );
-    final result = <ClassPost>[];
-    for (final row in rows) {
-      final post = _postFromRow(row);
-      final replies = await _db.query(
-        'class_post_replies',
-        where: 'post_id = ?',
-        whereArgs: [post.id],
-        orderBy: 'created_at ASC, reply_id ASC',
-      );
-      result.add(
-        ClassPost(
-          id: post.id,
-          classId: post.classId,
-          authorId: post.authorId,
-          authorRole: post.authorRole,
-          author: post.author,
-          title: post.title,
-          body: post.body,
-          createdAt: post.createdAt,
-          replies: [for (final reply in replies) _replyFromRow(reply)],
-        ),
+    if (postRows.isEmpty) return const [];
+
+    final replyRows = await _db.rawQuery(
+      'SELECT r.* FROM class_post_replies r '
+      'JOIN $_postsTable p ON p.post_id = r.post_id WHERE $filter '
+      'ORDER BY r.created_at ASC, r.reply_id ASC',
+      args,
+    );
+    final imageRows = await _db.rawQuery(
+      'SELECT i.image_id, i.post_id FROM class_post_images i '
+      'JOIN $_postsTable p ON p.post_id = i.post_id WHERE $filter '
+      'ORDER BY i.sort_order ASC, i.image_id ASC',
+      args,
+    );
+    final postReactionRows = await _db.rawQuery(
+      'SELECT x.post_id, x.emoji, x.user_id FROM class_post_reactions x '
+      'JOIN $_postsTable p ON p.post_id = x.post_id WHERE $filter '
+      'ORDER BY x.created_at ASC',
+      args,
+    );
+    final replyReactionRows = await _db.rawQuery(
+      'SELECT x.reply_id, x.emoji, x.user_id FROM class_reply_reactions x '
+      'JOIN class_post_replies r ON r.reply_id = x.reply_id '
+      'JOIN $_postsTable p ON p.post_id = r.post_id WHERE $filter '
+      'ORDER BY x.created_at ASC',
+      args,
+    );
+
+    final imageIdsByPost = <int, List<int>>{};
+    for (final row in imageRows) {
+      imageIdsByPost
+          .putIfAbsent(row['post_id']! as int, () => [])
+          .add(row['image_id']! as int);
+    }
+    final postReactions = <int, List<MapEntry<String, String>>>{};
+    for (final row in postReactionRows) {
+      postReactions.putIfAbsent(row['post_id']! as int, () => []).add(
+        MapEntry(row['emoji']! as String, row['user_id']! as String),
       );
     }
-    return result;
+    final replyReactions = <int, List<MapEntry<String, String>>>{};
+    for (final row in replyReactionRows) {
+      replyReactions.putIfAbsent(row['reply_id']! as int, () => []).add(
+        MapEntry(row['emoji']! as String, row['user_id']! as String),
+      );
+    }
+    final repliesByPost = <int, List<ClassReply>>{};
+    for (final row in replyRows) {
+      final reply = _replyFromRow(row).copyWith(
+        reactions: groupClassReactions(
+          replyReactions[row['reply_id']! as int] ?? const [],
+        ),
+      );
+      repliesByPost.putIfAbsent(reply.postId, () => []).add(reply);
+    }
+
+    return [
+      for (final row in postRows)
+        _postFromRow(row).copyWith(
+          imageIds: imageIdsByPost[row['post_id']! as int] ?? const [],
+          reactions: groupClassReactions(
+            postReactions[row['post_id']! as int] ?? const [],
+          ),
+          replies: repliesByPost[row['post_id']! as int] ?? const [],
+        ),
+    ];
   }
+
+  Future<ClassPost> _loadPost(int id) async {
+    final posts = await _loadPosts('p.post_id = ?', [id]);
+    if (posts.isEmpty) throw const ClassPostNotFoundException();
+    return posts.single;
+  }
+
+  @override
+  Future<List<ClassPost>> posts(String classId) =>
+      _loadPosts('p.class_id = ?', [classId]);
 
   @override
   Future<ClassPost> addPost({
@@ -150,12 +207,19 @@ class SqfliteClassRoomRepository implements ClassRoomRepository {
     required String body,
     String? authorId,
     UserRole? authorRole,
+    List<ClassPostImage> images = const [],
   }) async {
-    validatePostInput(author: author, title: title, body: body);
+    validatePostInput(
+      author: author,
+      title: title,
+      body: body,
+      hasImages: images.isNotEmpty,
+    );
+    validatePostImages(images);
     final createdAt = _now();
     final id = await _db.transaction((txn) async {
       await _requireClass(txn, classId);
-      return txn.insert(_postsTable, {
+      final id = await txn.insert(_postsTable, {
         'class_id': classId,
         'author_id': effectiveActorId(authorId, author),
         'author_role': effectiveRole(authorRole).dbValue,
@@ -164,26 +228,28 @@ class SqfliteClassRoomRepository implements ClassRoomRepository {
         'body': body.trim(),
         'created_at': createdAt.toIso8601String(),
       });
+      for (var i = 0; i < images.length; i++) {
+        await txn.insert('class_post_images', {
+          'post_id': id,
+          'mime': images[i].mime,
+          'image': images[i].bytes,
+          'sort_order': i,
+        });
+      }
+      return id;
     });
-    return ClassPost(
-      id: id,
-      classId: classId,
-      authorId: effectiveActorId(authorId, author),
-      authorRole: effectiveRole(authorRole),
-      author: author.trim(),
-      title: title.trim(),
-      body: body.trim(),
-      createdAt: createdAt,
-    );
+    return _loadPost(id);
   }
 
   @override
-  Future<void> updatePost({
+  Future<ClassPost> updatePost({
     required int id,
     required String title,
     required String body,
     String? actorId,
     UserRole? actorRole,
+    List<int> removeImageIds = const [],
+    List<ClassPostImage> addImages = const [],
   }) async {
     final rows = await _db.query(
       _postsTable,
@@ -197,13 +263,73 @@ class SqfliteClassRoomRepository implements ClassRoomRepository {
     if (current.authorId != effectiveId) {
       throw const ClassRoomPermissionException();
     }
-    validatePostInput(author: current.author, title: title, body: body);
-    await _db.update(
-      _postsTable,
-      {'title': title.trim(), 'body': body.trim()},
+
+    final imageRows = await _db.query(
+      'class_post_images',
+      columns: ['image_id'],
       where: 'post_id = ?',
       whereArgs: [id],
     );
+    final existingIds = [for (final row in imageRows) row['image_id']! as int];
+    final removing = [
+      for (final imageId in existingIds)
+        if (removeImageIds.contains(imageId)) imageId,
+    ];
+    final remaining = existingIds.length - removing.length;
+
+    validatePostInput(
+      author: current.author,
+      title: title,
+      body: body,
+      hasImages: remaining + addImages.length > 0,
+    );
+    validatePostImages(addImages, existing: remaining);
+
+    final newTitle = title.trim();
+    final newBody = body.trim();
+    final changed = newTitle != current.title ||
+        newBody != current.body ||
+        removing.isNotEmpty ||
+        addImages.isNotEmpty;
+    if (!changed) return _loadPost(id);
+
+    final editedAt = _now();
+    await _db.transaction((txn) async {
+      await txn.update(
+        _postsTable,
+        {
+          'title': newTitle,
+          'body': newBody,
+          'edited_at': editedAt.toIso8601String(),
+        },
+        where: 'post_id = ?',
+        whereArgs: [id],
+      );
+      for (final imageId in removing) {
+        await txn.delete(
+          'class_post_images',
+          where: 'image_id = ? AND post_id = ?',
+          whereArgs: [imageId, id],
+        );
+      }
+      if (addImages.isNotEmpty) {
+        final maxRows = await txn.rawQuery(
+          'SELECT COALESCE(MAX(sort_order), -1) AS max_order '
+          'FROM class_post_images WHERE post_id = ?',
+          [id],
+        );
+        var order = (maxRows.first['max_order']! as int) + 1;
+        for (final image in addImages) {
+          await txn.insert('class_post_images', {
+            'post_id': id,
+            'mime': image.mime,
+            'image': image.bytes,
+            'sort_order': order++,
+          });
+        }
+      }
+    });
+    return _loadPost(id);
   }
 
   @override
@@ -230,6 +356,7 @@ class SqfliteClassRoomRepository implements ClassRoomRepository {
     )) {
       throw const ClassRoomPermissionException();
     }
+    // 画像・コメント・リアクションは、外部キーの ON DELETE CASCADE で一緒に消える
     final count = await _db.delete(
       _postsTable,
       where: 'post_id = ?',
@@ -245,6 +372,7 @@ class SqfliteClassRoomRepository implements ClassRoomRepository {
     required String body,
     String? authorId,
     UserRole? authorRole,
+    int? parentReplyId,
   }) async {
     final post = await _db.query(
       _postsTable,
@@ -255,11 +383,16 @@ class SqfliteClassRoomRepository implements ClassRoomRepository {
     );
     if (post.isEmpty) throw const ClassPostNotFoundException();
     validateAuthor(author);
-    if (body.trim().isEmpty) {
-      throw const InvalidClassRoomInputException('返信を入力してください');
-    }
-    if (body.trim().length > kMaxPostBodyLength) {
-      throw const InvalidClassRoomInputException('返信は5000文字以内で入力してください');
+    validateReplyBody(body);
+    if (parentReplyId != null) {
+      final parent = await _db.query(
+        'class_post_replies',
+        columns: ['reply_id'],
+        where: 'reply_id = ? AND post_id = ?',
+        whereArgs: [parentReplyId, postId],
+        limit: 1,
+      );
+      if (parent.isEmpty) throw const ClassReplyNotFoundException();
     }
     final now = _now();
     final id = await _db.insert('class_post_replies', {
@@ -269,6 +402,7 @@ class SqfliteClassRoomRepository implements ClassRoomRepository {
       'author': author.trim(),
       'body': body.trim(),
       'created_at': now.toIso8601String(),
+      'parent_reply_id': parentReplyId,
     });
     return ClassReply(
       id: id,
@@ -278,7 +412,66 @@ class SqfliteClassRoomRepository implements ClassRoomRepository {
       author: author.trim(),
       body: body.trim(),
       createdAt: now,
+      parentReplyId: parentReplyId,
     );
+  }
+
+  @override
+  Future<bool> toggleReaction({
+    required ClassReactionTarget target,
+    required int targetId,
+    required String userId,
+    required String emoji,
+  }) async {
+    validateReactionEmoji(emoji);
+    final isPost = target == ClassReactionTarget.post;
+    final targetTable = isPost ? _postsTable : 'class_post_replies';
+    final targetColumn = isPost ? 'post_id' : 'reply_id';
+    final reactionTable = isPost ? 'class_post_reactions' : 'class_reply_reactions';
+
+    return _db.transaction<bool>((txn) async {
+      final exists = await txn.query(
+        targetTable,
+        columns: [targetColumn],
+        where: '$targetColumn = ?',
+        whereArgs: [targetId],
+        limit: 1,
+      );
+      if (exists.isEmpty) {
+        throw isPost
+            ? const ClassPostNotFoundException()
+            : const ClassReplyNotFoundException();
+      }
+      final removed = await txn.delete(
+        reactionTable,
+        where: '$targetColumn = ? AND user_id = ? AND emoji = ?',
+        whereArgs: [targetId, userId, emoji],
+      );
+      if (removed > 0) return false;
+      await txn.insert(reactionTable, {
+        targetColumn: targetId,
+        'user_id': userId,
+        'emoji': emoji,
+        'created_at': _now().toIso8601String(),
+      });
+      return true;
+    });
+  }
+
+  @override
+  Future<ClassPostImage?> postImage(int imageId) async {
+    final rows = await _db.query(
+      'class_post_images',
+      where: 'image_id = ?',
+      whereArgs: [imageId],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    final value = rows.first['image'];
+    final bytes = value is Uint8List
+        ? value
+        : Uint8List.fromList((value! as List).cast<int>());
+    return ClassPostImage(bytes: bytes, mime: rows.first['mime']! as String);
   }
 
   @override
@@ -589,6 +782,7 @@ ORDER BY r.read_at ASC''', [postId]);
   }
 
   static ClassPost _postFromRow(Map<String, Object?> row) {
+    final editedAt = row['edited_at'] as String?;
     return ClassPost(
       id: row['post_id']! as int,
       classId: row['class_id']! as String,
@@ -598,6 +792,7 @@ ORDER BY r.read_at ASC''', [postId]);
       title: row['title']! as String,
       body: row['body']! as String,
       createdAt: DateTime.parse(row['created_at']! as String),
+      editedAt: editedAt == null ? null : DateTime.parse(editedAt),
     );
   }
 
@@ -624,6 +819,7 @@ ORDER BY r.read_at ASC''', [postId]);
       author: row['author']! as String,
       body: row['body']! as String,
       createdAt: DateTime.parse(row['created_at']! as String),
+      parentReplyId: row['parent_reply_id'] as int?,
     );
   }
 

@@ -18,6 +18,7 @@ class SqfliteTimetableRepository implements TimetableRepository {
   final SubjectRepository _subjectRepository;
 
   static const String _table = 'timetable_entries';
+  static const String _eventTable = 'timetable_events';
 
   @override
   Future<List<TimetableEntry>> findAll({
@@ -112,6 +113,82 @@ class SqfliteTimetableRepository implements TimetableRepository {
     if (count == 0) throw TimetableEntryNotFoundException(date, period);
   }
 
+  @override
+  Future<List<TimetableEvent>> findEvents({
+    String? classId,
+    DateTime? from,
+    DateTime? to,
+  }) async {
+    final where = <String>[];
+    final whereArgs = <Object?>[];
+    if (classId != null) {
+      where.add('class_id = ?');
+      whereArgs.add(classId);
+    }
+    if (from != null) {
+      where.add('date >= ?');
+      whereArgs.add(_dateKey(from));
+    }
+    if (to != null) {
+      where.add('date <= ?');
+      whereArgs.add(_dateKey(to));
+    }
+
+    final rows = await _db.query(
+      _eventTable,
+      where: where.isEmpty ? null : where.join(' AND '),
+      whereArgs: whereArgs.isEmpty ? null : whereArgs,
+      orderBy: 'class_id ASC, date ASC',
+    );
+    return [
+      for (final row in rows)
+        TimetableEvent(
+          classId: row['class_id']! as String,
+          date: _parseDate(row['date']! as String),
+          title: row['title']! as String,
+          note: row['note']! as String,
+        ),
+    ];
+  }
+
+  @override
+  Future<void> saveEvent(TimetableEvent event) async {
+    final valid = validatedTimetableEvent(event);
+    await _db.transaction((txn) async {
+      final classRows = await txn.query(
+        'classes',
+        columns: ['class_id'],
+        where: 'class_id = ?',
+        whereArgs: [valid.classId],
+        limit: 1,
+      );
+      if (classRows.isEmpty) {
+        throw TimetableClassNotFoundException(valid.classId);
+      }
+      await txn.insert(
+        _eventTable,
+        {
+          'class_id': valid.classId,
+          'date': _dateKey(valid.date),
+          'title': valid.title,
+          'note': valid.note,
+        },
+        // 同じクラス・日付は上書き
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    });
+  }
+
+  @override
+  Future<void> deleteEvent(String classId, DateTime date) async {
+    final count = await _db.delete(
+      _eventTable,
+      where: 'class_id = ? AND date = ?',
+      whereArgs: [classId, _dateKey(date)],
+    );
+    if (count == 0) throw TimetableEventNotFoundException(date);
+  }
+
   /// 日付は時刻を落とした `yyyy-MM-dd` の文字列で保存する（並べ替えもそのまま日付順になる）
   static String _dateKey(DateTime value) {
     final m = value.month.toString().padLeft(2, '0');
@@ -119,15 +196,20 @@ class SqfliteTimetableRepository implements TimetableRepository {
     return '${value.year.toString().padLeft(4, '0')}-$m-$d';
   }
 
+  /// `yyyy-MM-dd` の文字列から日付（その日の0時）を作る
+  static DateTime _parseDate(String value) {
+    final parts = value.split('-');
+    return DateTime(
+      int.parse(parts[0]),
+      int.parse(parts[1]),
+      int.parse(parts[2]),
+    );
+  }
+
   static TimetableEntry _fromRow(Map<String, Object?> row) {
-    final parts = (row['date']! as String).split('-');
     return TimetableEntry(
       classId: row['class_id']! as String,
-      date: DateTime(
-        int.parse(parts[0]),
-        int.parse(parts[1]),
-        int.parse(parts[2]),
-      ),
+      date: _parseDate(row['date']! as String),
       period: row['period']! as int,
       subjectId: row['subject_id']! as String,
       subjectName: row['subject_name']! as String,

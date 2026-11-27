@@ -1,8 +1,8 @@
 /// ホーム画面に表示するデモ用のデータ。
 ///
-/// お知らせ・重要系・未読チャットは、機能ができるまでの仮の固定データ。
+/// お知らせ・重要系は、機能ができるまでの仮の固定データ。
 /// 本物のデータに差し替えるときは、これらを各機能のリポジトリから取得した値に置き換える。
-/// （今日の時間割と、サイドバーの通知バッジは、実際のデータから作られる）
+/// （今日の時間割・未読チャットと、サイドバーの通知バッジは、実際のデータから作られる）
 library;
 
 /// お知らせ1件
@@ -12,17 +12,6 @@ class DemoNotice {
   /// 表示用の日付（例: 10/21）
   final String date;
   final String title;
-}
-
-/// 未読チャット1件
-class DemoUnreadChat {
-  const DemoUnreadChat({required this.label, required this.count});
-
-  /// 送信元と本文の抜粋（例: 鈴木先生：明日の課題について…）
-  final String label;
-
-  /// 未読の件数
-  final int count;
 }
 
 const List<DemoNotice> demoNotices = [
@@ -36,9 +25,4 @@ const List<DemoNotice> demoNotices = [
 const List<String> demoImportantItems = [
   '【重要】期末試験の日程が更新されました',
   '【締切】レポート提出：10/25（日）',
-];
-
-const List<DemoUnreadChat> demoUnreadChats = [
-  DemoUnreadChat(label: '鈴木先生：明日の課題について…', count: 2),
-  DemoUnreadChat(label: 'クラスグループ：新着メッセージ', count: 5),
 ];

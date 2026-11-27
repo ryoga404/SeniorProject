@@ -31,6 +31,13 @@ Key timetableCellKey(String classId, DateTime date, int period) {
   return ValueKey('cell_${classId}_${date.year}$m${d}_$period');
 }
 
+/// 行事のマス（クラス × 日付）のキー。テストでマスを探すのに使う。
+Key timetableEventCellKey(String classId, DateTime date) {
+  final m = date.month.toString().padLeft(2, '0');
+  final d = date.day.toString().padLeft(2, '0');
+  return ValueKey('event_cell_${classId}_${date.year}$m$d');
+}
+
 /// 時間割画面。クラスごとにタブで切り替える。
 ///
 /// 画面は左のサイドバー（ホーム・チャット・時間割・通知・その他機能・アカウント名）と、
@@ -44,9 +51,10 @@ Key timetableCellKey(String classId, DateTime date, int period) {
 /// その週の日付が出る。授業は日付ごとに登録でき、週ごとに内容が違ってよい。
 /// 右上の「週間 / 日別」で、1週間の一覧と1日だけの表示を切り替える。
 ///
-/// 各タブは曜日 × 時限のグリッド。
-/// - 閲覧: 授業の入っているマスをタップすると、詳細をポップアップで表示する
-/// - 編集: マスをタップすると、その授業を登録・更新・削除できる
+/// 各タブは曜日 × 時限のグリッド。曜日の見出しと1限のあいだに「行事」の行があり、
+/// 何限かは決まっていないその日の予定（遠足・健康診断など）を、クラス × 日付に1件載せられる。
+/// - 閲覧: 授業・行事の入っているマスをタップすると、詳細をポップアップで表示する
+/// - 編集: マスをタップすると、その授業・行事を登録・更新・削除できる
 ///
 /// [canEdit] が false のときは編集モードへの切り替え自体を出さない（閲覧のみ）。
 /// [viewer] が全員対象でないときは、初期状態で自分に関連するクラスのタブだけを表示し、
@@ -63,6 +71,7 @@ class TimetableScreen extends StatefulWidget {
     this.accountName = 'アカウント名',
     this.notificationCount = 0,
     this.onEntrySaved,
+    this.onEventSaved,
     this.embedded = false,
   });
 
@@ -94,6 +103,10 @@ class TimetableScreen extends StatefulWidget {
   /// 削除では呼ばない。ここで例外が起きても保存は取り消されない
   final TimetableSavedCallback? onEntrySaved;
 
+  /// 行事を保存（追加・更新）できたときに呼ぶ処理。対象クラスのユーザーへの通知の作成に使う。
+  /// 削除では呼ばない。ここで例外が起きても保存は取り消されない
+  final TimetableEventSavedCallback? onEventSaved;
+
   /// true のときは、外側の共通サイドバー（[AppShell]）の中で開かれている。
   /// この画面独自のサイドバー・ドロワーは出さず、時間割本体だけを表示する。
   final bool embedded;
@@ -109,10 +122,16 @@ class _TimetableScreenState extends State<TimetableScreen>
   static const double _headerHeight = 52;
   static const double _minRowHeight = 64;
 
+  /// 行事の行の高さ（授業の行より低い。題名が2行入る程度）
+  static const double _eventRowHeight = 48;
+
   /// 登録済みの全クラス（全年度）
   List<SchoolClass> _allClasses = const [];
   Map<String, String> _courseNames = const {};
   Map<(String, DateTime, int), TimetableEntry> _entries = const {};
+
+  /// 表示中の週の行事（クラス × 日付で、1件）
+  Map<(String, DateTime), TimetableEvent> _events = const {};
   bool _loading = true;
   bool _editMode = false;
   bool _onlyMine = true;
@@ -194,6 +213,7 @@ class _TimetableScreenState extends State<TimetableScreen>
     final classes = await widget.classRepository.search(const ClassQuery());
     final courses = await widget.classRepository.courses();
     final all = await _loadEntriesForPage(_weekPage);
+    final events = await _loadEventsForPage(_weekPage);
     if (!mounted) return;
     setState(() {
       _allClasses = classes;
@@ -201,6 +221,7 @@ class _TimetableScreenState extends State<TimetableScreen>
       _entries = {
         for (final e in all) (e.classId, timetableDateOnly(e.date), e.period): e,
       };
+      _events = _eventMap(events);
       _loading = false;
       _syncTabs();
     });
@@ -222,13 +243,29 @@ class _TimetableScreenState extends State<TimetableScreen>
     return widget.repository.findAll(from: monday, to: sunday);
   }
 
+  /// [page] 週目の週（月〜日）の行事を読み込む
+  Future<List<TimetableEvent>> _loadEventsForPage(int page) {
+    final reference = _weekReference(page);
+    return widget.repository.findEvents(
+      from: timetableDateOf(reference, TimetableDay.monday),
+      to: timetableDateOf(reference, TimetableDay.sunday),
+    );
+  }
+
+  static Map<(String, DateTime), TimetableEvent> _eventMap(
+    List<TimetableEvent> events,
+  ) =>
+      {for (final e in events) (e.classId, timetableDateOnly(e.date)): e};
+
   Future<void> _loadWeekEntries(int page) async {
     final entries = await _loadEntriesForPage(page);
+    final events = await _loadEventsForPage(page);
     if (!mounted || page != _weekPage) return;
     setState(() {
       _entries = {
         for (final e in entries) (e.classId, timetableDateOnly(e.date), e.period): e,
       };
+      _events = _eventMap(events);
       _syncTabs();
     });
   }
@@ -292,6 +329,28 @@ class _TimetableScreenState extends State<TimetableScreen>
 
     if (entry != null) {
       await showTimetableDetailDialog(context, entry);
+    }
+  }
+
+  /// 行事のマスをタップしたとき。編集モードなら登録・更新・削除、閲覧モードなら詳細の表示
+  Future<void> _onEventTap(String classId, DateTime date) async {
+    final event = _events[(classId, date)];
+
+    if (_editing) {
+      final changed = await showTimetableEventEditDialog(
+        context,
+        repository: widget.repository,
+        classId: classId,
+        date: date,
+        initial: event,
+        onSaved: widget.onEventSaved,
+      );
+      if (changed == true && mounted) await _load();
+      return;
+    }
+
+    if (event != null) {
+      await showTimetableEventDetailDialog(context, event);
     }
   }
 
@@ -536,6 +595,7 @@ class _TimetableScreenState extends State<TimetableScreen>
         setState(() {
           _weekPage = page;
           _entries = const {};
+          _events = const {};
           _syncTabs();
         });
         _loadWeekEntries(page);
@@ -595,7 +655,9 @@ class _TimetableScreenState extends State<TimetableScreen>
     return LayoutBuilder(
       builder: (context, constraints) {
         // 画面に余裕があれば縦に引き伸ばし、足りなければスクロールさせる
-        final fitted = (constraints.maxHeight - _headerHeight) / kPeriodCount;
+        final fitted =
+            (constraints.maxHeight - _headerHeight - _eventRowHeight) /
+                kPeriodCount;
         final rowHeight = math.max(_minRowHeight, fitted);
 
         return SingleChildScrollView(
@@ -619,6 +681,39 @@ class _TimetableScreenState extends State<TimetableScreen>
                       ),
                       for (var i = 0; i < days.length; i++)
                         Expanded(child: _buildDayHeader(days[i], dates[i])),
+                    ],
+                  ),
+                ),
+                // 曜日の見出しと1限のあいだ：何限かは決まっていないその日の行事
+                SizedBox(
+                  height: _eventRowHeight,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      SizedBox(
+                        width: _periodColumnWidth,
+                        child: _frame(
+                          child: Center(
+                            child: Text(
+                              '行事',
+                              style: theme.textTheme.titleSmall
+                                  ?.copyWith(fontWeight: FontWeight.bold),
+                            ),
+                          ),
+                        ),
+                      ),
+                      for (final date in dates)
+                        Expanded(
+                          child: _frame(
+                            highlight: _isToday(date),
+                            child: _TimetableEventCell(
+                              key: timetableEventCellKey(classId, date),
+                              event: _events[(classId, date)],
+                              editing: _editing,
+                              onTap: () => _onEventTap(classId, date),
+                            ),
+                          ),
+                        ),
                     ],
                   ),
                 ),
@@ -829,6 +924,77 @@ class _TimetableCell extends StatelessWidget {
                     ? Center(
                         child: Icon(
                           Icons.add,
+                          size: 16,
+                          color: scheme.outline,
+                        ),
+                      )
+                    : null,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 行事のマス（クラス × 日付に1件）。行事があれば題名を、無ければ編集モードでだけ追加の目印を出す。
+/// 授業のマス（青系）と見分けがつくよう、テーマの第3の色（tertiary）で表示する。
+class _TimetableEventCell extends StatelessWidget {
+  const _TimetableEventCell({
+    super.key,
+    required this.event,
+    required this.editing,
+    required this.onTap,
+  });
+
+  final TimetableEvent? event;
+  final bool editing;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final event = this.event;
+    final filled = event != null;
+
+    return Padding(
+      padding: const EdgeInsets.all(2),
+      child: Material(
+        // 空きマスは透明にして、今日の列の水色が見えるようにする
+        color: filled ? scheme.tertiaryContainer : Colors.transparent,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          // 閲覧時は空きマスに反応しない
+          onTap: (filled || editing) ? onTap : null,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+            child: filled
+                ? Row(
+                    children: [
+                      Icon(
+                        Icons.flag_outlined,
+                        size: 12,
+                        color: scheme.onTertiaryContainer,
+                      ),
+                      const SizedBox(width: 3),
+                      Expanded(
+                        child: Text(
+                          event.title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            fontWeight: FontWeight.bold,
+                            color: scheme.onTertiaryContainer,
+                          ),
+                        ),
+                      ),
+                    ],
+                  )
+                : editing
+                    ? Center(
+                        child: Icon(
+                          Icons.flag_outlined,
                           size: 16,
                           color: scheme.outline,
                         ),

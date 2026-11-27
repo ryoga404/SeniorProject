@@ -68,6 +68,72 @@ class TimetableChangeNotifier {
     return recipients.length;
   }
 
+  /// 行事が保存されたことを通知する。通知を作った人数を返す。
+  ///
+  /// - [event]: 保存した内容
+  /// - [previous]: 保存前の内容。null なら新規の追加、あれば更新
+  /// - [actorId]: 保存した人。この人には送らない
+  ///
+  /// 通知の種類は授業と同じ「時間割の追加・更新」で、題名だけ「行事が追加されました」のように分ける。
+  /// 更新で内容が何も変わっていないとき、所属するユーザーがいないときは何も作らず 0 を返す。
+  Future<int> notifyEventSaved({
+    required TimetableEvent event,
+    TimetableEvent? previous,
+    String? actorId,
+  }) async {
+    if (previous != null &&
+        previous.title == event.title &&
+        previous.note == event.note) {
+      return 0;
+    }
+
+    final recipients = await _recipients(event.classId, actorId);
+    if (recipients.isEmpty) return 0;
+
+    final isNew = previous == null;
+    final className = await _classLabel(event.classId);
+    final kind = isNew
+        ? NotificationKind.timetableAdded
+        : NotificationKind.timetableUpdated;
+    final title = isNew ? '行事が追加されました' : '行事が更新されました';
+    final body = _eventBody(className, event);
+
+    await notifications.addAll([
+      for (final userId in recipients)
+        NewNotification(
+          userId: userId,
+          classId: event.classId,
+          kind: kind,
+          title: title,
+          body: body,
+        ),
+    ]);
+    return recipients.length;
+  }
+
+  /// クラスのメンバー（操作した本人を除く）のユーザーID
+  Future<Set<String>> _recipients(String classId, String? actorId) async {
+    final members = await classRoomRepository.members(classId);
+    return {
+      for (final member in members)
+        if (member.userId != actorId) member.userId,
+    };
+  }
+
+  String _eventBody(String className, TimetableEvent event) {
+    final buffer = StringBuffer()
+      ..write('$className ${timetableDateLabel(event.date)}\n')
+      ..write(event.title);
+    final note = event.note.trim();
+    if (note.isNotEmpty) {
+      final shown = note.length > maxNoticeLength
+          ? '${note.substring(0, maxNoticeLength)}…'
+          : note;
+      buffer.write('\nメモ: $shown');
+    }
+    return buffer.toString();
+  }
+
   String _body(String className, TimetableEntry entry) {
     final buffer = StringBuffer()
       ..write('$className ${timetableSlotLabel(entry.date, entry.period)}\n')
