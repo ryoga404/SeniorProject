@@ -208,6 +208,7 @@ class SqfliteClassRoomRepository implements ClassRoomRepository {
     String? authorId,
     UserRole? authorRole,
     List<ClassPostImage> images = const [],
+    List<ClassPostTag> tags = const [],
   }) async {
     validatePostInput(
       author: author,
@@ -227,6 +228,7 @@ class SqfliteClassRoomRepository implements ClassRoomRepository {
         'title': title.trim(),
         'body': body.trim(),
         'created_at': createdAt.toIso8601String(),
+        'tags': encodeClassPostTags(tags),
       });
       for (var i = 0; i < images.length; i++) {
         await txn.insert('class_post_images', {
@@ -250,6 +252,7 @@ class SqfliteClassRoomRepository implements ClassRoomRepository {
     UserRole? actorRole,
     List<int> removeImageIds = const [],
     List<ClassPostImage> addImages = const [],
+    List<ClassPostTag>? tags,
   }) async {
     final rows = await _db.query(
       _postsTable,
@@ -287,10 +290,12 @@ class SqfliteClassRoomRepository implements ClassRoomRepository {
 
     final newTitle = title.trim();
     final newBody = body.trim();
+    final newTags = tags == null ? current.tags : decodeClassPostTags(encodeClassPostTags(tags));
     final changed = newTitle != current.title ||
         newBody != current.body ||
         removing.isNotEmpty ||
-        addImages.isNotEmpty;
+        addImages.isNotEmpty ||
+        !sameClassPostTags(newTags, current.tags);
     if (!changed) return _loadPost(id);
 
     final editedAt = _now();
@@ -301,6 +306,7 @@ class SqfliteClassRoomRepository implements ClassRoomRepository {
           'title': newTitle,
           'body': newBody,
           'edited_at': editedAt.toIso8601String(),
+          'tags': encodeClassPostTags(newTags),
         },
         where: 'post_id = ?',
         whereArgs: [id],
@@ -330,6 +336,88 @@ class SqfliteClassRoomRepository implements ClassRoomRepository {
       }
     });
     return _loadPost(id);
+  }
+
+  /// [userId] が入れるクラスの投稿のうち、[condition]（class_posts は別名 p）に合うものを新しい順で読む。
+  ///
+  /// 入れるクラスは、管理者なら全クラス。それ以外は、作成したクラスか、所属しているクラス
+  Future<List<ClassPostDigest>> _digests({
+    required String userId,
+    required UserRole role,
+    required String condition,
+    List<Object?> conditionArgs = const [],
+    required int limit,
+  }) async {
+    final args = <Object?>[];
+    var access = '1 = 1';
+    if (role != UserRole.admin) {
+      access = '(c.created_by = ? OR EXISTS ('
+          'SELECT 1 FROM class_members cm '
+          'WHERE cm.class_id = p.class_id AND cm.user_id = ?))';
+      args.addAll([userId, userId]);
+    }
+    args.addAll(conditionArgs);
+    args.add(limit);
+    final rows = await _db.rawQuery(
+      'SELECT p.*, c.name AS class_name FROM $_postsTable p '
+      'JOIN classes c ON c.class_id = p.class_id '
+      'WHERE $access AND ($condition) '
+      'ORDER BY p.created_at DESC, p.post_id DESC LIMIT ?',
+      args,
+    );
+    return [
+      for (final row in rows)
+        ClassPostDigest(
+          post: _postFromRow(row),
+          className: row['class_name']! as String,
+        ),
+    ];
+  }
+
+  @override
+  Future<List<ClassPostDigest>> unreadPosts({
+    required String userId,
+    required UserRole role,
+    int limit = 20,
+  }) {
+    return _digests(
+      userId: userId,
+      role: role,
+      limit: limit,
+      condition: 'p.author_id <> ? AND NOT EXISTS ('
+          'SELECT 1 FROM class_post_reads r '
+          'WHERE r.post_id = p.post_id AND r.user_id = ?)',
+      conditionArgs: [userId, userId],
+    );
+  }
+
+  @override
+  Future<List<ClassPostDigest>> taggedPosts({
+    required String userId,
+    required UserRole role,
+    int limit = 20,
+  }) {
+    return _digests(
+      userId: userId,
+      role: role,
+      limit: limit,
+      condition: "p.tags <> ''",
+    );
+  }
+
+  @override
+  Future<void> markClassPostsRead({
+    required String classId,
+    required String userId,
+    required String displayName,
+  }) async {
+    // すでに既読のものは、読んだ時刻を変えないようそのままにする（INSERT OR IGNORE）
+    await _db.rawInsert(
+      'INSERT OR IGNORE INTO class_post_reads (post_id, user_id, read_at) '
+      'SELECT p.post_id, ?, ? FROM $_postsTable p '
+      'WHERE p.class_id = ? AND p.author_id <> ?',
+      [userId, _now().toIso8601String(), classId, userId],
+    );
   }
 
   @override
@@ -793,6 +881,7 @@ ORDER BY r.read_at ASC''', [postId]);
       body: row['body']! as String,
       createdAt: DateTime.parse(row['created_at']! as String),
       editedAt: editedAt == null ? null : DateTime.parse(editedAt),
+      tags: decodeClassPostTags(row['tags'] as String?),
     );
   }
 

@@ -199,7 +199,7 @@ abstract class ClassRoomRepository {
   /// クラスの連絡事項を、新しい順で返す
   Future<List<ClassPost>> posts(String classId);
 
-  /// 連絡事項を投稿する（画像は [images]。最大 [kMaxPostImages] 枚）。
+  /// 連絡事項を投稿する（画像は [images]。最大 [kMaxPostImages] 枚。タグは [tags]）。
   /// 入力が正しくなければ [InvalidClassRoomInputException]、
   /// クラスが無ければ [ClassRoomClassNotFoundException]
   Future<ClassPost> addPost({
@@ -210,12 +210,14 @@ abstract class ClassRoomRepository {
     String? authorId,
     UserRole? authorRole,
     List<ClassPostImage> images = const [],
+    List<ClassPostTag> tags = const [],
   });
 
   /// 連絡事項を編集する。投稿者本人だけができる。更新後の投稿を返す。
   ///
-  /// 画像は、[removeImageIds] を外して [addImages] を足す。
-  /// タイトル・本文・画像のどれも変わらなければ何もせず、編集済みにもしない
+  /// 画像は、[removeImageIds] を外して [addImages] を足す。タグは [tags] に差し替える
+  /// （null なら今のまま。空のリストなら全部外す）。
+  /// タイトル・本文・画像・タグのどれも変わらなければ何もせず、編集済みにもしない
   Future<ClassPost> updatePost({
     required int id,
     required String title,
@@ -224,6 +226,34 @@ abstract class ClassRoomRepository {
     UserRole? actorRole,
     List<int> removeImageIds = const [],
     List<ClassPostImage> addImages = const [],
+    List<ClassPostTag>? tags,
+  });
+
+  /// [userId] がまだ読んでいない、掲示板の投稿を新しい順で返す（ホーム画面の「お知らせ」用）。
+  ///
+  /// 対象は、[userId] が入れるクラス（管理者は全クラス。それ以外は作成したクラスか所属しているクラス）の
+  /// 投稿のうち、自分の投稿ではなく、まだ既読にしていないもの。最大 [limit] 件
+  Future<List<ClassPostDigest>> unreadPosts({
+    required String userId,
+    required UserRole role,
+    int limit = 20,
+  });
+
+  /// タグ（重要・締切）の付いた投稿を新しい順で返す（ホーム画面の「重要系」用）。
+  ///
+  /// 読んだかどうか・自分の投稿かどうかにかかわらず、入れるクラスの投稿が対象。最大 [limit] 件
+  Future<List<ClassPostDigest>> taggedPosts({
+    required String userId,
+    required UserRole role,
+    int limit = 20,
+  });
+
+  /// クラスの投稿を、[userId] がすべて読んだことにする（掲示板を開いたとき）。
+  /// 自分の投稿は対象にしない。すでに既読のものはそのまま
+  Future<void> markClassPostsRead({
+    required String classId,
+    required String userId,
+    required String displayName,
   });
 
   /// 連絡事項を削除。本人または上位ロールのみ。
@@ -404,6 +434,7 @@ class InMemoryClassRoomRepository implements ClassRoomRepository {
     String? authorId,
     UserRole? authorRole,
     List<ClassPostImage> images = const [],
+    List<ClassPostTag> tags = const [],
   }) async {
     validatePostInput(
       author: author,
@@ -422,6 +453,7 @@ class InMemoryClassRoomRepository implements ClassRoomRepository {
       title: title.trim(),
       body: body.trim(),
       createdAt: _now(),
+      tags: decodeClassPostTags(encodeClassPostTags(tags)),
     );
     _posts[post.id] = post;
     if (images.isNotEmpty) {
@@ -441,6 +473,7 @@ class InMemoryClassRoomRepository implements ClassRoomRepository {
     UserRole? actorRole,
     List<int> removeImageIds = const [],
     List<ClassPostImage> addImages = const [],
+    List<ClassPostTag>? tags,
   }) async {
     final current = _posts[id];
     if (current == null) throw const ClassPostNotFoundException();
@@ -469,10 +502,14 @@ class InMemoryClassRoomRepository implements ClassRoomRepository {
 
     final newTitle = title.trim();
     final newBody = body.trim();
+    final newTags = tags == null
+        ? current.tags
+        : decodeClassPostTags(encodeClassPostTags(tags));
     final changed = newTitle != current.title ||
         newBody != current.body ||
         removing.isNotEmpty ||
-        addImages.isNotEmpty;
+        addImages.isNotEmpty ||
+        !sameClassPostTags(newTags, current.tags);
     if (!changed) return _view(current);
 
     stored.removeWhere((image) => removeImageIds.contains(image.id));
@@ -484,6 +521,7 @@ class InMemoryClassRoomRepository implements ClassRoomRepository {
       title: newTitle,
       body: newBody,
       editedAt: _now(),
+      tags: newTags,
     );
     return _view(_posts[id]!);
   }
@@ -511,6 +549,89 @@ class InMemoryClassRoomRepository implements ClassRoomRepository {
     _postReactions.remove(id);
     _images.remove(id);
     _reads.remove(id);
+  }
+
+  /// [userId] が入れるクラスの投稿のうち、[test] に合うものを新しい順で [limit] 件
+  Future<List<ClassPostDigest>> _digests({
+    required String userId,
+    required UserRole role,
+    required bool Function(ClassPost post) test,
+    required int limit,
+  }) async {
+    final newestFirst = _posts.values.where(test).toList()
+      ..sort((a, b) {
+        final byTime = b.createdAt.compareTo(a.createdAt);
+        return byTime != 0 ? byTime : b.id.compareTo(a.id);
+      });
+    final classes = <String, SchoolClass?>{};
+    final result = <ClassPostDigest>[];
+    for (final post in newestFirst) {
+      if (result.length >= limit) break;
+      if (!classes.containsKey(post.classId)) {
+        classes[post.classId] = await _classRepository?.findById(post.classId);
+      }
+      final schoolClass = classes[post.classId];
+      final canEnter = role == UserRole.admin ||
+          schoolClass?.createdBy == userId ||
+          (_members[post.classId]?.containsKey(userId) ?? false);
+      if (!canEnter) continue;
+      result.add(
+        ClassPostDigest(
+          post: _view(post),
+          className: schoolClass?.name ?? post.classId,
+        ),
+      );
+    }
+    return result;
+  }
+
+  @override
+  Future<List<ClassPostDigest>> unreadPosts({
+    required String userId,
+    required UserRole role,
+    int limit = 20,
+  }) {
+    return _digests(
+      userId: userId,
+      role: role,
+      limit: limit,
+      test: (post) =>
+          post.authorId != userId &&
+          !(_reads[post.id]?.containsKey(userId) ?? false),
+    );
+  }
+
+  @override
+  Future<List<ClassPostDigest>> taggedPosts({
+    required String userId,
+    required UserRole role,
+    int limit = 20,
+  }) {
+    return _digests(
+      userId: userId,
+      role: role,
+      limit: limit,
+      test: (post) => post.tags.isNotEmpty,
+    );
+  }
+
+  @override
+  Future<void> markClassPostsRead({
+    required String classId,
+    required String userId,
+    required String displayName,
+  }) async {
+    for (final post in _posts.values) {
+      if (post.classId != classId || post.authorId == userId) continue;
+      _reads.putIfAbsent(post.id, () => {}).putIfAbsent(
+            userId,
+            () => ClassReadReceipt(
+              userId: userId,
+              displayName: displayName,
+              readAt: _now(),
+            ),
+          );
+    }
   }
 
   @override

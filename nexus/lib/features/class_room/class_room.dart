@@ -78,6 +78,71 @@ class ClassReadSummary {
   final int memberCount;
 }
 
+/// 掲示板の投稿に付けられるタグ。1つの投稿に、どちらも付けなくても、両方付けてもよい。
+///
+/// タグの付いた投稿は、既読・未読にかかわらずホーム画面の「重要系」に出る
+enum ClassPostTag {
+  important('important', '重要'),
+  deadline('deadline', '締切');
+
+  const ClassPostTag(this.dbValue, this.label);
+
+  /// DB に保存する値
+  final String dbValue;
+
+  /// 画面に出す名前
+  final String label;
+
+  static ClassPostTag? fromDbValue(String value) {
+    for (final tag in values) {
+      if (tag.dbValue == value) return tag;
+    }
+    return null;
+  }
+}
+
+/// タグを DB に保存する文字列にする（[ClassPostTag] の定義順のカンマ区切り。無ければ空文字）
+String encodeClassPostTags(Iterable<ClassPostTag> tags) => [
+      for (final tag in ClassPostTag.values)
+        if (tags.contains(tag)) tag.dbValue,
+    ].join(',');
+
+/// [encodeClassPostTags] の逆。知らない値は捨てる
+List<ClassPostTag> decodeClassPostTags(String? value) {
+  if (value == null || value.isEmpty) return const [];
+  final found = <ClassPostTag>{};
+  for (final part in value.split(',')) {
+    final tag = ClassPostTag.fromDbValue(part.trim());
+    if (tag != null) found.add(tag);
+  }
+  return [
+    for (final tag in ClassPostTag.values)
+      if (found.contains(tag)) tag,
+  ];
+}
+
+bool _sameTags(List<ClassPostTag> a, List<ClassPostTag> b) {
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
+}
+
+/// 2つのタグの組み合わせが同じか（並び順は問わない）
+bool sameClassPostTags(Iterable<ClassPostTag> a, Iterable<ClassPostTag> b) =>
+    encodeClassPostTags(a) == encodeClassPostTags(b);
+
+/// ホーム画面に出す、掲示板の投稿1件（どのクラスの投稿かも一緒に持つ）
+class ClassPostDigest {
+  const ClassPostDigest({required this.post, required this.className});
+
+  final ClassPost post;
+
+  /// 投稿のあるクラスの名前（クラスが見つからないときはクラスID）
+  final String className;
+}
+
 /// 投稿に添える画像（中身と種類）
 class ClassPostImage {
   const ClassPostImage({required this.bytes, required this.mime});
@@ -103,6 +168,7 @@ class ClassPost {
     required this.body,
     required this.createdAt,
     this.editedAt,
+    this.tags = const [],
     this.imageIds = const [],
     this.reactions = const {},
     this.replies = const [],
@@ -134,6 +200,9 @@ class ClassPost {
   /// 投稿後に編集した最後の時刻。一度も編集していなければ null
   final DateTime? editedAt;
 
+  /// 付いているタグ（[ClassPostTag] の定義順。無ければ空）
+  final List<ClassPostTag> tags;
+
   /// 添付画像のID（表示順）
   final List<int> imageIds;
 
@@ -148,6 +217,7 @@ class ClassPost {
     String? title,
     String? body,
     DateTime? editedAt,
+    List<ClassPostTag>? tags,
     List<int>? imageIds,
     ClassReactions? reactions,
     List<ClassReply>? replies,
@@ -162,6 +232,7 @@ class ClassPost {
       body: body ?? this.body,
       createdAt: createdAt,
       editedAt: editedAt ?? this.editedAt,
+      tags: tags ?? this.tags,
       imageIds: imageIds ?? this.imageIds,
       reactions: reactions ?? this.reactions,
       replies: replies ?? this.replies,
@@ -172,6 +243,7 @@ class ClassPost {
   bool operator ==(Object other) {
     return identical(this, other) ||
         other is ClassPost &&
+            _sameTags(other.tags, tags) &&
             other.id == id &&
             other.classId == classId &&
             other.authorId == authorId &&
@@ -195,6 +267,7 @@ class ClassPost {
         body,
         createdAt,
         editedAt,
+        Object.hashAll(tags),
         replies,
       );
 

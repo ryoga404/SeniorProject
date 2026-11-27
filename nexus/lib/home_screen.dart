@@ -26,6 +26,7 @@ import 'features/notification/notifications_screen.dart';
 import 'features/notification/timetable_change_notifier.dart';
 import 'features/school_class/class_list_screen.dart';
 import 'features/school_class/class_repository.dart';
+import 'features/school_class/school_class.dart';
 import 'features/settings/app_feature.dart';
 import 'features/settings/feature_settings.dart';
 import 'features/settings/settings_screen.dart';
@@ -47,9 +48,9 @@ const double _kWideBreakpoint = kSidebarWideBreakpoint;
 ///
 /// 左のサイドバーから、有効な機能・設定・ユーザー関連の画面を開く。
 /// 本体には、お知らせ・重要系・今日の時間割・未読チャットのカードを並べる。
-/// このうち「今日の時間割」は時間割のデータから、「未読チャット」はチャットの会話一覧から
-/// 動的に作り、お知らせ・重要系はデモ用の固定データ（[home_demo_data.dart]）を表示する。
-/// 機能の有効／無効は設定画面で切り替える。
+/// このうち「今日の時間割」は時間割のデータから、「未読チャット」はチャットの会話一覧から、
+/// 「お知らせ」は各クラスの掲示板の未読の投稿から、「重要系」は掲示板でタグ（重要・締切）を付けた
+/// 投稿から、それぞれ動的に作る。機能の有効／無効は設定画面で切り替える。
 class HomeScreen extends StatefulWidget {
   const HomeScreen({
     super.key,
@@ -122,6 +123,10 @@ class _HomeScreenState extends State<HomeScreen> {
   /// 今日の行事（今日の授業があるクラス、学生なら所属クラスのもの）
   final ValueNotifier<List<TimetableEvent>> _todayEvents = ValueNotifier(const []);
 
+  /// ホームに戻ってきたときに増やす。お知らせ（未読の投稿）・重要系（タグ付きの投稿）のカードが、
+  /// これを受けて読み直す（掲示板で読んだ・タグを付け外しした結果をホームに反映する）
+  final ValueNotifier<int> _boardRefresh = ValueNotifier(0);
+
   /// 幅が広いとき、サイドバーの右側で画面を切り替える Navigator。
   /// サイドバーは作り直さず、この中身だけが変わる
   final GlobalKey<NavigatorState> _contentKey = GlobalKey<NavigatorState>();
@@ -147,6 +152,7 @@ class _HomeScreenState extends State<HomeScreen> {
     if (_ownsSettings) _settings.dispose();
     _today.dispose();
     _todayEvents.dispose();
+    _boardRefresh.dispose();
     super.dispose();
   }
 
@@ -190,6 +196,8 @@ class _HomeScreenState extends State<HomeScreen> {
     if (!mounted) return;
     _todayEvents.value = events;
     _today.value = mine;
+    // 掲示板の投稿のカードも読み直す（ホームに戻るたびにここを通る）
+    _boardRefresh.value++;
   }
 
   /// サイドバーを常時表示する幅か
@@ -259,6 +267,55 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  /// クラスのクラスルーム（掲示板・ファイル・メンバー・時間割）。クラス一覧と、ホームの
+  /// お知らせ・重要系の投稿から開く
+  Widget _classRoomScreen(SchoolClass schoolClass, String? courseName) {
+    return ClassRoomScreen(
+      schoolClass: schoolClass,
+      courseName: courseName,
+      repository: widget.classRoomRepository,
+      fileService: widget.localFileService,
+      authRepository: widget.session?.repository,
+      iconCache: widget.session?.icons,
+      actorId: widget.session?.currentUser?.id,
+      actorRole: widget.session?.currentUser?.role,
+      authorName: widget.session?.currentUser?.displayName ?? kSystemUserName,
+      // 時間割は、すでにある時間割画面をそのクラスのタブで開く
+      onOpenTimetable: () => _push(
+        TimetableScreen(
+          repository: widget.timetableRepository,
+          classRepository: widget.classRepository,
+          subjectRepository: widget.subjectRepository,
+          canEdit: _canEditTimetable,
+          viewer: widget.timetableViewer,
+          initialClassId: schoolClass.id,
+          accountName: _accountLabel,
+          notificationCount: widget.notificationCenter?.unreadCount ?? 0,
+          onEntrySaved: _onTimetableSaved,
+          onEventSaved: _onTimetableEventSaved,
+          embedded: true,
+        ),
+        current: AppFeature.timetable,
+      ),
+    );
+  }
+
+  /// ホームのお知らせ・重要系の投稿から、そのクラスのクラスルームを開く。
+  /// クラスが見つからないとき（削除されたなど）は何もしない
+  Future<void> _openClassRoom(String classId) async {
+    final SchoolClass? schoolClass;
+    try {
+      schoolClass = await widget.classRepository.findById(classId);
+    } catch (_) {
+      return;
+    }
+    if (schoolClass == null || !mounted) return;
+    await _push(
+      _classRoomScreen(schoolClass, null),
+      current: AppFeature.schoolClass,
+    );
+  }
+
   /// 機能ボタンの遷移先
   Widget _screenFor(AppFeature feature) {
     switch (feature) {
@@ -295,35 +352,8 @@ class _HomeScreenState extends State<HomeScreen> {
           createdBy: user?.id,
           creatorRole: user?.role,
           // クラスをタップするとそのクラスのクラスルームを開く
-          roomBuilder: (context, schoolClass, courseName) => ClassRoomScreen(
-            schoolClass: schoolClass,
-            courseName: courseName,
-            repository: widget.classRoomRepository,
-            fileService: widget.localFileService,
-            authRepository: widget.session?.repository,
-            iconCache: widget.session?.icons,
-            actorId: widget.session?.currentUser?.id,
-            actorRole: widget.session?.currentUser?.role,
-            authorName:
-                widget.session?.currentUser?.displayName ?? kSystemUserName,
-            // 時間割は、すでにある時間割画面をそのクラスのタブで開く
-            onOpenTimetable: () => _push(
-              TimetableScreen(
-                repository: widget.timetableRepository,
-                classRepository: widget.classRepository,
-                subjectRepository: widget.subjectRepository,
-                canEdit: _canEditTimetable,
-                viewer: widget.timetableViewer,
-                initialClassId: schoolClass.id,
-                accountName: _accountLabel,
-                notificationCount: widget.notificationCenter?.unreadCount ?? 0,
-                onEntrySaved: _onTimetableSaved,
-                onEventSaved: _onTimetableEventSaved,
-                embedded: true,
-              ),
-              current: AppFeature.timetable,
-            ),
-          ),
+          roomBuilder: (context, schoolClass, courseName) =>
+              _classRoomScreen(schoolClass, courseName),
         );
       case AppFeature.applications:
         if (widget.session == null || widget.applicationRepository == null) {
@@ -622,6 +652,11 @@ class _HomeScreenState extends State<HomeScreen> {
           onOpenChat: _canChat
               ? ({String? roomId}) => _openChat(roomId: roomId)
               : null,
+          // お知らせ（未読の投稿）・重要系（タグ付きの投稿）は、クラスの掲示板から作る。
+          // 押すとそのクラスのクラスルームを開く
+          classRoom: widget.classRoomRepository,
+          onOpenClassRoom: _openClassRoom,
+          refresh: _boardRefresh,
         ),
       ),
     );

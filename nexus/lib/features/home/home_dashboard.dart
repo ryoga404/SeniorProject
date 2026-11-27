@@ -5,18 +5,23 @@ import 'package:flutter/material.dart';
 import '../auth/user.dart';
 import '../chat/chat.dart';
 import '../chat/chat_center.dart';
+import '../class_room/class_room.dart';
+import '../class_room/class_room_post_widgets.dart';
+import '../class_room/class_room_repository.dart';
 import '../timetable/timetable_entry.dart';
-import 'home_demo_data.dart';
 
 /// テスト用のキー
 const Key kHomeChatOpenKey = ValueKey('home_chat_open');
 Key homeUnreadChatKey(String roomId) => ValueKey('home_unread_chat_$roomId');
+Key homeUnreadPostKey(int postId) => ValueKey('home_unread_post_$postId');
+Key homeTaggedPostKey(int postId) => ValueKey('home_tagged_post_$postId');
 
 /// ホーム画面の本体（お知らせ・重要系・今日の時間割・未読チャットのカード）。
 ///
 /// 今日の時間割は [todayEntries]（時間割のデータ）と [todayEvents]（今日の行事）から、
 /// 未読チャットは [chatCenter] と [user]（チャットの会話一覧）から動的に作る。
-/// お知らせ・重要系のカードは [home_demo_data.dart] のデモデータを表示するだけ。
+/// お知らせ（左）は、各クラスの掲示板の未読の投稿を、重要系（右上）は、タグ（重要・締切）の付いた
+/// 投稿を、既読・未読にかかわらず [classRoom]（クラスルームの保存先）から動的に作る。
 class HomeDashboard extends StatelessWidget {
   const HomeDashboard({
     super.key,
@@ -27,7 +32,20 @@ class HomeDashboard extends StatelessWidget {
     this.user,
     this.loadUsers,
     this.onOpenChat,
+    this.classRoom,
+    this.onOpenClassRoom,
+    this.refresh,
   });
+
+  /// クラスルームの保存先。省略するか [user] がいない（未ログイン）ときは、
+  /// お知らせ・重要系の代わりに案内を出す
+  final ClassRoomRepository? classRoom;
+
+  /// お知らせ・重要系の投稿を押したとき（引数はそのクラスのID）。省略すると押せない
+  final void Function(String classId)? onOpenClassRoom;
+
+  /// 通知されたら、お知らせ・重要系を読み直す（ホームに戻ってきたときなど）
+  final Listenable? refresh;
 
   /// チャット。省略するか [user] がいない（未ログイン）ときは、未読チャットの代わりに案内を出す
   final ChatCenter? chatCenter;
@@ -59,11 +77,23 @@ class HomeDashboard extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final twoColumns = constraints.maxWidth >= _twoColumnWidth;
-        final notices = _NoticeCard(fillHeight: twoColumns);
+        final notices = _BoardDigestCard(
+          kind: _BoardDigestKind.unread,
+          repository: classRoom,
+          user: user,
+          refresh: refresh,
+          onOpenClassRoom: onOpenClassRoom,
+        );
         final side = Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const _ImportantCard(),
+            _BoardDigestCard(
+              kind: _BoardDigestKind.tagged,
+              repository: classRoom,
+              user: user,
+              refresh: refresh,
+              onOpenClassRoom: onOpenClassRoom,
+            ),
             if (showTimetable) ...[
               const SizedBox(height: 16),
               _TodayTimetableCard(entries: todayEntries, events: todayEvents),
@@ -131,70 +161,183 @@ class _DashboardCard extends StatelessWidget {
   }
 }
 
-class _NoticeCard extends StatelessWidget {
-  const _NoticeCard({required this.fillHeight});
+/// 掲示板の投稿のカードの種類
+enum _BoardDigestKind {
+  /// お知らせ: 入れるクラスの、まだ読んでいない投稿
+  unread,
 
-  /// 右の列と高さをそろえるとき true（リンクをカードの下端に寄せる）
-  final bool fillHeight;
+  /// 重要系: タグ（重要・締切）の付いた投稿（既読・未読を問わない）
+  tagged,
+}
+
+/// 各クラスの掲示板の投稿を、ホームに並べるカード。
+///
+/// 行を押すと、その投稿のあるクラスのクラスルームを開く。
+/// [refresh] が通知されたとき（ホームに戻ってきたとき）に読み直すので、掲示板で読んだ投稿は
+/// 「お知らせ」から消え、タグを付け外しした投稿は「重要系」に反映される。
+class _BoardDigestCard extends StatefulWidget {
+  const _BoardDigestCard({
+    required this.kind,
+    required this.repository,
+    required this.user,
+    required this.refresh,
+    required this.onOpenClassRoom,
+  });
+
+  final _BoardDigestKind kind;
+  final ClassRoomRepository? repository;
+  final AppUser? user;
+  final Listenable? refresh;
+  final void Function(String classId)? onOpenClassRoom;
+
+  @override
+  State<_BoardDigestCard> createState() => _BoardDigestCardState();
+}
+
+class _BoardDigestCardState extends State<_BoardDigestCard> {
+  /// 出す件数。これを超える分は「ほかにもあります」と出す
+  static const int _shownCount = 5;
+
+  /// 表示する投稿。読み込み中は null（[_shownCount] + 1 件まで読んで、超えたかどうかを知る）
+  List<ClassPostDigest>? _items;
+  bool _loading = false;
+  bool _reloadAgain = false;
+
+  bool get _available => widget.repository != null && widget.user != null;
+
+  bool get _isUnread => widget.kind == _BoardDigestKind.unread;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.refresh?.addListener(_reload);
+    _reload();
+  }
+
+  @override
+  void didUpdateWidget(_BoardDigestCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.refresh != widget.refresh) {
+      oldWidget.refresh?.removeListener(_reload);
+      widget.refresh?.addListener(_reload);
+    }
+    if (oldWidget.repository != widget.repository ||
+        oldWidget.user?.id != widget.user?.id) {
+      _items = null;
+      _reload();
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.refresh?.removeListener(_reload);
+    super.dispose();
+  }
+
+  Future<void> _reload() async {
+    final repository = widget.repository;
+    final user = widget.user;
+    if (repository == null || user == null) return;
+    // 読み込み中にまた呼ばれたら、終わってからもう一度読む
+    if (_loading) {
+      _reloadAgain = true;
+      return;
+    }
+    _loading = true;
+    try {
+      final items = _isUnread
+          ? await repository.unreadPosts(
+              userId: user.id,
+              role: user.role,
+              limit: _shownCount + 1,
+            )
+          : await repository.taggedPosts(
+              userId: user.id,
+              role: user.role,
+              limit: _shownCount + 1,
+            );
+      if (!mounted ||
+          widget.repository != repository ||
+          widget.user?.id != user.id) {
+        return;
+      }
+      setState(() => _items = items);
+    } catch (_) {
+      // 失敗しても、ホームは止めない（前の表示のまま。初回なら「なし」にする）
+      if (mounted && _items == null) setState(() => _items = const []);
+    } finally {
+      _loading = false;
+      if (_reloadAgain) {
+        _reloadAgain = false;
+        if (mounted) unawaited(_reload());
+      }
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    const link = Text(
-      'お知らせ一覧へ ＞',
-      style: TextStyle(decoration: TextDecoration.underline),
-    );
+    final items = _items;
     return _DashboardCard(
-      title: 'お知らせ',
+      title: _isUnread ? 'お知らせ' : '重要系',
       children: [
-        for (final notice in demoNotices)
-          Container(
-            padding: const EdgeInsets.symmetric(vertical: 10),
-            decoration: const BoxDecoration(
-              border: Border(bottom: BorderSide(color: Colors.black26)),
+        if (!_available)
+          const _EmptyNote('ログインすると各クラスの掲示板の投稿が表示されます')
+        else if (items == null)
+          const SizedBox.shrink()
+        else if (items.isEmpty)
+          _EmptyNote(_isUnread ? '未読の掲示板の投稿はありません' : '重要・締切のタグが付いた投稿はありません')
+        else ...[
+          for (final item in items.take(_shownCount)) _buildRow(item),
+          if (items.length > _shownCount)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                _isUnread ? 'ほかにも未読の投稿があります' : 'ほかにもタグ付きの投稿があります',
+                textAlign: TextAlign.right,
+                style: const TextStyle(fontSize: 12, color: Colors.black54),
+              ),
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  notice.date,
-                  style: const TextStyle(fontSize: 12, color: Colors.black45),
-                ),
-                const SizedBox(height: 2),
-                Text(notice.title, style: const TextStyle(fontSize: 17)),
-              ],
-            ),
-          ),
-        if (fillHeight)
-          const Expanded(
-            child: Align(
-              alignment: Alignment.bottomRight,
-              child: Padding(padding: EdgeInsets.only(top: 16), child: link),
-            ),
-          )
-        else
-          const Align(
-            alignment: Alignment.centerRight,
-            child: Padding(padding: EdgeInsets.only(top: 16), child: link),
-          ),
+        ],
       ],
     );
   }
-}
 
-class _ImportantCard extends StatelessWidget {
-  const _ImportantCard();
-
-  @override
-  Widget build(BuildContext context) {
-    return _DashboardCard(
-      title: '重要系',
-      children: [
-        for (final item in demoImportantItems)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Text(item, style: const TextStyle(fontSize: 15)),
-          ),
-      ],
+  Widget _buildRow(ClassPostDigest item) {
+    final post = item.post;
+    final onOpen = widget.onOpenClassRoom;
+    final created = post.createdAt;
+    final title = post.title.isEmpty ? '(タイトルなし)' : post.title;
+    return InkWell(
+      key: _isUnread ? homeUnreadPostKey(post.id) : homeTaggedPostKey(post.id),
+      onTap: onOpen == null ? null : () => onOpen(post.classId),
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        decoration: const BoxDecoration(
+          border: Border(bottom: BorderSide(color: Colors.black26)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '${created.month}/${created.day} ・ ${item.className}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 12, color: Colors.black45),
+            ),
+            if (post.tags.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              ClassPostTagChips(tags: post.tags),
+            ],
+            const SizedBox(height: 2),
+            Text(
+              title,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 16),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

@@ -22,6 +22,7 @@ const Key kPostSubmitKey = ValueKey('class_room_post_submit');
 const Key kPostReplyFieldKey = ValueKey('class_room_post_reply');
 const Key kPostReplySubmitKey = ValueKey('class_room_post_reply_submit');
 const Key kPostImageErrorKey = ValueKey('class_room_post_image_error');
+Key kPostTagKey(ClassPostTag tag) => ValueKey('class_room_post_tag_${tag.dbValue}');
 const Key kFilesButtonKey = ValueKey('class_room_files_button');
 const Key kMembersButtonKey = ValueKey('class_room_members_button');
 const Key kTimetableButtonKey = ValueKey('class_room_timetable_button');
@@ -110,6 +111,7 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
         _loading = false;
         _loadError = null;
       });
+      await _markBoardRead();
     } on ClassRoomException catch (e) {
       if (!mounted) return;
       setState(() {
@@ -117,6 +119,21 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
         _loadError = e.message;
       });
     }
+  }
+
+  /// 掲示板を開いたら、ログイン中のユーザーはこのクラスの投稿を読んだことにする
+  /// （ホーム画面の「お知らせ」＝未読の投稿から消える）。
+  /// 既読にできなくても掲示板は使えるので、失敗は無視する
+  Future<void> _markBoardRead() async {
+    final actorId = widget.actorId;
+    if (actorId == null) return;
+    try {
+      await widget.repository.markClassPostsRead(
+        classId: widget.schoolClass.id,
+        userId: actorId,
+        displayName: widget.authorName,
+      );
+    } catch (_) {}
   }
 
   void _showMessage(String message) {
@@ -145,6 +162,7 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
           authorId: widget.actorId,
           authorRole: widget.actorRole,
           images: input.addImages,
+          tags: input.tags,
         );
         await widget.notifier?.notifyPostCreated(created);
       } else {
@@ -156,6 +174,7 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
           actorRole: widget.actorRole,
           removeImageIds: input.removeImageIds,
           addImages: input.addImages,
+          tags: input.tags,
         );
         // 何も変えずに保存したときは編集扱いにならないので、通知もしない
         if (updated.editedAt != existing.editedAt) {
@@ -684,12 +703,16 @@ class _PostInput {
   const _PostInput({
     required this.title,
     required this.body,
+    this.tags = const [],
     this.addImages = const [],
     this.removeImageIds = const [],
   });
 
   final String title;
   final String body;
+
+  /// 付けるタグ（編集では、これに差し替える）
+  final List<ClassPostTag> tags;
   final List<ClassPostImage> addImages;
   final List<int> removeImageIds;
 }
@@ -717,6 +740,9 @@ class _PostComposeDialogState extends State<_PostComposeDialog> {
   final _body = ChatRichTextController();
   final _bodyFocus = FocusNode();
 
+  /// 付けるタグ（重要・締切）
+  late Set<ClassPostTag> _tags;
+
   /// 編集前から付いていて、まだ外していない画像のID
   late List<int> _existingIds;
 
@@ -739,6 +765,7 @@ class _PostComposeDialogState extends State<_PostComposeDialog> {
     super.initState();
     _title.text = widget.existing?.title ?? '';
     _body.text = widget.existing?.body ?? '';
+    _tags = {...?widget.existing?.tags};
     _existingIds = [...?widget.existing?.imageIds];
   }
 
@@ -783,6 +810,10 @@ class _PostComposeDialogState extends State<_PostComposeDialog> {
       _PostInput(
         title: _title.text,
         body: _body.text,
+        tags: [
+          for (final tag in ClassPostTag.values)
+            if (_tags.contains(tag)) tag,
+        ],
         addImages: List.of(_added),
         removeImageIds: List.of(_removedIds),
       ),
@@ -817,7 +848,29 @@ class _PostComposeDialogState extends State<_PostComposeDialog> {
                   validator: (value) =>
                       (value ?? '').trim().isEmpty ? 'タイトルを入力してください' : null,
                 ),
-                const SizedBox(height: 4),
+                const SizedBox(height: 8),
+                // タグ。付けた投稿は、既読・未読にかかわらずホーム画面の「重要系」に出る
+                Wrap(
+                  spacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text('タグ', style: theme.textTheme.labelLarge),
+                    for (final tag in ClassPostTag.values)
+                      FilterChip(
+                        key: kPostTagKey(tag),
+                        label: Text(tag.label),
+                        selected: _tags.contains(tag),
+                        onSelected: (selected) => setState(() {
+                          if (selected) {
+                            _tags.add(tag);
+                          } else {
+                            _tags.remove(tag);
+                          }
+                        }),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 8),
                 ClassRoomMarkupField(
                   controller: _body,
                   focusNode: _bodyFocus,

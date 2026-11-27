@@ -633,6 +633,46 @@ class _CommentTile extends StatelessWidget {
   }
 }
 
+/// 投稿のタグ（重要・締切）の小さな札。重要は赤系、締切はオレンジ系で、色だけに頼らず文字も出す
+class ClassPostTagChips extends StatelessWidget {
+  const ClassPostTagChips({super.key, required this.tags});
+
+  final List<ClassPostTag> tags;
+
+  static Color colorFor(ClassPostTag tag) => switch (tag) {
+        ClassPostTag.important => const Color(0xFFC62828),
+        ClassPostTag.deadline => const Color(0xFFE65100),
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    return Wrap(
+      spacing: 6,
+      runSpacing: 4,
+      children: [
+        for (final tag in tags)
+          Container(
+            key: ValueKey('class_post_tag_${tag.dbValue}'),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+            decoration: BoxDecoration(
+              color: colorFor(tag).withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: colorFor(tag)),
+            ),
+            child: Text(
+              tag.label,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.bold,
+                color: colorFor(tag),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
 /// 掲示板の投稿1件。タイトル・本文（文字装飾つき）・添付画像・リアクション・コメントを出す。
 ///
 /// 一度でも編集された投稿には、日時の横に「編集済み」と出す
@@ -734,6 +774,13 @@ class ClassPostCard extends StatelessWidget {
                 ),
               ],
             ),
+            if (post.tags.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Padding(
+                padding: const EdgeInsets.only(right: 12),
+                child: ClassPostTagChips(tags: post.tags),
+              ),
+            ],
             if (hasTitle) ...[
               const SizedBox(height: 10),
               Padding(

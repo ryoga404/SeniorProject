@@ -49,7 +49,9 @@ class AppDatabase {
   /// 21: クラスルームの投稿に画像(class_post_images)・編集時刻(class_posts.edited_at)・リアクション
   ///     (class_post_reactions / class_reply_reactions)を追加し、コメントに返信先(class_post_replies.parent_reply_id)を足す。
   ///     既存データは残す
-  static const int version = 21;
+  /// 22: クラスルームの投稿にタグ(class_posts.tags。重要・締切をカンマ区切りで持つ。無ければ空文字)を追加。
+  ///     既存データは残す（既存の投稿はタグなし）
+  static const int version = 22;
   static const String fileName = 'nexus.db';
 
   /// users.role に保存できる値(`UserRole.dbValue` と同じ)。役割を足すときはここと `UserRole` を同時に変え、
@@ -295,7 +297,8 @@ CREATE TABLE class_posts (
   title      TEXT NOT NULL DEFAULT '',
   body       TEXT NOT NULL,
   created_at TEXT NOT NULL,
-  edited_at  TEXT
+  edited_at  TEXT,
+  tags       TEXT NOT NULL DEFAULT ''
 )''',
     'CREATE INDEX idx_class_posts_class ON class_posts (class_id, created_at)',
     '''
@@ -697,6 +700,13 @@ CREATE TABLE class_post_replies (
       for (final statement in _roomExtraSchema) {
         await db.execute(statement);
       }
+    }
+    // version 4 未満からの場合は上で最新の列構成（tags あり）で作っているので足さない。
+    // version 21 以前から来た場合は、既存の投稿をタグなしで残す
+    if (oldVersion >= 4 && oldVersion < 22) {
+      await db.execute(
+        "ALTER TABLE class_posts ADD COLUMN tags TEXT NOT NULL DEFAULT ''",
+      );
     }
   }
 
