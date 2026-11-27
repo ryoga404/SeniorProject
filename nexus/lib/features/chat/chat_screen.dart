@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../auth/image_picker_service.dart';
 import '../auth/user.dart';
 import '../auth/user_avatar.dart';
+import '../auth/user_profile_dialog.dart';
 import 'chat.dart';
 import 'chat_center.dart';
 import 'chat_markup.dart';
@@ -52,6 +53,7 @@ class ChatScreen extends StatefulWidget {
     required this.chat,
     required this.user,
     required this.loadUsers,
+    this.loadProfile,
     this.icons,
     this.initialRoomId,
     this.pollInterval,
@@ -59,6 +61,10 @@ class ChatScreen extends StatefulWidget {
   });
 
   final ChatCenter chat;
+
+  /// 相手のアイコンを押したときのポップアップに、名前のふりがなを出すための個人情報の読み込み
+  /// （通常は `AuthRepository.profile`）。省略するとふりがなは出ない
+  final UserProfileLoader? loadProfile;
 
   /// ログイン中のユーザー
   final AppUser user;
@@ -185,6 +191,7 @@ class _ChatScreenState extends State<ChatScreen> {
                 user: widget.user,
                 roomId: selected,
                 resolvePartner: _resolvePartner,
+                loadProfile: widget.loadProfile,
                 icons: widget.icons,
                 pollInterval: widget.pollInterval,
                 imagePicker: widget.imagePicker,
@@ -269,10 +276,12 @@ class _ChatScreenState extends State<ChatScreen> {
     return ListTile(
       key: chatRoomTileKey(room.roomId),
       selected: room.roomId == _selectedRoomId,
-      leading: UserAvatar(
+      leading: UserAvatarButton(
         userId: room.partnerId,
         name: name,
-        cache: widget.icons,
+        role: _partner(room.partnerId)?.role,
+        loadProfile: widget.loadProfile,
+        icons: widget.icons,
         radius: 22,
       ),
       title: Text(
@@ -432,6 +441,7 @@ class _ChatConversation extends StatefulWidget {
     required this.roomId,
     required this.resolvePartner,
     required this.imagePicker,
+    this.loadProfile,
     this.partner,
     this.icons,
     this.pollInterval,
@@ -446,6 +456,7 @@ class _ChatConversation extends StatefulWidget {
   final AppUser? partner;
   final Future<AppUser?> Function(String roomId) resolvePartner;
   final ImagePickerService imagePicker;
+  final UserProfileLoader? loadProfile;
   final UserIconCache? icons;
   final Duration? pollInterval;
 
@@ -740,10 +751,12 @@ class _ChatConversationState extends State<_ChatConversation> {
           else
             const SizedBox(width: 8),
           if (partner != null)
-            UserAvatar(
+            UserAvatarButton(
               userId: partner.id,
               name: name,
-              cache: widget.icons,
+              role: partner.role,
+              loadProfile: widget.loadProfile,
+              icons: widget.icons,
               radius: 18,
             ),
           const SizedBox(width: 12),

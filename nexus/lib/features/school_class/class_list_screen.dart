@@ -18,6 +18,7 @@ class ClassListScreen extends StatefulWidget {
     this.roomBuilder,
     this.searchOverride,
     this.canCreate = true,
+    this.showFilters = true,
     this.createdBy,
     this.creatorRole,
   });
@@ -25,6 +26,9 @@ class ClassListScreen extends StatefulWidget {
   final ClassRepository repository;
   final Future<List<SchoolClass>> Function(ClassQuery query)? searchOverride;
   final bool canCreate;
+
+  /// 上部の絞り込み（年度・学科・学年）を出すか。学生には出さない
+  final bool showFilters;
   final String? createdBy;
   final UserRole? creatorRole;
 
@@ -112,8 +116,10 @@ class _ClassListScreenState extends State<ClassListScreen> {
           : null,
       body: Column(
         children: [
-          _buildFilters(),
-          const Divider(height: 1),
+          if (widget.showFilters) ...[
+            _buildFilters(),
+            const Divider(height: 1),
+          ],
           Expanded(child: _buildList()),
         ],
       ),

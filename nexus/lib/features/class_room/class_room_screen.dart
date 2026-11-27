@@ -4,6 +4,7 @@ import '../auth/auth_repository.dart';
 import '../auth/image_picker_service.dart';
 import '../auth/user.dart';
 import '../auth/user_avatar.dart';
+import '../auth/user_profile_dialog.dart';
 import '../chat/chat.dart' show stripChatMarkup;
 import '../chat/chat_markup.dart';
 import '../notification/class_room_notifier.dart';
@@ -395,8 +396,53 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
     );
   }
 
+  /// メンバー一覧に出す人。参加メンバーに加えて、クラスを作った教員（所属教員）も出す。
+  /// 作成者の名前はユーザー一覧から引く（引けないときは出さない）
+  Future<List<ClassMember>> _membersWithTeachers() async {
+    final members = await widget.repository.members(widget.schoolClass.id);
+    final creatorId = widget.schoolClass.createdBy;
+    final auth = widget.authRepository;
+    if (creatorId == null ||
+        auth == null ||
+        members.any((m) => m.userId == creatorId)) {
+      return members;
+    }
+    try {
+      for (final user in await auth.allUsers()) {
+        if (user.id == creatorId && user.role.isStaff) {
+          return [
+            ...members,
+            ClassMember(
+              classId: widget.schoolClass.id,
+              userId: user.id,
+              displayName: user.displayName,
+              role: user.role,
+            ),
+          ];
+        }
+      }
+    } catch (_) {}
+    return members;
+  }
+
+  Widget _memberTile(ClassMember member) {
+    return ListTile(
+      dense: true,
+      leading: UserAvatarButton(
+        userId: member.userId,
+        name: member.displayName,
+        role: member.role,
+        loadProfile: widget.authRepository?.profile,
+        icons: widget.iconCache,
+        radius: 14,
+      ),
+      title: Text(member.displayName),
+      subtitle: Text(member.role.label),
+    );
+  }
+
   Future<void> _openMembers() async {
-    var members = await widget.repository.members(widget.schoolClass.id);
+    var members = await _membersWithTeachers();
     if (!mounted) return;
     final canInvite = widget.actorRole?.isStaff ?? false;
     final email = TextEditingController();
@@ -431,8 +477,7 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
                               classId: widget.schoolClass.id,
                               email: email.text,
                             );
-                            members = await widget.repository
-                                .members(widget.schoolClass.id);
+                            members = await _membersWithTeachers();
                             email.clear();
                             setDialogState(() {});
                           } on ClassRoomException catch (e) {
@@ -446,22 +491,23 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
                 Expanded(
                   child: members.isEmpty
                       ? const Center(child: Text('参加メンバーがいません'))
-                      : ListView.builder(
-                          itemCount: members.length,
-                          itemBuilder: (context, index) {
-                            final member = members[index];
-                            return ListTile(
-                              dense: true,
-                              leading: UserAvatar(
-                                userId: member.userId,
-                                name: member.displayName,
-                                cache: widget.iconCache,
-                                radius: 14,
-                              ),
-                              title: Text(member.displayName),
-                              subtitle: Text(member.role.label),
-                            );
-                          },
+                      : ListView(
+                          children: [
+                            ..._memberSection(
+                              '所属教員',
+                              [
+                                for (final m in members)
+                                  if (m.role.isStaff) m,
+                              ],
+                            ),
+                            ..._memberSection(
+                              '学生',
+                              [
+                                for (final m in members)
+                                  if (m.role.isStudent) m,
+                              ],
+                            ),
+                          ],
                         ),
                 ),
               ],
@@ -477,6 +523,23 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
       ),
     );
     email.dispose();
+  }
+
+  /// 見出しつきのメンバー一覧（誰もいない章は出さない）
+  List<Widget> _memberSection(String title, List<ClassMember> people) {
+    if (people.isEmpty) return const [];
+    final theme = Theme.of(context);
+    return [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+        child: Text(
+          '$title（${people.length}人）',
+          style: theme.textTheme.labelLarge
+              ?.copyWith(color: theme.colorScheme.primary),
+        ),
+      ),
+      for (final member in people) _memberTile(member),
+    ];
   }
 
   void _openFiles() {

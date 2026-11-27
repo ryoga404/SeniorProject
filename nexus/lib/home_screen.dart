@@ -233,6 +233,16 @@ class _HomeScreenState extends State<HomeScreen> {
     return user == null || user.role.isStaff;
   }
 
+  /// このユーザーに、機能をサイドバーで見せるか。
+  /// 「科目」は学生と教員（広報）には不要なので出さない
+  bool _featureVisibleTo(AppFeature feature, AppUser? user) {
+    if (user == null) return true;
+    if (feature == AppFeature.subject) {
+      return !user.role.isStudent && user.role != UserRole.publicityTeacher;
+    }
+    return true;
+  }
+
   /// 時間割を編集できるか。画面の設定が許可していて、かつ学生以外のときだけ
   bool get _canEditTimetable => widget.canEditTimetable && _isStaff;
 
@@ -349,6 +359,8 @@ class _HomeScreenState extends State<HomeScreen> {
                     role: user.role,
                   ),
           canCreate: user == null || user.role.isTeacher,
+          // 学生には、上部のクラス抽出（年度・学科・学年）は出さない
+          showFilters: user == null || !user.role.isStudent,
           createdBy: user?.id,
           creatorRole: user?.role,
           // クラスをタップするとそのクラスのクラスルームを開く
@@ -457,6 +469,7 @@ class _HomeScreenState extends State<HomeScreen> {
         chat: chat,
         user: user,
         loadUsers: session.repository.allUsers,
+        loadProfile: session.repository.profile,
         icons: session.icons,
         initialRoomId: roomId,
         pollInterval: chat.pollInterval,
@@ -531,13 +544,17 @@ class _HomeScreenState extends State<HomeScreen> {
   /// チャットなら [chat]。
   Widget _buildSidebar(
     AppUser? user,
-    List<AppFeature> features, {
+    List<AppFeature> allFeatures, {
     required bool inDrawer,
     bool home = false,
     AppFeature? current,
     bool notifications = false,
     bool chat = false,
   }) {
+    final features = [
+      for (final f in allFeatures)
+        if (_featureVisibleTo(f, user)) f,
+    ];
     // ドロワーから開くときは、先にドロワーを閉じる
     VoidCallback act(VoidCallback action) => () {
           if (inDrawer) Navigator.of(context).pop();
