@@ -35,6 +35,7 @@ import 'features/school_class/sqflite_class_repository.dart';
 import 'features/settings/attendance_settings.dart';
 import 'features/settings/feature_settings.dart';
 import 'features/records/records_repository.dart';
+import 'features/subject/sqflite_subject_repository.dart';
 import 'features/subject/subject_repository.dart';
 import 'features/timetable/sqflite_timetable_repository.dart';
 import 'features/timetable/timetable_repository.dart';
@@ -116,9 +117,9 @@ Future<void> main() async {
   final filesDirectoryFuture = kIsWeb
       ? Future<String?>.value(null)
       : AppDatabase.filesDirectory();
-  // 科目は DB 接続が決まるまでメモリ上で動かす（初期登録の科目はなし）。時間割と同じインスタンスを共有し、
+  // 科目も端末内のDBに保存する（再起動しても消えない）。時間割と同じインスタンスを共有し、
   // 科目機能で教員が登録した科目だけを時間割に入れられるようにする
-  final subjectRepository = InMemorySubjectRepository();
+  final subjectRepository = SqfliteSubjectRepository(database);
   // ユーザー（ログイン・ユーザー作成）も同じDBに保存する。ユーザーがいなければ初期管理者の作成から始める。
   // ログイン中のユーザーIDは端末に覚えておき、次の起動でもログインしたままにする（ログアウトで忘れる）
   final session = AuthSession(

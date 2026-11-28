@@ -222,7 +222,7 @@ class _ClassListScreenState extends State<ClassListScreen> {
         return ListTile(
           title: Text(schoolClass.name),
           subtitle: Text(
-            '${schoolClass.year}年度 ・ $courseName ・ ${schoolClass.grade}年',
+            '${schoolClass.year}年度 ・ $courseName ・ ${schoolClass.gradesLabel}',
           ),
           trailing: Text(schoolClass.id),
           onTap: roomBuilder == null

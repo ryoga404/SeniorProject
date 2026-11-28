@@ -1041,6 +1041,7 @@ ORDER BY r.read_at ASC''', [postId]);
       grade: row['grade']! as int,
       name: row['name']! as String,
       createdBy: row['created_by'] as String?,
+      extraGrades: decodeExtraGrades(row['extra_grades'] as String?),
     );
   }
 

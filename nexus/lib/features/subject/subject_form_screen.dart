@@ -13,10 +13,15 @@ class SubjectFormScreen extends StatefulWidget {
     super.key,
     required this.repository,
     this.initial,
+    this.loadDepartments,
   });
 
   final SubjectRepository repository;
   final Subject? initial;
+
+  /// 登録されている学科名を返す。渡すと、学科名は「存在する学科＋共通」から選ぶ。
+  /// 省略すると自由入力
+  final Future<List<String>> Function()? loadDepartments;
 
   @override
   State<SubjectFormScreen> createState() => _SubjectFormScreenState();
@@ -30,6 +35,10 @@ class _SubjectFormScreenState extends State<SubjectFormScreen> {
   late final TextEditingController _absenceLimitController;
   late Term _term;
   late int _grade;
+
+  /// 学科名の選択肢（存在する学科＋共通）。読み込み中・自由入力のときは null
+  List<String>? _departmentOptions;
+  String? _department;
 
   bool _saving = false;
   String? _idError;
@@ -49,6 +58,31 @@ class _SubjectFormScreenState extends State<SubjectFormScreen> {
     );
     _term = initial?.term ?? Term.firstHalf;
     _grade = initial?.grade ?? 1;
+    _department = initial?.department;
+    _loadDepartmentOptions();
+  }
+
+  Future<void> _loadDepartmentOptions() async {
+    final loader = widget.loadDepartments;
+    if (loader == null) return;
+    List<String> names;
+    try {
+      names = await loader();
+    } catch (_) {
+      names = const [];
+    }
+    if (!mounted) return;
+    final options = <String>[
+      for (final name in names)
+        if (name != kCommonDepartment) name,
+      kCommonDepartment,
+    ];
+    // 編集中の科目の学科が、削除された学科などで選択肢に無いときも、そのまま選べるようにする
+    final current = _department;
+    if (current != null && current.isNotEmpty && !options.contains(current)) {
+      options.insert(0, current);
+    }
+    setState(() => _departmentOptions = options);
   }
 
   @override
@@ -74,7 +108,9 @@ class _SubjectFormScreenState extends State<SubjectFormScreen> {
       name: _nameController.text.trim(),
       term: _term,
       grade: _grade,
-      department: _departmentController.text.trim(),
+      department: _departmentOptions != null
+          ? (_department ?? '')
+          : _departmentController.text.trim(),
       // 空欄なら「評価不可にはしない」
       absenceLimit: int.tryParse(_absenceLimitController.text.trim()),
     );
@@ -143,15 +179,34 @@ class _SubjectFormScreenState extends State<SubjectFormScreen> {
                 validator: (v) => _required(v, '科目名'),
               ),
               const SizedBox(height: 16),
-              TextFormField(
-                controller: _departmentController,
-                decoration: const InputDecoration(
-                  labelText: '学科名',
-                  border: OutlineInputBorder(),
+              if (widget.loadDepartments != null)
+                DropdownButtonFormField<String>(
+                  key: const ValueKey('subject_department'),
+                  value: _departmentOptions?.contains(_department) == true
+                      ? _department
+                      : null,
+                  decoration: InputDecoration(
+                    labelText: '学科名',
+                    helperText: '登録されている学科か「$kCommonDepartment」から選びます',
+                    border: const OutlineInputBorder(),
+                  ),
+                  items: [
+                    for (final name in _departmentOptions ?? const <String>[])
+                      DropdownMenuItem(value: name, child: Text(name)),
+                  ],
+                  onChanged: (value) => setState(() => _department = value),
+                  validator: (v) => _required(v, '学科名'),
+                )
+              else
+                TextFormField(
+                  controller: _departmentController,
+                  decoration: const InputDecoration(
+                    labelText: '学科名',
+                    border: OutlineInputBorder(),
+                  ),
+                  textInputAction: TextInputAction.done,
+                  validator: (v) => _required(v, '学科名'),
                 ),
-                textInputAction: TextInputAction.done,
-                validator: (v) => _required(v, '学科名'),
-              ),
               const SizedBox(height: 24),
               Text('学期', style: Theme.of(context).textTheme.labelLarge),
               const SizedBox(height: 8),

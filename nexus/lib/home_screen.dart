@@ -375,6 +375,11 @@ class _HomeScreenState extends State<HomeScreen> {
         return SubjectListScreen(
           repository: widget.subjectRepository,
           canManage: _isStaff,
+          // 科目の学科名は、存在する学科＋「共通」から選ぶ
+          loadDepartments: () async => [
+            for (final course in await widget.classRepository.courses())
+              course.name,
+          ],
         );
       case AppFeature.schoolClass:
         final user = widget.session?.currentUser;
@@ -422,6 +427,7 @@ class _HomeScreenState extends State<HomeScreen> {
             classRooms: widget.classRoomRepository,
             subjects: widget.subjectRepository,
             timetable: widget.timetableRepository,
+            classRepository: widget.classRepository,
             user: user,
             rules: _attendanceSettings.rules,
             fileService: widget.localFileService,

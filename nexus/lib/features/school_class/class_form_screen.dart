@@ -4,13 +4,12 @@ import 'package:flutter/services.dart';
 import '../auth/user.dart';
 import 'class_repository.dart';
 import 'course.dart';
-import 'course_dialog.dart';
 import 'school_class.dart';
 
 /// クラスの作成・編集フォーム。
 ///
 /// 入力項目は クラスID・年度・学科・学年・クラス名。
-/// 学科は登録済みの中から選び、足りなければその場で追加できる。
+/// 学科は、登録済みの学科と「学科混合」のプルダウンから選ぶ（その場での追加はできない）。
 /// 学年は選んだ学科の修業年限までしか選べない。
 ///
 /// [initial] を渡すと編集になり、クラスID・年度・学科は変えられず、名前と学年だけ変更できる。
@@ -48,6 +47,11 @@ class _ClassFormScreenState extends State<ClassFormScreen> {
   String? _courseId;
   int _grade = 1;
 
+  /// 「学科混合」のときだけ使う、複数選択した学年
+  Set<int> _mixedGrades = {1};
+
+  bool get _isMixed => _courseId == kMixedCourseId;
+
   /// 学科を追加した直後など、プログラム側で選択を変えたときにドロップダウンを作り直す番号
   int _courseFieldVersion = 0;
 
@@ -55,7 +59,19 @@ class _ClassFormScreenState extends State<ClassFormScreen> {
   String? _idError;
   String? _nameError;
 
-  Course? get _course => _courses.where((c) => c.id == _courseId).firstOrNull;
+  /// プルダウンに出す学科。登録済みの学科に、「学科混合」（まだ登録されていなければ仮のもの）を加える。
+  /// 「学科混合」の修業年限は、登録済みの学科の最大（最低4年）
+  List<Course> get _courseOptions {
+    if (_courses.any((c) => c.id == kMixedCourseId)) return _courses;
+    final years = _courses.fold<int>(4, (m, c) => c.years > m ? c.years : m);
+    return [
+      ..._courses,
+      Course(id: kMixedCourseId, name: kMixedCourseName, years: years),
+    ];
+  }
+
+  Course? get _course =>
+      _courseOptions.where((c) => c.id == _courseId).firstOrNull;
 
   bool get _isEdit => widget.initial != null;
 
@@ -69,6 +85,7 @@ class _ClassFormScreenState extends State<ClassFormScreen> {
       _nameController.text = initial.name;
       _courseId = initial.courseId;
       _grade = initial.grade;
+      _mixedGrades = initial.grades.toSet();
     }
     _loadCourses();
   }
@@ -103,14 +120,6 @@ class _ClassFormScreenState extends State<ClassFormScreen> {
     return grade > years ? years : grade;
   }
 
-  Future<void> _addCourse() async {
-    final course = await showCourseDialog(
-      context,
-      repository: widget.repository,
-    );
-    if (course != null && mounted) await _loadCourses(select: course.id);
-  }
-
   String? _required(String? value, String label) {
     if (value == null || value.trim().isEmpty) return '$labelを入力してください';
     return null;
@@ -134,7 +143,11 @@ class _ClassFormScreenState extends State<ClassFormScreen> {
       id: _idController.text.trim(),
       year: int.parse(_yearController.text.trim()),
       courseId: course.id,
-      grade: _grade,
+      // 学科混合は複数の学年を選べる。いちばん小さい学年を代表にして、残りを追加の学年にする
+      grade: _isMixed ? _mixedGrades.reduce((a, b) => a < b ? a : b) : _grade,
+      extraGrades: _isMixed
+          ? (_mixedGrades.toList()..sort()).skip(1).toList()
+          : const [],
       name: _nameController.text.trim(),
     );
 
@@ -145,6 +158,16 @@ class _ClassFormScreenState extends State<ClassFormScreen> {
     });
 
     try {
+      // 「学科混合」を初めて選んだときは、学科として登録してから使う
+      if (!_isEdit &&
+          course.id == kMixedCourseId &&
+          !_courses.any((c) => c.id == kMixedCourseId)) {
+        try {
+          await widget.repository.addCourse(course);
+        } on DuplicateCourseException {
+          // すでにある（別の画面で登録された）ならそのまま使う
+        }
+      }
       if (_isEdit) {
         await widget.repository.update(
           schoolClass,
@@ -269,13 +292,13 @@ class _ClassFormScreenState extends State<ClassFormScreen> {
           border: OutlineInputBorder(),
         ),
         items: [
-          for (final course in _courses)
+          for (final course in _courseOptions)
             DropdownMenuItem<String>(
               value: course.id,
               child: Text('${course.name}（${course.id}）'),
             ),
         ],
-        onChanged: _courses.isEmpty || _isEdit
+        onChanged: _isEdit
             ? null
             : (value) => setState(() {
                   _courseId = value;
@@ -283,22 +306,13 @@ class _ClassFormScreenState extends State<ClassFormScreen> {
                 }),
         validator: (value) => value == null ? '学科を選んでください' : null,
       ),
-      if (_courses.isEmpty)
+      if (_courses.where((c) => c.id != kMixedCourseId).isEmpty)
         Padding(
           padding: const EdgeInsets.only(top: 8),
           child: Text(
-            'まだ学科がありません。「学科を追加」から登録してください',
+            'まだ学科がありません。学科機能で学科を登録してください（「学科混合」は選べます）',
             style: theme.textTheme.bodySmall
                 ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-          ),
-        ),
-      if (!_isEdit)
-        Align(
-          alignment: Alignment.centerLeft,
-          child: TextButton.icon(
-            onPressed: _addCourse,
-            icon: const Icon(Icons.add),
-            label: const Text('学科を追加'),
           ),
         ),
     ];
@@ -315,6 +329,19 @@ class _ClassFormScreenState extends State<ClassFormScreen> {
           '学科を選ぶと学年を選べます',
           style: theme.textTheme.bodySmall
               ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+        )
+      else if (_isMixed)
+        // 学科混合だけは、学年を複数選べる（少なくとも1つは選んだままにする）
+        SegmentedButton<int>(
+          multiSelectionEnabled: true,
+          emptySelectionAllowed: false,
+          segments: [
+            for (var g = 1; g <= course.years; g++)
+              ButtonSegment<int>(value: g, label: Text('$g年')),
+          ],
+          selected: {for (final g in _mixedGrades) if (g <= course.years) g},
+          onSelectionChanged: (selection) =>
+              setState(() => _mixedGrades = selection),
         )
       else
         SegmentedButton<int>(

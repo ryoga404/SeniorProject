@@ -13,9 +13,13 @@ class SubjectListScreen extends StatefulWidget {
     super.key,
     required this.repository,
     this.canManage = true,
+    this.loadDepartments,
   });
 
   final SubjectRepository repository;
+
+  /// 科目の作成・編集で選べる学科名（存在する学科。「共通」は自動で加わる）を返す。省略すると自由入力
+  final Future<List<String>> Function()? loadDepartments;
 
   /// 科目の作成・編集・削除ができるか。学生は false（閲覧と検索だけ）
   final bool canManage;
@@ -67,7 +71,10 @@ class _SubjectListScreenState extends State<SubjectListScreen> {
   Future<void> _create() async {
     await Navigator.of(context).push<bool>(
       MaterialPageRoute(
-        builder: (_) => SubjectFormScreen(repository: widget.repository),
+        builder: (_) => SubjectFormScreen(
+          repository: widget.repository,
+          loadDepartments: widget.loadDepartments,
+        ),
       ),
     );
     if (!mounted) return;
@@ -81,6 +88,7 @@ class _SubjectListScreenState extends State<SubjectListScreen> {
           repository: widget.repository,
           subjectId: subject.id,
           canManage: widget.canManage,
+          loadDepartments: widget.loadDepartments,
         ),
       ),
     );

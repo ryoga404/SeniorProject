@@ -55,8 +55,10 @@ class SqfliteClassRepository implements ClassRepository {
       args.add(query.courseId);
     }
     if (query.grade != null) {
-      where.add('grade = ?');
+      // 複数学年のクラス（学科混合）は、追加の学年にも一致させる
+      where.add("(grade = ? OR (',' || extra_grades || ',') LIKE ?)");
       args.add(query.grade);
+      args.add('%,${query.grade},%');
     }
 
     final rows = await _db.query(
@@ -100,7 +102,7 @@ class SqfliteClassRepository implements ClassRepository {
         throw CourseNotFoundException(schoolClass.courseId);
       }
       final course = _courseFromRow(courseRows.first);
-      if (schoolClass.grade < 1 || schoolClass.grade > course.years) {
+      if (schoolClass.grades.any((g) => g < 1 || g > course.years)) {
         throw InvalidGradeException(course);
       }
 
@@ -132,6 +134,9 @@ class SqfliteClassRepository implements ClassRepository {
         'school_year': schoolClass.year,
         'course_id': schoolClass.courseId,
         'grade': schoolClass.grade,
+        'extra_grades': encodeExtraGrades(
+          schoolClass.extraGrades.where((g) => g != schoolClass.grade),
+        ),
         'name': schoolClass.name,
         'created_by': createdBy ?? schoolClass.createdBy,
       });
@@ -158,7 +163,7 @@ class SqfliteClassRepository implements ClassRepository {
       );
       if (courseRows.isNotEmpty) {
         final course = _courseFromRow(courseRows.first);
-        if (schoolClass.grade < 1 || schoolClass.grade > course.years) {
+        if (schoolClass.grades.any((g) => g < 1 || g > course.years)) {
           throw InvalidGradeException(course);
         }
       }
@@ -169,6 +174,8 @@ class SqfliteClassRepository implements ClassRepository {
         grade: schoolClass.grade,
         name: schoolClass.name,
         createdBy: current.createdBy,
+        extraGrades:
+            schoolClass.extraGrades.where((g) => g != schoolClass.grade).toList(),
       );
       final sameName = await txn.query(
         _classesTable,
@@ -188,7 +195,11 @@ class SqfliteClassRepository implements ClassRepository {
 
       await txn.update(
         _classesTable,
-        {'grade': edited.grade, 'name': edited.name},
+        {
+          'grade': edited.grade,
+          'extra_grades': encodeExtraGrades(edited.extraGrades),
+          'name': edited.name,
+        },
         where: 'class_id = ?',
         whereArgs: [edited.id],
       );
@@ -318,6 +329,7 @@ class SqfliteClassRepository implements ClassRepository {
       grade: row['grade']! as int,
       name: row['name']! as String,
       createdBy: row['created_by'] as String?,
+      extraGrades: decodeExtraGrades(row['extra_grades'] as String?),
     );
   }
 }

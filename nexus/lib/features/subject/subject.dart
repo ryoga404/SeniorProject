@@ -7,6 +7,9 @@ const int kCommonGrade = 0;
 /// 学年の表示名（共通は「共通」、それ以外は「◯年」）
 String subjectGradeLabel(int grade) => grade == kCommonGrade ? '共通' : '$grade年';
 
+/// 学科名が「共通」の科目は、どの学科でも使う科目を表す
+const String kCommonDepartment = '共通';
+
 /// 科目の「評価不可になる欠席日数」に設定できる上限
 const int kMaxSubjectAbsenceLimit = 99;
 

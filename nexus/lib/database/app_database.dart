@@ -55,7 +55,9 @@ class AppDatabase {
   ///     データは残す）と、クラスの投稿を特定の学生だけに公開する class_post_recipients を追加。
   ///     既存の投稿は対象なし（＝全員に公開）のまま
   /// 24: グループチャットのアイコン画像(chat_room_icons)を追加。既存データは残してテーブルを足すだけ
-  static const int version = 24;
+  /// 25: 授業科目(subjects)を追加。これまで科目はメモリ上だけで、再起動すると消えていた。既存データは残してテーブルを足すだけ
+  /// 26: classes に追加の学年(extra_grades。学科混合のクラスが複数の学年を持つため。カンマ区切り、無ければ空文字)を追加。既存データは残す
+  static const int version = 26;
   static const String fileName = 'nexus.db';
 
   /// users.role に保存できる値(`UserRole.dbValue` と同じ)。役割を足すときはここと `UserRole` を同時に変え、
@@ -443,6 +445,20 @@ CREATE TABLE grade_records (
     'CREATE INDEX idx_grades_student ON grade_records (student_id, subject_id, term)',
   ];
 
+  /// 授業科目（version 25 で追加。新規作成と 24 → 25 の移行で共用）。
+  /// term は Term の名前（firstHalf / secondHalf）、grade は 0 なら共通。absence_limit が NULL なら評価不可にしない
+  static const List<String> _subjectSchema = [
+    '''
+CREATE TABLE IF NOT EXISTS subjects (
+  subject_id    TEXT PRIMARY KEY,
+  name          TEXT NOT NULL,
+  term          TEXT NOT NULL,
+  grade         INTEGER NOT NULL,
+  department    TEXT NOT NULL DEFAULT '',
+  absence_limit INTEGER
+)''',
+  ];
+
   /// 時間割の行事（version 20 で追加。新規作成と 19 → 20 の移行で共用）。
   ///
   /// 遠足・健康診断など、何限かは決まっていないが「その日にある」こと。クラス × 日付に1件。
@@ -475,6 +491,7 @@ CREATE TABLE classes (
   grade       INTEGER NOT NULL CHECK (grade >= 1),
   name        TEXT NOT NULL,
   created_by  TEXT,
+  extra_grades TEXT NOT NULL DEFAULT '',
   UNIQUE (school_year, course_id, grade, name)
 )''',
     'CREATE INDEX idx_classes_course ON classes (course_id)',
@@ -493,6 +510,7 @@ CREATE TABLE timetable_entries (
 )''',
     'CREATE INDEX idx_timetable_entries_date ON timetable_entries (date)',
     ..._timetableEventSchema,
+    ..._subjectSchema,
     ..._roomSchema,
     ..._roomMembershipSchema,
     ..._userSchema,
@@ -536,6 +554,7 @@ CREATE TABLE timetable_entries (
     'attendance_records',
     'timetable_entries',
     'timetable_events',
+    'subjects',
     'classes',
     'courses',
   ];
@@ -752,6 +771,16 @@ CREATE TABLE class_post_replies (
     // version 18 未満からの場合は、上で最新の列構成（アイコンあり）で作っている
     if (oldVersion >= 18 && oldVersion < 24) {
       await db.execute(_chatRoomIconsSql);
+    }
+    if (oldVersion < 25) {
+      for (final statement in _subjectSchema) {
+        await db.execute(statement);
+      }
+    }
+    if (oldVersion >= 3 && oldVersion < 26) {
+      await db.execute(
+        "ALTER TABLE classes ADD COLUMN extra_grades TEXT NOT NULL DEFAULT ''",
+      );
     }
   }
 

@@ -1,6 +1,11 @@
 /// 修業年限の上限（入力チェック用の暫定値）
 const int kMaxCourseYears = 6;
 
+/// 「学科混合」のクラス（複数の学科の学生が混ざるクラス）に使う、決まった学科ID・学科名。
+/// クラス作成で選んだときに、学科として自動で登録される
+const String kMixedCourseId = 'MIXED';
+const String kMixedCourseName = '学科混合';
+
 /// 学科（ER図: 学科）
 class Course {
   const Course({required this.id, required this.name, required this.years});

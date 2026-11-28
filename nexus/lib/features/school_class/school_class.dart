@@ -8,6 +8,19 @@ int currentSchoolYear([DateTime? now]) {
   return date.month >= 4 ? date.year : date.year - 1;
 }
 
+/// 追加の学年（[SchoolClass.extraGrades]）を DB の文字列（カンマ区切り。無ければ空文字）にする
+String encodeExtraGrades(Iterable<int> grades) =>
+    (grades.toSet().toList()..sort()).join(',');
+
+/// [encodeExtraGrades] の逆。壊れた値は無視する
+List<int> decodeExtraGrades(String? value) {
+  if (value == null || value.trim().isEmpty) return const [];
+  return [
+    for (final part in value.split(','))
+      if (int.tryParse(part.trim()) case final grade?) grade,
+  ]..sort();
+}
+
 /// クラス（ER図: クラス）
 ///
 /// 在籍する学生との紐づけ（所属）は別エンティティのため、ここには含めない。
@@ -19,6 +32,7 @@ class SchoolClass {
     required this.grade,
     required this.name,
     this.createdBy,
+    this.extraGrades = const [],
   });
 
   /// クラスID
@@ -30,8 +44,17 @@ class SchoolClass {
   /// 学科ID
   final String courseId;
 
-  /// 学年
+  /// 学年。複数学年のクラス（学科混合）では、その中でいちばん小さい学年
   final int grade;
+
+  /// [grade] のほかに、このクラスに含まれる学年。学科混合のクラスだけが持つ（普通は空）
+  final List<int> extraGrades;
+
+  /// このクラスに含まれるすべての学年（小さい順）
+  List<int> get grades => ({grade, ...extraGrades}.toList()..sort());
+
+  /// 学年の表示（例: 「1年」「1・2年」）
+  String get gradesLabel => '${grades.join('・')}年';
 
   /// クラス名
   final String name;
@@ -48,11 +71,20 @@ class SchoolClass {
             other.courseId == courseId &&
             other.grade == grade &&
             other.name == name &&
-            other.createdBy == createdBy;
+            other.createdBy == createdBy &&
+            encodeExtraGrades(other.extraGrades) == encodeExtraGrades(extraGrades);
   }
 
   @override
-  int get hashCode => Object.hash(id, year, courseId, grade, name, createdBy);
+  int get hashCode => Object.hash(
+        id,
+        year,
+        courseId,
+        grade,
+        name,
+        createdBy,
+        encodeExtraGrades(extraGrades),
+      );
 
   @override
   String toString() =>
@@ -79,7 +111,7 @@ class ClassQuery {
   bool matches(SchoolClass schoolClass) {
     if (year != null && schoolClass.year != year) return false;
     if (courseId != null && schoolClass.courseId != courseId) return false;
-    if (grade != null && schoolClass.grade != grade) return false;
+    if (grade != null && !schoolClass.grades.contains(grade)) return false;
     return true;
   }
 }

@@ -11,10 +11,14 @@ class SubjectDetailScreen extends StatefulWidget {
     required this.repository,
     required this.subjectId,
     this.canManage = true,
+    this.loadDepartments,
   });
 
   final SubjectRepository repository;
   final String subjectId;
+
+  /// 編集フォームの学科名の選択肢（存在する学科）を返す。省略すると自由入力
+  final Future<List<String>> Function()? loadDepartments;
 
   /// 編集・削除ボタンを出すか。学生は false
   final bool canManage;
@@ -50,6 +54,7 @@ class _SubjectDetailScreenState extends State<SubjectDetailScreen> {
         builder: (_) => SubjectFormScreen(
           repository: widget.repository,
           initial: subject,
+          loadDepartments: widget.loadDepartments,
         ),
       ),
     );

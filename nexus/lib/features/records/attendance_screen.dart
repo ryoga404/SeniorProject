@@ -4,6 +4,8 @@ import '../auth/user.dart';
 import '../class_room/class_room.dart';
 import '../class_room/class_room_repository.dart';
 import '../class_room/local_file_service.dart';
+import '../school_class/class_repository.dart';
+import '../school_class/course.dart' show kMixedCourseId;
 import '../school_class/school_class.dart';
 import '../subject/subject.dart';
 import '../subject/subject_repository.dart';
@@ -27,7 +29,12 @@ class AttendanceManagementScreen extends StatefulWidget {
     required this.user,
     this.rules = const AttendanceRules(),
     this.fileService = const FilePickerLocalFileService(),
+    this.classRepository,
   });
+
+  /// 学科名を調べるための、クラス・学科の保存先。渡すと、クラスを選んだときの科目を
+  /// 「そのクラスの学年・学科の科目（学科が共通の科目を含む）」に絞る。省略すると学年だけで絞る
+  final ClassRepository? classRepository;
 
   /// 出席設定の換算ルール（遅刻・早退→欠課、欠課→欠席）。集計・評価不可の判定・PDFに使う
   final AttendanceRules rules;
@@ -54,6 +61,9 @@ class _AttendanceManagementScreenState
   String _term = kGradeTerms.first;
   List<SchoolClass> _classes = const [];
   List<Subject> _subjects = const [];
+
+  /// 学科ID→学科名（クラスの学科の科目を絞り込むため）
+  Map<String, String> _courseNames = const {};
   List<ClassMember> _students = const [];
   List<AttendanceRecord> _records = const [];
   SchoolClass? _class;
@@ -104,6 +114,13 @@ class _AttendanceManagementScreenState
       userId: widget.user.id,
       role: widget.user.role,
     );
+    final courseNames = <String, String>{};
+    final classRepository = widget.classRepository;
+    if (classRepository != null) {
+      for (final course in await classRepository.courses()) {
+        courseNames[course.id] = course.name;
+      }
+    }
     if (!mounted) return;
     final selected = _class != null && classes.any((c) => c.id == _class!.id)
         ? classes.firstWhere((c) => c.id == _class!.id)
@@ -111,17 +128,41 @@ class _AttendanceManagementScreenState
     setState(() {
       _classes = classes;
       _subjects = subjects;
+      _courseNames = courseNames;
       _records = records;
       _grades = grades;
       _class = selected;
-      _subjectId = _subjectId == null ||
-              _subjectId == 'HR' ||
-              subjects.any((s) => s.id == _subjectId)
-          ? _subjectId
-          : null;
       _loading = false;
     });
+    _keepSubjectIfAvailable();
     await _loadStudents();
+  }
+
+  /// 選んでいるクラスの学年・学科の科目（学科が共通の科目と、学年が共通の科目を含む）。
+  /// クラスが未選択なら、担当している科目すべて。HR は科目ではないので、ここには含めない
+  List<Subject> get _classSubjects {
+    final selected = _class;
+    if (selected == null) return _subjects;
+    // 学科混合のクラスは、学科では絞らない（学年だけで絞る）
+    final courseName = selected.courseId == kMixedCourseId
+        ? null
+        : _courseNames[selected.courseId];
+    return [
+      for (final s in _subjects)
+        if ((selected.grades.contains(s.grade) || s.grade == kCommonGrade) &&
+            (courseName == null ||
+                s.department == courseName ||
+                s.department == kCommonDepartment))
+          s,
+    ];
+  }
+
+  /// クラスを変えたとき、選んでいた科目がそのクラスの科目に無ければ選択を外す（HR はそのまま）
+  void _keepSubjectIfAvailable() {
+    final id = _subjectId;
+    if (id == null || id == 'HR') return;
+    if (_classSubjects.any((s) => s.id == id)) return;
+    setState(() => _subjectId = null);
   }
 
   Future<void> _loadStudents() async {
@@ -141,7 +182,7 @@ class _AttendanceManagementScreenState
   Subject? get _subject {
     final id = _subjectId;
     if (id == null || id == 'HR') return null;
-    for (final s in _subjects) {
+    for (final s in _classSubjects) {
       if (s.id == id) return s;
     }
     return null;
@@ -421,6 +462,7 @@ class _AttendanceManagementScreenState
               ],
               onChanged: (value) async {
                 setState(() => _class = value);
+                _keepSubjectIfAvailable();
                 await _loadStudents();
               },
             ),
@@ -429,7 +471,7 @@ class _AttendanceManagementScreenState
               hint: const Text('HR／科目'),
               items: [
                 const DropdownMenuItem(value: 'HR', child: Text('HR')),
-                for (final item in _subjects)
+                for (final item in _classSubjects)
                   DropdownMenuItem(
                     value: item.id,
                     child: Text('${item.name}（${item.id}）'),

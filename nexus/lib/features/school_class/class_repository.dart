@@ -210,7 +210,7 @@ class InMemoryClassRepository implements ClassRepository {
     }
     final course = _courses[schoolClass.courseId];
     if (course == null) throw CourseNotFoundException(schoolClass.courseId);
-    if (schoolClass.grade < 1 || schoolClass.grade > course.years) {
+    if (schoolClass.grades.any((g) => g < 1 || g > course.years)) {
       throw InvalidGradeException(course);
     }
     if (_classes.containsKey(schoolClass.id)) {
@@ -231,6 +231,8 @@ class InMemoryClassRepository implements ClassRepository {
       grade: schoolClass.grade,
       name: schoolClass.name,
       createdBy: createdBy ?? schoolClass.createdBy,
+      extraGrades:
+          schoolClass.extraGrades.where((g) => g != schoolClass.grade).toList(),
     );
   }
 
@@ -247,7 +249,7 @@ class InMemoryClassRepository implements ClassRepository {
     }
     final course = _courses[current.courseId];
     if (course != null &&
-        (schoolClass.grade < 1 || schoolClass.grade > course.years)) {
+        schoolClass.grades.any((g) => g < 1 || g > course.years)) {
       throw InvalidGradeException(course);
     }
     final edited = SchoolClass(
@@ -257,6 +259,8 @@ class InMemoryClassRepository implements ClassRepository {
       grade: schoolClass.grade,
       name: schoolClass.name,
       createdBy: current.createdBy,
+      extraGrades:
+          schoolClass.extraGrades.where((g) => g != schoolClass.grade).toList(),
     );
     final sameName = _classes.values.any(
       (other) =>
