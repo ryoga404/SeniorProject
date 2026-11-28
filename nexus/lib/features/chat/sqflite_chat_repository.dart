@@ -285,9 +285,16 @@ ORDER BY last_id DESC''', [userId]);
     required String senderId,
     required String body,
     ChatImage? image,
+    ChatFile? file,
   }) async {
+    if (image != null && file != null) {
+      throw const InvalidChatInputException('画像とファイルは同時に送れません');
+    }
     if (image != null) validateChatImage(image);
-    final text = validateChatBody(body, allowEmpty: image != null);
+    if (file != null) {
+      validateChatFile(name: file.name, size: file.bytes.length);
+    }
+    final text = validateChatBody(body, allowEmpty: image != null || file != null);
     final sentAt = _now();
     final id = await _db.transaction((txn) async {
       await _requireMember(txn, roomId, senderId);
@@ -297,7 +304,15 @@ ORDER BY last_id DESC''', [userId]);
         'body': text,
         'sent_at': sentAt.toIso8601String(),
         'has_image': image == null ? 0 : 1,
+        'file_name': file?.name,
+        'file_size': file?.bytes.length ?? 0,
       });
+      if (file != null) {
+        await txn.insert('chat_files', {
+          'message_id': id,
+          'file': file.bytes,
+        });
+      }
       if (image != null) {
         await txn.insert('chat_attachments', {
           'message_id': id,
@@ -322,6 +337,8 @@ ORDER BY last_id DESC''', [userId]);
       body: text,
       sentAt: sentAt,
       hasImage: image != null,
+      fileName: file?.name,
+      fileSize: file?.bytes.length ?? 0,
     );
   }
 
@@ -341,7 +358,10 @@ ORDER BY last_id DESC''', [userId]);
       );
       if (rows.isEmpty) throw const ChatEditNotAllowedException();
       final current = _fromRow(rows.first);
-      final text = validateChatBody(body, allowEmpty: current.hasImage);
+      final text = validateChatBody(
+        body,
+        allowEmpty: current.hasImage || current.hasFile,
+      );
       if (text == current.body) return current;
       await txn.update(
         'chat_messages',
@@ -394,6 +414,33 @@ ORDER BY last_id DESC''', [userId]);
         ? value
         : Uint8List.fromList((value! as List).cast<int>());
     return ChatImage(bytes: bytes, mime: rows.first['mime']! as String);
+  }
+
+  @override
+  Future<ChatFile?> file(int messageId, {required String userId}) async {
+    final owner = await _db.query(
+      'chat_messages',
+      columns: ['room_id', 'file_name'],
+      where: 'message_id = ?',
+      whereArgs: [messageId],
+      limit: 1,
+    );
+    if (owner.isEmpty) throw const ChatRoomAccessException();
+    await _requireMember(_db, owner.first['room_id']! as String, userId);
+    final name = owner.first['file_name'] as String?;
+    if (name == null) return null;
+    final rows = await _db.query(
+      'chat_files',
+      where: 'message_id = ?',
+      whereArgs: [messageId],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    final value = rows.first['file'];
+    final bytes = value is Uint8List
+        ? value
+        : Uint8List.fromList((value! as List).cast<int>());
+    return ChatFile(name: name, bytes: bytes);
   }
 
   @override
@@ -616,6 +663,8 @@ WHERE c.sender_id <> ? AND c.message_id > m.last_read_message_id''',
         body: row['body']! as String,
         sentAt: DateTime.parse(row['sent_at']! as String),
         hasImage: (row['has_image']! as int) == 1,
+        fileName: row['file_name'] as String?,
+        fileSize: (row['file_size'] as int?) ?? 0,
         editedAt: row['edited_at'] == null
             ? null
             : DateTime.parse(row['edited_at']! as String),

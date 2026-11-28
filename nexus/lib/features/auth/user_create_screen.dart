@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../class_room/local_file_service.dart';
 import 'auth_repository.dart';
 import 'kana_auto_fill.dart';
 import 'user.dart';
+import 'user_csv_import_view.dart';
 
 /// 画面をテストで探すためのキー
 const Key kNewUserLastNameKey = ValueKey('new_user_last_name');
@@ -23,6 +25,7 @@ const Key kNewUserEmailKey = ValueKey('new_user_email');
 const Key kNewUserPasswordKey = ValueKey('new_user_password');
 const Key kNewUserSubmitKey = ValueKey('new_user_submit');
 const Key kNewUserRoleKey = ValueKey('new_user_role');
+const Key kNewUserTabsKey = ValueKey('new_user_tabs');
 
 /// ユーザー作成画面。作れる役割は作る人の役割で決まる。
 ///
@@ -33,17 +36,25 @@ const Key kNewUserRoleKey = ValueKey('new_user_role');
 ///
 /// 作れる役割は [UserRole.creatableRoles] で決まり、作れない役割は選べない
 /// （保存先でも同じ制限をかけている）。作成に成功したら入力を空にして、続けて作れる。
+///
+/// 学生を作れる人（管理者・教員（上位・通常））には、上部のタブで「単一ユーザー」（1人ずつ作る）と
+/// 「CSV一括登録」（学生アカウントだけをCSVからまとめて作る）を出す。学生を作れない人は、
+/// タブを出さず1人ずつ作る画面だけを出す。
 class UserCreateScreen extends StatefulWidget {
   const UserCreateScreen({
     super.key,
     required this.repository,
     required this.creator,
+    this.fileService = const FilePickerLocalFileService(),
   });
 
   final AuthRepository repository;
 
   /// ユーザーを作る人（ログイン中のユーザー）
   final AppUser creator;
+
+  /// CSV一括登録で、ファイルを選ぶ・ひな形を保存する窓口（テストでは偽物に差し替える）
+  final LocalFileService fileService;
 
   @override
   State<UserCreateScreen> createState() => _UserCreateScreenState();
@@ -215,17 +226,54 @@ class _UserCreateScreenState extends State<UserCreateScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('ユーザーの作成')),
-      body: SafeArea(
-        child: _roles.isEmpty
-            ? const Center(
-                child: Padding(
-                  padding: EdgeInsets.all(24),
-                  child: Text('この役割ではユーザーを作成できません'),
+    if (_roles.isEmpty) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('ユーザーの作成')),
+        body: const SafeArea(
+          child: Center(
+            child: Padding(
+              padding: EdgeInsets.all(24),
+              child: Text('この役割ではユーザーを作成できません'),
+            ),
+          ),
+        ),
+      );
+    }
+    // 一括登録（CSV）は学生だけ。学生を作れない役割には、タブを出さず1人ずつの画面だけを出す
+    if (!_roles.contains(UserRole.student)) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('ユーザーの作成')),
+        body: SafeArea(child: _buildForm(context)),
+      );
+    }
+    return DefaultTabController(
+      length: 2,
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('ユーザーの作成'),
+          bottom: const TabBar(
+            key: kNewUserTabsKey,
+            tabs: [
+              Tab(text: '単一ユーザー'),
+              Tab(text: 'CSV一括登録（学生のみ）'),
+            ],
+          ),
+        ),
+        body: SafeArea(
+          child: TabBarView(
+            children: [
+              // タブを切り替えても、入力途中の内容を失わないようにする
+              _KeepAliveTab(child: _buildForm(context)),
+              _KeepAliveTab(
+                child: UserCsvImportView(
+                  repository: widget.repository,
+                  creator: widget.creator,
+                  fileService: widget.fileService,
                 ),
-              )
-            : _buildForm(context),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -555,5 +603,27 @@ class _UserCreateScreenState extends State<UserCreateScreen> {
         ),
       ),
     );
+  }
+}
+
+/// タブを切り替えても、中身（入力途中の内容など）を捨てないための入れ物
+class _KeepAliveTab extends StatefulWidget {
+  const _KeepAliveTab({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_KeepAliveTab> createState() => _KeepAliveTabState();
+}
+
+class _KeepAliveTabState extends State<_KeepAliveTab>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return widget.child;
   }
 }

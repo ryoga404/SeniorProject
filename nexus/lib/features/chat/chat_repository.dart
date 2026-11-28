@@ -63,12 +63,21 @@ abstract class ChatRepository {
   ///
   /// [image] を渡すと画像つきで送る（1メッセージ1枚。本文は空でもよい）。
   /// 画像が空・大きすぎる・対応していない形式なら [InvalidChatInputException]
+  ///
+  /// [file] を渡すと、画像以外のファイルつきで送る（1メッセージ1件。本文は空でもよい）。
+  /// 画像とファイルは同時には送れない。ファイルが空・大きすぎる（[kMaxChatFileBytes]）ときは
+  /// [InvalidChatInputException]
   Future<ChatMessage> send({
     required String roomId,
     required String senderId,
     required String body,
     ChatImage? image,
+    ChatFile? file,
   });
+
+  /// メッセージに添えられたファイル（画像以外）の中身。ファイルが無ければ null。
+  /// メッセージが無い・会話の参加者でなければ [ChatRoomAccessException]
+  Future<ChatFile?> file(int messageId, {required String userId});
 
   /// 自分が送ったメッセージの本文を書き換える。編集した時刻（[ChatMessage.editedAt]）が付く。
   /// 画像は差し替えられない（本文だけ）。
@@ -172,6 +181,9 @@ class InMemoryChatRepository implements ChatRepository {
 
   /// メッセージID → 添付画像
   final Map<int, ChatImage> _images = {};
+
+  /// メッセージID → 添付ファイル（画像以外）
+  final Map<int, ChatFile> _files = {};
 
   /// グループの会話ID → アイコン画像
   final Map<String, Uint8List> _groupIcons = {};
@@ -299,9 +311,16 @@ class InMemoryChatRepository implements ChatRepository {
     required String senderId,
     required String body,
     ChatImage? image,
+    ChatFile? file,
   }) async {
+    if (image != null && file != null) {
+      throw const InvalidChatInputException('画像とファイルは同時に送れません');
+    }
     if (image != null) validateChatImage(image);
-    final text = validateChatBody(body, allowEmpty: image != null);
+    if (file != null) {
+      validateChatFile(name: file.name, size: file.bytes.length);
+    }
+    final text = validateChatBody(body, allowEmpty: image != null || file != null);
     _requireMember(roomId, senderId);
     final message = ChatMessage(
       id: _nextId++,
@@ -310,9 +329,12 @@ class InMemoryChatRepository implements ChatRepository {
       body: text,
       sentAt: _now(),
       hasImage: image != null,
+      fileName: file?.name,
+      fileSize: file?.bytes.length ?? 0,
     );
     _messages.add(message);
     if (image != null) _images[message.id] = image;
+    if (file != null) _files[message.id] = file;
     _lastRead[_key(roomId, senderId)] = message.id;
     _signal.changed();
     return message;
@@ -329,7 +351,8 @@ class InMemoryChatRepository implements ChatRepository {
       throw const ChatEditNotAllowedException();
     }
     final current = _messages[index];
-    final text = validateChatBody(body, allowEmpty: current.hasImage);
+    final text =
+        validateChatBody(body, allowEmpty: current.hasImage || current.hasFile);
     if (text == current.body) return current;
     final updated = current.edited(body: text, at: _now());
     _messages[index] = updated;
@@ -359,6 +382,14 @@ class InMemoryChatRepository implements ChatRepository {
     if (index < 0) throw const ChatRoomAccessException();
     _requireMember(_messages[index].roomId, userId);
     return _images[messageId];
+  }
+
+  @override
+  Future<ChatFile?> file(int messageId, {required String userId}) async {
+    final index = _messages.indexWhere((m) => m.id == messageId);
+    if (index < 0) throw const ChatRoomAccessException();
+    _requireMember(_messages[index].roomId, userId);
+    return _files[messageId];
   }
 
   @override

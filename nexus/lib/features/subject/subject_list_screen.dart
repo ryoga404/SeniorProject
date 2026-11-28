@@ -177,9 +177,9 @@ class _SubjectListScreenState extends State<SubjectListScreen> {
                 selected: _query.grade == null,
                 onSelected: (_) => _updateQuery(_query.withGrade(null)),
               ),
-              for (var g = 1; g <= kMaxGrade; g++)
+              for (var g = kCommonGrade; g <= kMaxGrade; g++)
                 ChoiceChip(
-                  label: Text('$g年'),
+                  label: Text(subjectGradeLabel(g)),
                   selected: _query.grade == g,
                   onSelected: (_) => _updateQuery(_query.withGrade(g)),
                 ),
@@ -227,7 +227,7 @@ class _SubjectListScreenState extends State<SubjectListScreen> {
         return ListTile(
           title: Text(subject.name),
           subtitle: Text(
-            '${subject.department} ・ ${subject.grade}年 ・ ${subject.term.label}',
+            '${subject.department} ・ ${subjectGradeLabel(subject.grade)} ・ ${subject.term.label}',
           ),
           trailing: Text(subject.id),
           onTap: () => _openDetail(subject),

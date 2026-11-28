@@ -1,10 +1,16 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 
 import '../auth/user.dart';
 import '../school_class/school_class.dart';
 import 'class_room.dart';
 import 'class_room_repository.dart';
+import 'file_preview.dart';
 import 'local_file_service.dart';
+
+/// 一覧の右にプレビューを並べられる最小の幅。これより狭いときは、押すと全画面で開く
+const double kFilesSplitMinWidth = 720;
 
 /// アップロードボタンをテストで探すためのキー
 const Key kUploadButtonKey = ValueKey('class_room_upload_button');
@@ -49,6 +55,10 @@ class _ClassRoomFilesScreenState extends State<ClassRoomFilesScreen> {
   bool _busy = false;
   final _search = TextEditingController();
   ClassFileSort _sort = ClassFileSort.newest;
+
+  /// 右のビューで開いているファイルと、その中身（読み込み中は null）
+  ClassFile? _selected;
+  Future<Uint8List>? _selectedBytes;
 
   @override
   void initState() {
@@ -158,6 +168,94 @@ class _ClassRoomFilesScreenState extends State<ClassRoomFilesScreen> {
     }
   }
 
+  /// ファイルをその場で開く。広い画面では一覧の右のビュー、狭い画面では全画面で開く
+  void _open(ClassFile file, {required bool split}) {
+    final bytes = widget.repository.readFile(file.id);
+    if (split) {
+      setState(() {
+        _selected = file;
+        _selectedBytes = bytes;
+      });
+      return;
+    }
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => Scaffold(
+          appBar: AppBar(
+            title: Text(file.name),
+            actions: [
+              IconButton(
+                tooltip: 'ダウンロード',
+                icon: const Icon(Icons.download_outlined),
+                onPressed: () => _download(file),
+              ),
+            ],
+          ),
+          body: _previewBody(file, bytes),
+        ),
+      ),
+    );
+  }
+
+  /// 中身を読み込んでから [FilePreview] を出す
+  Widget _previewBody(ClassFile file, Future<Uint8List> bytes) {
+    return FutureBuilder<Uint8List>(
+      key: ValueKey('class_file_preview_${file.id}'),
+      future: bytes,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        if (snapshot.hasError || !snapshot.hasData) {
+          return const Center(child: Text('ファイルを開けませんでした'));
+        }
+        return FilePreview(
+          name: file.name,
+          bytes: snapshot.data!,
+          onDownload: () => _download(file),
+        );
+      },
+    );
+  }
+
+  /// 右のビュー（ファイル未選択のときは案内）
+  Widget _buildPreviewPane() {
+    final file = _selected;
+    final theme = Theme.of(context);
+    if (file == null) {
+      return const Center(child: Text('ファイルを選ぶと、ここで開きます'));
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  file.name,
+                  style: theme.textTheme.titleMedium,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              IconButton(
+                tooltip: '閉じる',
+                icon: const Icon(Icons.close),
+                onPressed: () => setState(() {
+                  _selected = null;
+                  _selectedBytes = null;
+                }),
+              ),
+            ],
+          ),
+        ),
+        const Divider(height: 1),
+        Expanded(child: _previewBody(file, _selectedBytes!)),
+      ],
+    );
+  }
+
   Future<void> _delete(ClassFile file) async {
     final ok = await showDialog<bool>(
       context: context,
@@ -185,6 +283,10 @@ class _ClassRoomFilesScreenState extends State<ClassRoomFilesScreen> {
       );
     } on ClassRoomException catch (e) {
       if (mounted) _showMessage(e.message);
+    }
+    if (_selected?.id == file.id) {
+      _selected = null;
+      _selectedBytes = null;
     }
     if (mounted) await _load();
   }
@@ -256,13 +358,31 @@ class _ClassRoomFilesScreenState extends State<ClassRoomFilesScreen> {
               ],
             ),
           ),
-          Expanded(child: _buildBody()),
+          Expanded(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final split = constraints.maxWidth >= kFilesSplitMinWidth;
+                if (!split) return _buildBody(split: false);
+                // 左に一覧、右にその場で開いたファイル
+                return Row(
+                  children: [
+                    SizedBox(
+                      width: (constraints.maxWidth * 0.4).clamp(320.0, 480.0).toDouble(),
+                      child: _buildBody(split: true),
+                    ),
+                    const VerticalDivider(width: 1),
+                    Expanded(child: _buildPreviewPane()),
+                  ],
+                );
+              },
+            ),
+          ),
         ],
       ),
     );
   }
 
-  Widget _buildBody() {
+  Widget _buildBody({required bool split}) {
     if (_loading) {
       return const Center(child: CircularProgressIndicator());
     }
@@ -294,13 +414,14 @@ class _ClassRoomFilesScreenState extends State<ClassRoomFilesScreen> {
       itemBuilder: (context, index) {
         final file = _files[index];
         return ListTile(
+          selected: split && _selected?.id == file.id,
           leading: Icon(_iconFor(file.name)),
           title: Text(file.name, maxLines: 2, overflow: TextOverflow.ellipsis),
           subtitle: Text(
             '${formatFileSize(file.size)} ・ ${file.uploader} ・ '
             '${formatClassRoomDateTime(file.uploadedAt)}',
           ),
-          onTap: _busy ? null : () => _download(file),
+          onTap: _busy ? null : () => _open(file, split: split),
           trailing: Row(
             mainAxisSize: MainAxisSize.min,
             children: [

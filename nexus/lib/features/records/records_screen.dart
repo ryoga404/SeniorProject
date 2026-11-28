@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../auth/user.dart';
 import '../subject/subject.dart';
 import '../subject/subject_repository.dart';
+import 'attendance_rules.dart';
 import 'records.dart';
 import 'records_repository.dart';
 
@@ -12,7 +13,11 @@ class AcademicRecordsScreen extends StatefulWidget {
     required this.repository,
     required this.user,
     this.subjects,
+    this.rules = const AttendanceRules(),
   });
+
+  /// 出席設定の換算ルール（遅刻・早退→欠課、欠課→欠席）。出席の集計と、評価不可の判定に使う
+  final AttendanceRules rules;
 
   final AcademicRecordsRepository repository;
   final AppUser user;
@@ -32,6 +37,9 @@ class _AcademicRecordsScreenState extends State<AcademicRecordsScreen>
 
   /// 科目ID→科目名（表示用）。見つからない科目はIDをそのまま出す
   Map<String, String> _subjectNames = const {};
+
+  /// 科目ID→科目（「評価不可になる欠席日数」の判定用）
+  Map<String, Subject> _subjectsById = const {};
   bool _loading = true;
   String? _error;
 
@@ -61,14 +69,17 @@ class _AcademicRecordsScreenState extends State<AcademicRecordsScreen>
       );
       final subjectRepository = widget.subjects;
       final names = <String, String>{};
+      final byId = <String, Subject>{};
       if (subjectRepository != null) {
         for (final subject in await subjectRepository.search(const SubjectQuery())) {
           names[subject.id] = subject.name;
+          byId[subject.id] = subject;
         }
       }
       if (!mounted) return;
       setState(() {
         _subjectNames = names;
+        _subjectsById = byId;
         _attendance = attendance;
         _grades = grades;
         _loading = false;
@@ -214,10 +225,10 @@ class _AcademicRecordsScreenState extends State<AcademicRecordsScreen>
   }
 
   Widget _attendanceView() {
-    final bySubject = <String, Map<AttendanceStatus, int>>{};
+    // 学生本人の画面では自分の記録だけなので、科目ごとに換算して数える
+    final bySubject = <String, List<AttendanceRecord>>{};
     for (final record in _attendance) {
-      final counts = bySubject.putIfAbsent(record.subjectId, () => {});
-      counts[record.status] = (counts[record.status] ?? 0) + 1;
+      bySubject.putIfAbsent(record.subjectId, () => []).add(record);
     }
     return Stack(
       children: [
@@ -230,14 +241,25 @@ class _AcademicRecordsScreenState extends State<AcademicRecordsScreen>
                 child: Text('自分の出席記録のみ表示しています'),
               ),
             for (final entry in bySubject.entries)
-              ListTile(
-                title: Text(_subjectLabel(entry.key)),
-                subtitle: Text(
-                  [
-                    for (final status in AttendanceStatus.values)
-                      '${status.label}: ${entry.value[status] ?? 0}回',
-                  ].join('　'),
-                ),
+              Builder(
+                builder: (context) {
+                  final tally = AttendanceTally.of(entry.value, widget.rules);
+                  final blocked =
+                      isEvaluationBlocked(_subjectsById[entry.key], tally);
+                  return ListTile(
+                    title: Text(_subjectLabel(entry.key)),
+                    subtitle: Text(attendanceTallyLabel(tally)),
+                    trailing: blocked
+                        ? Text(
+                            '評価不可',
+                            style: TextStyle(
+                              color: Theme.of(context).colorScheme.error,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          )
+                        : null,
+                  );
+                },
               ),
           ],
         ),

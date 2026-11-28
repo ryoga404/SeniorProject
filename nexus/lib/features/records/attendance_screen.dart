@@ -3,10 +3,14 @@ import 'package:flutter/material.dart';
 import '../auth/user.dart';
 import '../class_room/class_room.dart';
 import '../class_room/class_room_repository.dart';
+import '../class_room/local_file_service.dart';
 import '../school_class/school_class.dart';
 import '../subject/subject.dart';
 import '../subject/subject_repository.dart';
 import '../timetable/timetable_repository.dart';
+import 'attendance_pdf.dart';
+import 'attendance_rules.dart';
+import 'attendance_sheet.dart';
 import 'records.dart';
 import 'records_repository.dart';
 
@@ -21,7 +25,15 @@ class AttendanceManagementScreen extends StatefulWidget {
     required this.subjects,
     required this.timetable,
     required this.user,
+    this.rules = const AttendanceRules(),
+    this.fileService = const FilePickerLocalFileService(),
   });
+
+  /// 出席設定の換算ルール（遅刻・早退→欠課、欠課→欠席）。集計・評価不可の判定・PDFに使う
+  final AttendanceRules rules;
+
+  /// 出席簿のPDFを保存する端末側の窓口
+  final LocalFileService fileService;
 
   final AcademicRecordsRepository records;
   final ClassRoomRepository classRooms;
@@ -48,6 +60,9 @@ class _AttendanceManagementScreenState
   String? _subjectId;
   DateTime _date = DateTime.now();
   bool _loading = true;
+
+  /// 出席簿のPDFを作成・保存中（二重操作を防ぐ）
+  bool _exporting = false;
 
   static const _periods = ['HR', '1', '2', '3', '4', '5'];
 
@@ -121,6 +136,33 @@ class _AttendanceManagementScreenState
       ];
     });
   }
+
+  /// 選んでいる科目（HR・未選択なら null）
+  Subject? get _subject {
+    final id = _subjectId;
+    if (id == null || id == 'HR') return null;
+    for (final s in _subjects) {
+      if (s.id == id) return s;
+    }
+    return null;
+  }
+
+  /// [studentId] の、選択中の科目（未選択なら全科目）の出席の集計
+  AttendanceTally _tally(String studentId) {
+    final subjectId = _subjectId;
+    return AttendanceTally.of(
+      _records.where(
+        (r) =>
+            r.studentId == studentId &&
+            (subjectId == null || r.subjectId == subjectId),
+      ),
+      widget.rules,
+    );
+  }
+
+  /// 欠席が科目の「評価不可になる欠席日数」に達しているか（HR・未選択は false）
+  bool _isBlocked(String studentId) =>
+      isEvaluationBlocked(_subject, _tally(studentId));
 
   AttendanceRecord? _record(String studentId, String period) {
     final selected = _class;
@@ -248,6 +290,16 @@ class _AttendanceManagementScreenState
     final selected = _class;
     final subjectId = _subjectId;
     if (selected == null || subjectId == null || subjectId == 'HR') return;
+    if (_isBlocked(student.userId)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '${student.displayName} は欠席が${_subject?.absenceLimit}日に達したため、この科目は評価不可です',
+          ),
+        ),
+      );
+      return;
+    }
     final current = _grade(student.userId);
     final scoreController = TextEditingController(text: current?.score.toString() ?? '');
     final noteController = TextEditingController(text: current?.note ?? '');
@@ -483,12 +535,24 @@ class _AttendanceManagementScreenState
                 for (final student in _students)
                   ListTile(
                     title: Text(student.displayName),
-                    subtitle: Text(_grade(student.userId)?.note ?? ''),
-                    trailing: Text(
-                      _grade(student.userId) == null
-                          ? '未入力'
-                          : '${_grade(student.userId)!.score}点',
+                    subtitle: Text(
+                      _isBlocked(student.userId)
+                          ? '換算欠席${formatAbsenceDays(_tally(student.userId).convertedAbsences)}日（${_subject?.absenceLimit}日で評価不可）'
+                          : (_grade(student.userId)?.note ?? ''),
                     ),
+                    trailing: _isBlocked(student.userId)
+                        ? Text(
+                            '評価不可',
+                            style: TextStyle(
+                              color: Theme.of(context).colorScheme.error,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          )
+                        : Text(
+                            _grade(student.userId) == null
+                                ? '未入力'
+                                : '${_grade(student.userId)!.score}点',
+                          ),
                     onTap: () => _editGrade(student),
                   ),
               ],
@@ -498,29 +562,113 @@ class _AttendanceManagementScreenState
     );
   }
 
-  Widget _summary() {
+  /// 選択中のクラス・科目の出席簿をPDFにして保存する。
+  /// 所属学生が縦、開講日が横、いちばん右に各合計を出す
+  Future<void> _exportPdf() async {
+    final selected = _class;
     final subjectId = _subjectId;
-    final counts = <String, Map<AttendanceStatus, int>>{};
-    for (final record in _records) {
-      if (subjectId != null && record.subjectId != subjectId) continue;
-      final map = counts.putIfAbsent(record.studentId, () => {});
-      map[record.status] = (map[record.status] ?? 0) + 1;
+    if (selected == null || subjectId == null) {
+      _snack('クラスと科目（またはHR）を選択してください');
+      return;
     }
+    if (_exporting) return;
+    setState(() => _exporting = true);
+    try {
+      final subjectName = subjectId == 'HR' ? 'HR' : (_subject?.name ?? subjectId);
+      // 開講日は、時間割に入っているその科目の授業の日（HRは時間割に無いので、出欠が記録された日）
+      final scheduled = subjectId == 'HR'
+          ? const <DateTime>[]
+          : [
+              for (final e in await widget.timetable.findAll())
+                if (e.classId == selected.id && e.subjectId == subjectId) e.date,
+            ];
+      final sheet = buildAttendanceSheet(
+        title: '${selected.name} ・ $subjectName',
+        classId: selected.id,
+        subjectId: subjectId,
+        students: [
+          for (final s in _students)
+            AttendanceSheetStudent(id: s.userId, name: s.displayName),
+        ],
+        records: _records,
+        scheduledDates: scheduled,
+        rules: widget.rules,
+      );
+      final AttendancePdfFonts fonts;
+      try {
+        fonts = await AttendancePdfFonts.load();
+      } catch (_) {
+        _snack('日本語フォントを取得できませんでした。インターネットに接続して、もう一度お試しください');
+        return;
+      }
+      final bytes = await buildAttendancePdf(sheet, fonts: fonts);
+      final saved = await widget.fileService.saveFile(
+        attendancePdfFileName(selected.name, subjectName),
+        bytes,
+      );
+      if (saved) _snack('出席簿をPDFとして保存しました');
+    } catch (_) {
+      _snack('PDFを作成できませんでした');
+    } finally {
+      if (mounted) setState(() => _exporting = false);
+    }
+  }
+
+  void _snack(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Widget _summary() {
+    final scheme = Theme.of(context).colorScheme;
     return Column(
       children: [
         _controls(),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '換算欠席は出席設定で換算した日数で、小数も出ます（遅刻・早退${widget.rules.lateEarlyPerShortage}回で1欠課、'
+                  '欠課${widget.rules.shortagePerAbsence}回で1欠席。公欠は数えません）',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
+              const SizedBox(width: 8),
+              OutlinedButton.icon(
+                key: const ValueKey('attendance_pdf_button'),
+                onPressed: _exporting ? null : _exportPdf,
+                icon: _exporting
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.picture_as_pdf_outlined),
+                label: const Text('出席簿をPDFに'),
+              ),
+            ],
+          ),
+        ),
         Expanded(
           child: ListView(
             children: [
               for (final student in _students)
                 ListTile(
                   title: Text(student.displayName),
-                  subtitle: Text(
-                    [
-                      for (final status in AttendanceStatus.values)
-                        '${status.label}: ${counts[student.userId]?[status] ?? 0}回',
-                    ].join('　'),
-                  ),
+                  subtitle: Text(attendanceTallyLabel(_tally(student.userId))),
+                  trailing: _isBlocked(student.userId)
+                      ? Text(
+                          '評価不可',
+                          style: TextStyle(
+                            color: scheme.error,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        )
+                      : null,
                 ),
             ],
           ),

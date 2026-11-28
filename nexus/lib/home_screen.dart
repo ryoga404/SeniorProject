@@ -13,6 +13,7 @@ import 'features/application/application_repository.dart';
 import 'features/application/application_screen.dart';
 import 'features/records/records_repository.dart';
 import 'features/records/records_screen.dart';
+import 'features/records/attendance_rules.dart';
 import 'features/records/attendance_screen.dart';
 import 'features/class_room/class_room.dart';
 import 'features/class_room/class_room_repository.dart';
@@ -30,6 +31,7 @@ import 'features/school_class/class_repository.dart';
 import 'features/school_class/course_list_screen.dart';
 import 'features/school_class/school_class.dart';
 import 'features/settings/app_feature.dart';
+import 'features/settings/attendance_settings.dart';
 import 'features/settings/feature_settings.dart';
 import 'features/settings/settings_screen.dart';
 import 'features/shell/app_sidebar.dart';
@@ -70,6 +72,7 @@ class HomeScreen extends StatefulWidget {
     this.canEditTimetable = true,
     this.timetableViewer = const TimetableViewer.everyone(),
     this.featureSettings,
+    this.attendanceSettings,
     this.session,
     this.notificationCenter,
     this.timetableNotifier,
@@ -101,6 +104,10 @@ class HomeScreen extends StatefulWidget {
   /// 機能の有効／無効。省略するとすべて有効で始まる
   final FeatureSettings? featureSettings;
 
+  /// 出席設定（遅刻・早退→欠課、欠課→欠席の換算ルール）。管理者の設定画面の「出席設定」タブで変え、
+  /// 出席管理・出席・成績の集計と評価不可の判定に使う。省略するとメモリ上の既定値で始める
+  final AttendanceSettings? attendanceSettings;
+
   /// ログイン状態。省略するとログインなしで動く（ユーザー作成・ログアウトの項目も出ない）
   final AuthSession? session;
 
@@ -125,6 +132,12 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   late final FeatureSettings _settings;
   late final bool _ownsSettings;
+
+  /// 出席設定。渡されていないときだけ、ここで作って捨てる
+  AttendanceSettings? _ownedAttendanceSettings;
+  AttendanceSettings get _attendanceSettings =>
+      widget.attendanceSettings ??
+      (_ownedAttendanceSettings ??= AttendanceSettings());
 
   /// 今日の授業（時限順）。読み込み中は null
   final ValueNotifier<List<TimetableEntry>?> _today = ValueNotifier(null);
@@ -159,6 +172,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void dispose() {
     if (_ownsSettings) _settings.dispose();
+    _ownedAttendanceSettings?.dispose();
     _today.dispose();
     _todayEvents.dispose();
     _boardRefresh.dispose();
@@ -409,12 +423,15 @@ class _HomeScreenState extends State<HomeScreen> {
             subjects: widget.subjectRepository,
             timetable: widget.timetableRepository,
             user: user,
+            rules: _attendanceSettings.rules,
+            fileService: widget.localFileService,
           );
         }
         return AcademicRecordsScreen(
           repository: repository,
           user: user,
           subjects: widget.subjectRepository,
+          rules: _attendanceSettings.rules,
         );
     }
   }
@@ -459,7 +476,18 @@ class _HomeScreenState extends State<HomeScreen> {
   void _openFeature(AppFeature feature) =>
       _push(_screenFor(feature), current: feature);
 
-  void _openSettings() => _push(SettingsScreen(settings: _settings));
+  /// 設定画面。管理者には上部のタブで「機能追加」と「出席設定」を出す（未ログインの開発用も同じ）。
+  /// 管理者以外は、出席設定を渡さないので「機能追加」だけになる
+  void _openSettings() {
+    final user = widget.session?.currentUser;
+    final isAdmin = user == null || user.role.isAdmin;
+    _push(
+      SettingsScreen(
+        settings: _settings,
+        attendanceSettings: isAdmin ? _attendanceSettings : null,
+      ),
+    );
+  }
 
   /// 通知一覧を開く。チャットの通知をタップすると、その会話を開く
   void _openNotifications() {

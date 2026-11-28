@@ -1,0 +1,131 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+import 'package:printing/printing.dart';
+
+/// ファイルをその場で開いて見せるときの種類
+enum FilePreviewKind { image, pdf, text, unsupported }
+
+/// テキストとして開く拡張子
+const Set<String> kTextPreviewExtensions = {
+  'txt',
+  'md',
+  'csv',
+  'tsv',
+  'json',
+  'xml',
+  'log',
+  'html',
+  'css',
+  'js',
+  'dart',
+  'py',
+  'java',
+  'c',
+  'cpp',
+  'h',
+  'yaml',
+  'yml',
+  'sql',
+};
+
+const Set<String> kImagePreviewExtensions = {
+  'png',
+  'jpg',
+  'jpeg',
+  'gif',
+  'webp',
+  'bmp',
+};
+
+/// テキストの先頭だけを見せる上限（これを超える分は切る）
+const int kMaxTextPreviewBytes = 512 * 1024;
+
+/// ファイル名の拡張子から、その場で開ける種類を決める
+FilePreviewKind previewKindOf(String name) {
+  final dot = name.lastIndexOf('.');
+  final ext = dot < 0 ? '' : name.substring(dot + 1).toLowerCase();
+  if (kImagePreviewExtensions.contains(ext)) return FilePreviewKind.image;
+  if (ext == 'pdf') return FilePreviewKind.pdf;
+  if (kTextPreviewExtensions.contains(ext)) return FilePreviewKind.text;
+  return FilePreviewKind.unsupported;
+}
+
+/// ファイルの中身をその場で表示する部品（画像・PDF・テキスト）。
+/// 開けない種類のときは、その旨と [onDownload]（あれば）のボタンを出す
+class FilePreview extends StatelessWidget {
+  const FilePreview({
+    super.key,
+    required this.name,
+    required this.bytes,
+    this.onDownload,
+  });
+
+  final String name;
+  final Uint8List bytes;
+  final VoidCallback? onDownload;
+
+  @override
+  Widget build(BuildContext context) {
+    switch (previewKindOf(name)) {
+      case FilePreviewKind.image:
+        return InteractiveViewer(
+          child: Center(
+            child: Image.memory(
+              bytes,
+              fit: BoxFit.contain,
+              errorBuilder: (_, __, ___) => _message(context, '画像を表示できません'),
+            ),
+          ),
+        );
+      case FilePreviewKind.pdf:
+        return PdfPreview(
+          build: (_) async => bytes,
+          canChangeOrientation: false,
+          canChangePageFormat: false,
+          canDebug: false,
+          allowPrinting: false,
+          allowSharing: false,
+          pdfFileName: name,
+        );
+      case FilePreviewKind.text:
+        final clipped = bytes.length > kMaxTextPreviewBytes;
+        final text = utf8.decode(
+          clipped ? bytes.sublist(0, kMaxTextPreviewBytes) : bytes,
+          allowMalformed: true,
+        );
+        return SingleChildScrollView(
+          padding: const EdgeInsets.all(16),
+          child: SelectableText(
+            clipped ? '$text\n…（以降は省略しました）' : text,
+            style: const TextStyle(fontFamily: 'monospace'),
+          ),
+        );
+      case FilePreviewKind.unsupported:
+        return _message(
+          context,
+          'この種類のファイルはここでは開けません',
+          action: onDownload == null
+              ? null
+              : FilledButton.tonalIcon(
+                  onPressed: onDownload,
+                  icon: const Icon(Icons.download_outlined),
+                  label: const Text('ダウンロード'),
+                ),
+        );
+    }
+  }
+
+  Widget _message(BuildContext context, String text, {Widget? action}) {
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(text),
+          if (action != null) ...[const SizedBox(height: 12), action],
+        ],
+      ),
+    );
+  }
+}

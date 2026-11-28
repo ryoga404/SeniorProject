@@ -127,7 +127,14 @@ class _SubjectDetailScreenState extends State<SubjectDetailScreen> {
                     _InfoRow(label: '科目名', value: subject.name),
                     _InfoRow(label: '学科名', value: subject.department),
                     _InfoRow(label: '学期', value: subject.term.label),
-                    _InfoRow(label: '学年', value: '${subject.grade}年'),
+                    _InfoRow(
+                        label: '学年', value: subjectGradeLabel(subject.grade)),
+                    _InfoRow(
+                      label: '評価不可',
+                      value: subject.absenceLimit == null
+                          ? '設定なし'
+                          : '欠席${subject.absenceLimit}日で評価不可',
+                    ),
                   ],
                 ),
     );

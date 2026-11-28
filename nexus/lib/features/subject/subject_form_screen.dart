@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'subject.dart';
 import 'subject_repository.dart';
@@ -26,6 +27,7 @@ class _SubjectFormScreenState extends State<SubjectFormScreen> {
   late final TextEditingController _idController;
   late final TextEditingController _nameController;
   late final TextEditingController _departmentController;
+  late final TextEditingController _absenceLimitController;
   late Term _term;
   late int _grade;
 
@@ -42,6 +44,9 @@ class _SubjectFormScreenState extends State<SubjectFormScreen> {
     _nameController = TextEditingController(text: initial?.name ?? '');
     _departmentController =
         TextEditingController(text: initial?.department ?? '');
+    _absenceLimitController = TextEditingController(
+      text: initial?.absenceLimit?.toString() ?? '',
+    );
     _term = initial?.term ?? Term.firstHalf;
     _grade = initial?.grade ?? 1;
   }
@@ -51,6 +56,7 @@ class _SubjectFormScreenState extends State<SubjectFormScreen> {
     _idController.dispose();
     _nameController.dispose();
     _departmentController.dispose();
+    _absenceLimitController.dispose();
     super.dispose();
   }
 
@@ -69,6 +75,8 @@ class _SubjectFormScreenState extends State<SubjectFormScreen> {
       term: _term,
       grade: _grade,
       department: _departmentController.text.trim(),
+      // 空欄なら「評価不可にはしない」
+      absenceLimit: int.tryParse(_absenceLimitController.text.trim()),
     );
 
     setState(() {
@@ -161,12 +169,44 @@ class _SubjectFormScreenState extends State<SubjectFormScreen> {
               const SizedBox(height: 8),
               SegmentedButton<int>(
                 segments: [
+                  // 「共通」はどの学年の時間割にも使える科目
+                  ButtonSegment<int>(
+                    value: kCommonGrade,
+                    label: Text(subjectGradeLabel(kCommonGrade)),
+                  ),
                   for (var g = 1; g <= kMaxGrade; g++)
-                    ButtonSegment<int>(value: g, label: Text('$g年')),
+                    ButtonSegment<int>(value: g, label: Text(subjectGradeLabel(g))),
                 ],
                 selected: {_grade},
                 onSelectionChanged: (selection) =>
                     setState(() => _grade = selection.first),
+              ),
+              const SizedBox(height: 24),
+              TextFormField(
+                key: const ValueKey('subject_absence_limit'),
+                controller: _absenceLimitController,
+                keyboardType: TextInputType.number,
+                inputFormatters: [
+                  FilteringTextInputFormatter.digitsOnly,
+                  LengthLimitingTextInputFormatter(2),
+                ],
+                decoration: const InputDecoration(
+                  labelText: '評価不可になる欠席日数（任意）',
+                  helperText: '欠席がこの日数に達した学生は、この科目の評価を不可にします。'
+                      '空欄なら評価不可にはしません。公欠は欠席に数えません',
+                  helperMaxLines: 3,
+                  suffixText: '日',
+                  border: OutlineInputBorder(),
+                ),
+                validator: (v) {
+                  final text = (v ?? '').trim();
+                  if (text.isEmpty) return null;
+                  final n = int.tryParse(text);
+                  if (n == null || n < 1 || n > kMaxSubjectAbsenceLimit) {
+                    return '1〜$kMaxSubjectAbsenceLimitの整数で入力してください';
+                  }
+                  return null;
+                },
               ),
               const SizedBox(height: 32),
               FilledButton(

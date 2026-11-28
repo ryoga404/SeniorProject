@@ -10,6 +10,9 @@ const int kChatPreviewLength = 60;
 /// チャットに添付できる画像の大きさの上限（5MB）
 const int kMaxChatImageBytes = 5 * 1024 * 1024;
 
+/// チャットに添付できるファイル（画像以外）の大きさの上限（20MB）
+const int kMaxChatFileBytes = 20 * 1024 * 1024;
+
 /// 添付できる画像の種類（MIME タイプ）
 const List<String> kChatImageMimeTypes = [
   'image/png',
@@ -152,11 +155,44 @@ String chatPreview(String body) {
       : oneLine;
 }
 
-/// メッセージ1件の要約。画像つきなら先頭に「[画像]」を付ける（画像だけなら「[画像]」のみ）
+/// メッセージ1件の要約。画像つきなら先頭に「[画像]」、ファイルつきなら「[ファイル] 名前」を付ける
+/// （添付だけなら、その印のみ）
 String chatMessagePreview(ChatMessage message) {
   final text = chatPreview(message.body);
-  if (!message.hasImage) return text;
-  return text.isEmpty ? '[画像]' : '[画像] $text';
+  final mark = message.hasFile
+      ? '[ファイル] ${message.fileName}'
+      : (message.hasImage ? '[画像]' : '');
+  if (mark.isEmpty) return text;
+  return text.isEmpty ? mark : '$mark $text';
+}
+
+// ---------------------------------------------------------------------------
+// 画像以外のファイル
+// ---------------------------------------------------------------------------
+
+/// チャットに添付する画像以外のファイル（名前と中身）
+class ChatFile {
+  const ChatFile({required this.name, required this.bytes});
+
+  /// ファイル名（フォルダを含まない）
+  final String name;
+  final Uint8List bytes;
+}
+
+/// 保存・送信する前のファイルのチェック。空・大きすぎる・名前が無いときは [InvalidChatInputException]。
+/// 画面を通らない経路でも守るため、リポジトリが呼ぶ
+void validateChatFile({required String name, required int size}) {
+  if (name.trim().isEmpty) {
+    throw const InvalidChatInputException('ファイル名がありません');
+  }
+  if (size <= 0) {
+    throw const InvalidChatInputException('ファイルが空です');
+  }
+  if (size > kMaxChatFileBytes) {
+    throw InvalidChatInputException(
+      'ファイルが大きすぎます（${kMaxChatFileBytes ~/ (1024 * 1024)}MB以内にしてください）',
+    );
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -367,6 +403,8 @@ class ChatMessage {
     required this.sentAt,
     this.hasImage = false,
     this.editedAt,
+    this.fileName,
+    this.fileSize = 0,
   });
 
   /// メッセージID。連番なので、新しいものほど大きい
@@ -387,6 +425,15 @@ class ChatMessage {
 
   bool get isEdited => editedAt != null;
 
+  /// 画像以外のファイルの名前。ファイルが無ければ null（中身は表示・保存するときに別に読む）
+  final String? fileName;
+
+  /// ファイルのサイズ（バイト）。ファイルが無ければ 0
+  final int fileSize;
+
+  /// 画像以外のファイルが添えられているか
+  bool get hasFile => fileName != null;
+
   /// 本文と編集時刻を差し替えたもの
   ChatMessage edited({required String body, required DateTime at}) =>
       ChatMessage(
@@ -397,6 +444,8 @@ class ChatMessage {
         sentAt: sentAt,
         hasImage: hasImage,
         editedAt: at,
+        fileName: fileName,
+        fileSize: fileSize,
       );
 
   @override
@@ -409,11 +458,22 @@ class ChatMessage {
           other.body == body &&
           other.sentAt == sentAt &&
           other.hasImage == hasImage &&
-          other.editedAt == editedAt;
+          other.editedAt == editedAt &&
+          other.fileName == fileName &&
+          other.fileSize == fileSize;
 
   @override
-  int get hashCode =>
-      Object.hash(id, roomId, senderId, body, sentAt, hasImage, editedAt);
+  int get hashCode => Object.hash(
+        id,
+        roomId,
+        senderId,
+        body,
+        sentAt,
+        hasImage,
+        editedAt,
+        fileName,
+        fileSize,
+      );
 }
 
 /// 会話の種類

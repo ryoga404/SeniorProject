@@ -32,6 +32,7 @@ import 'features/notification/system_notifier.dart';
 import 'features/notification/timetable_change_notifier.dart';
 import 'features/school_class/class_repository.dart';
 import 'features/school_class/sqflite_class_repository.dart';
+import 'features/settings/attendance_settings.dart';
 import 'features/settings/feature_settings.dart';
 import 'features/records/records_repository.dart';
 import 'features/subject/subject_repository.dart';
@@ -103,9 +104,12 @@ Future<void> main() async {
 
   // 機能の有効／無効は端末に保存されているものを復元する
   final featureSettingsFuture = FeatureSettings.load();
+  // 出席設定（遅刻・早退→欠課、欠課→欠席の換算）も端末に保存されているものを復元する
+  final attendanceSettingsFuture = AttendanceSettings.load();
   // クラス・学科・時間割は端末内のSQLite（sqflite）に保存する
   final databaseFuture = AppDatabase.open();
   final featureSettings = await featureSettingsFuture;
+  final attendanceSettings = await attendanceSettingsFuture;
   final database = await databaseFuture;
   final classRepository = SqfliteClassRepository(database);
 
@@ -159,6 +163,7 @@ Future<void> main() async {
     NexusApp(
       session: session,
       featureSettings: featureSettings,
+      attendanceSettings: attendanceSettings,
       classRepository: classRepository,
       classRoomRepository: configuredClassRoomRepository,
       notificationRepository: notificationRepository,
@@ -198,6 +203,7 @@ class NexusApp extends StatelessWidget {
     bool canEditTimetable = true,
     TimetableViewer timetableViewer = const TimetableViewer.everyone(),
     FeatureSettings? featureSettings,
+    AttendanceSettings? attendanceSettings,
     AuthSession? session,
     NotificationRepository? notificationRepository,
     NotificationCenter? notificationCenter,
@@ -228,6 +234,7 @@ class NexusApp extends StatelessWidget {
       canEditTimetable: canEditTimetable,
       timetableViewer: timetableViewer,
       featureSettings: featureSettings,
+      attendanceSettings: attendanceSettings,
       session: session,
       notificationCenter: notificationCenter,
       chatCenter: chatCenter,
@@ -260,6 +267,7 @@ class NexusApp extends StatelessWidget {
     required this.canEditTimetable,
     required this.timetableViewer,
     required this.featureSettings,
+    required this.attendanceSettings,
     required this.session,
     required this.notificationCenter,
     required this.chatCenter,
@@ -294,6 +302,9 @@ class NexusApp extends StatelessWidget {
   /// 機能の有効／無効。省略するとメモリ上のみ（保存しない）で全機能が有効。
   final FeatureSettings? featureSettings;
 
+  /// 出席設定（換算ルール）。省略するとメモリ上の既定値で動く。管理者の設定画面で変えられる。
+  final AttendanceSettings? attendanceSettings;
+
   /// ログイン状態。渡すとログイン画面から始まる。省略するとログインなしでホームを開く。
   final AuthSession? session;
 
@@ -323,6 +334,7 @@ class NexusApp extends StatelessWidget {
       canEditTimetable: canEditTimetable,
       timetableViewer: timetableViewer,
       featureSettings: featureSettings,
+      attendanceSettings: attendanceSettings,
       session: session,
       notificationCenter: notificationCenter,
       chatCenter: chatCenter,

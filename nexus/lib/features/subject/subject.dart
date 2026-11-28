@@ -1,6 +1,15 @@
 /// 最大学年。仕様書に記載がないため暫定値。
 const int kMaxGrade = 4;
 
+/// 「共通」科目の学年の値。1〜[kMaxGrade] 年のどの学年でも使う科目（学年に属さない）を表す
+const int kCommonGrade = 0;
+
+/// 学年の表示名（共通は「共通」、それ以外は「◯年」）
+String subjectGradeLabel(int grade) => grade == kCommonGrade ? '共通' : '$grade年';
+
+/// 科目の「評価不可になる欠席日数」に設定できる上限
+const int kMaxSubjectAbsenceLimit = 99;
+
 /// 開講学期（ER図: Term = 前期/後期）
 enum Term {
   firstHalf('前期'),
@@ -22,6 +31,7 @@ class Subject {
     required this.term,
     required this.grade,
     required this.department,
+    this.absenceLimit,
   });
 
   /// 科目ID（SubjectID）
@@ -33,18 +43,28 @@ class Subject {
   /// 前期/後期
   final Term term;
 
-  /// 学年
+  /// 学年（1〜[kMaxGrade]、または共通の [kCommonGrade]）
   final int grade;
 
   /// 学科名
   final String department;
 
+  /// 欠席がこの日数に達したら、この科目の評価を不可にする。null なら評価不可にはしない。
+  /// 科目を作成した教員が科目の編集画面で設定する。
+  /// 欠席は出席設定の換算（遅刻・早退→欠課→欠席）を含めた日数で、公欠は数えない
+  final int? absenceLimit;
+
+  bool get isCommon => grade == kCommonGrade;
+
   /// 科目IDは変更できないため、IDを除く項目のみコピー可能。
+  /// [absenceLimit] を null に戻す（評価不可にしない）ときは [clearAbsenceLimit] を true にする。
   Subject copyWith({
     String? name,
     Term? term,
     int? grade,
     String? department,
+    int? absenceLimit,
+    bool clearAbsenceLimit = false,
   }) {
     return Subject(
       id: id,
@@ -52,6 +72,7 @@ class Subject {
       term: term ?? this.term,
       grade: grade ?? this.grade,
       department: department ?? this.department,
+      absenceLimit: clearAbsenceLimit ? null : (absenceLimit ?? this.absenceLimit),
     );
   }
 
@@ -63,15 +84,17 @@ class Subject {
             other.name == name &&
             other.term == term &&
             other.grade == grade &&
-            other.department == department;
+            other.department == department &&
+            other.absenceLimit == absenceLimit;
   }
 
   @override
-  int get hashCode => Object.hash(id, name, term, grade, department);
+  int get hashCode =>
+      Object.hash(id, name, term, grade, department, absenceLimit);
 
   @override
   String toString() =>
-      'Subject(id: $id, name: $name, term: ${term.label}, grade: $grade, department: $department)';
+      'Subject(id: $id, name: $name, term: ${term.label}, grade: ${subjectGradeLabel(grade)}, department: $department, absenceLimit: $absenceLimit)';
 }
 
 /// 授業科目の検索条件。未指定（null / 空文字）の項目は絞り込みに使わない。

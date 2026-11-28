@@ -558,7 +558,9 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
         ),
       ),
     );
-    email.dispose();
+    // ここで email.dispose() はしない。showDialog が終わった直後も、ダイアログは閉じるアニメーションの
+    // 間は描画され続け、破棄済みのコントローラを TextField が使ってエラーになるため。
+    // リスナーも外部のリソースも持たないので、破棄しなくても漏れない（そのまま回収される）
   }
 
   /// 見出しつきのメンバー一覧（誰もいない章は出さない）

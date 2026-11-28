@@ -47,6 +47,10 @@ dependencies:
   # 時間割の追加・更新の通知を、Android の通知・Linux のデスクトップ通知として出す。
   # 20 系で API（引数が名前付きになる）が変わるため、LocalSystemNotifier が使う 19 系に固定する
   flutter_local_notifications: ^19.4.0
+  # 出席簿のPDF出力と、クラスのファイルのPDFプレビュー。
+  # printing は日本語フォント（Noto Sans JP）の取得とPDF表示に使う
+  pdf: ^3.11.3
+  printing: ^5.14.2
 
   # The following adds the Cupertino Icons font to your application.
   # Use with the CupertinoIcons class for iOS style icons.
@@ -62,6 +66,11 @@ dev_dependencies:
   # package. See that file for information about deactivating specific lint
   # rules and activating additional ones.
   flutter_lints: ^6.0.0
+
+# pdf / printing が間接的に使う image は、4.11.0 が archive 4.0.9 に無い ZLibDecoder.decodeLazy を
+# 呼ぶため、Linux のビルドが失敗する。互換のある 4.10.1 に固定する（image / archive が直ったら外す）
+dependency_overrides:
+  image: 4.10.1
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec
