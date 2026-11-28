@@ -257,10 +257,13 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   /// このユーザーに、機能をサイドバーで見せるか。
-  /// 「科目」は学生と教員（広報）には不要なので出さない。
+  /// 「科目」は学生と教員（広報）には不要、「学科」は学生には不要なので出さない。
+  /// 教員（広報）は、どの機能も出さない（ホーム・チャット・通知・設定・ログアウトだけ）。
   /// 教員（就職）は、時間割と各種申請だけ（クラス・科目・学科・出席・成績は出さない）
   bool _featureVisibleTo(AppFeature feature, AppUser? user) {
     if (user == null) return true;
+    // 教員（広報）は、ホーム・チャット・通知・設定・ログアウトだけ（機能はひとつも出さない）
+    if (user.role == UserRole.publicityTeacher) return false;
     if (user.role == UserRole.careerTeacher) {
       return feature == AppFeature.timetable ||
           feature == AppFeature.applications;
@@ -268,6 +271,8 @@ class _HomeScreenState extends State<HomeScreen> {
     if (feature == AppFeature.subject) {
       return !user.role.isStudent && user.role != UserRole.publicityTeacher;
     }
+    // 学科一覧は学生には不要なので出さない
+    if (feature == AppFeature.course) return !user.role.isStudent;
     return true;
   }
 
@@ -491,6 +496,10 @@ class _HomeScreenState extends State<HomeScreen> {
       SettingsScreen(
         settings: _settings,
         attendanceSettings: isAdmin ? _attendanceSettings : null,
+        // そのロールで使わない機能は、切り替えの項目にも出さない
+        isFeatureVisible: (feature) => _featureVisibleTo(feature, user),
+        // 学生は機能の切り替えをしない（設定画面は白紙）
+        showFeatureToggles: !(user?.role.isStudent ?? false),
       ),
     );
   }
@@ -680,7 +689,8 @@ class _HomeScreenState extends State<HomeScreen> {
                       ? null
                       : act(() => _openFeature(feature)),
                 ),
-            if (features.isEmpty)
+            // 広報は機能を使わないので、「有効な機能がありません」の案内も出さない
+            if (features.isEmpty && user?.role != UserRole.publicityTeacher)
               const Padding(
                 padding: EdgeInsets.fromLTRB(52, 8, 16, 8),
                 child: Text(
@@ -689,7 +699,8 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
             // 管理者だけに出す（ユーザー一覧）
-            if (user != null && user.role.isAdmin)
+            if (user != null &&
+                user.role.isAdmin)
               SidebarItem(
                 key: kHomeTabUserListKey,
                 label: 'ユーザー一覧',
@@ -697,7 +708,9 @@ class _HomeScreenState extends State<HomeScreen> {
                 onTap: act(() => _openUserList(user)),
               ),
             // 自分より下の役割のユーザーを作れる人（管理者・上位／通常の教員）だけに出す
-            if (user != null && user.role.creatableRoles.isNotEmpty)
+            if (user != null &&
+                user.role != UserRole.publicityTeacher &&
+                user.role.creatableRoles.isNotEmpty)
               SidebarItem(
                 label: 'ユーザー作成',
                 compact: true,

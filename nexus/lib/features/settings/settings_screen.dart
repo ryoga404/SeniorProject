@@ -26,9 +26,18 @@ class SettingsScreen extends StatelessWidget {
     super.key,
     required this.settings,
     this.attendanceSettings,
+    this.isFeatureVisible,
+    this.showFeatureToggles = true,
   });
 
   final FeatureSettings settings;
+
+  /// 機能の有効／無効の切り替えを出すか。学生は機能の切り替えをしないので false（白紙の設定画面になる）
+  final bool showFeatureToggles;
+
+  /// 機能の切り替えに出す機能を絞る。そのロールで使わない（サイドバーに出さない）機能は false を返す。
+  /// 省略するとすべて出す
+  final bool Function(AppFeature feature)? isFeatureVisible;
 
   /// 出席設定。渡したとき（管理者のとき）だけ「出席設定」タブを出す
   final AttendanceSettings? attendanceSettings;
@@ -39,7 +48,12 @@ class SettingsScreen extends StatelessWidget {
     if (attendance == null) {
       return Scaffold(
         appBar: AppBar(title: const Text('設定')),
-        body: _FeatureSettingsView(settings: settings),
+        body: showFeatureToggles
+            ? _FeatureSettingsView(
+                settings: settings,
+                isFeatureVisible: isFeatureVisible,
+              )
+            : const SizedBox.expand(),
       );
     }
     return DefaultTabController(
@@ -57,7 +71,10 @@ class SettingsScreen extends StatelessWidget {
         ),
         body: TabBarView(
           children: [
-            _FeatureSettingsView(settings: settings),
+            _FeatureSettingsView(
+              settings: settings,
+              isFeatureVisible: isFeatureVisible,
+            ),
             _AttendanceSettingsView(settings: attendance),
           ],
         ),
@@ -68,9 +85,10 @@ class SettingsScreen extends StatelessWidget {
 
 /// 「機能追加」: 機能ごとの有効／無効
 class _FeatureSettingsView extends StatelessWidget {
-  const _FeatureSettingsView({required this.settings});
+  const _FeatureSettingsView({required this.settings, this.isFeatureVisible});
 
   final FeatureSettings settings;
+  final bool Function(AppFeature feature)? isFeatureVisible;
 
   @override
   Widget build(BuildContext context) {
@@ -98,6 +116,7 @@ class _FeatureSettingsView extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             for (final feature in AppFeature.values)
+              if (isFeatureVisible?.call(feature) ?? true)
               SwitchListTile(
                 key: ValueKey('feature_switch_${feature.name}'),
                 secondary: Icon(feature.icon),
