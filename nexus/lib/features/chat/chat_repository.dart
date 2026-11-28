@@ -1,8 +1,10 @@
+import 'dart:typed_data';
+
 import 'package:flutter/foundation.dart';
 
 import 'chat.dart';
 
-/// チャットの保存先。会話（1対1）・参加者の既読位置・メッセージを持つ。
+/// チャットの保存先。会話（1対1・グループ）・参加者の既読位置・メッセージを持つ。
 ///
 /// 通常は [SqfliteChatRepository]（端末内のSQLite）を使い、テストではメモリ上の
 /// [InMemoryChatRepository] を使う。サーバーのDBに移すときは、同じインターフェースの実装を差し替える。
@@ -22,8 +24,24 @@ abstract class ChatRepository {
     required String partnerId,
   });
 
-  /// [roomId] の会話での、[userId] から見た相手のユーザーID。
+  /// グループの会話を新しく作り、会話のIDを返す（同じメンバー・同じ名前でも、呼ぶたびに別の会話になる）。
+  ///
+  /// [creatorId] が作った人で、[memberIds] は参加させる人（作った人を含めても含めなくてもよい。
+  /// 重複は除く）。作った人のほかに [kMinChatGroupOtherMembers] 人以上が必要。
+  /// グループ名が空・長すぎる、人数が足りない・多すぎるときは [InvalidChatInputException]、
+  /// 登録されていないユーザーがいれば [ChatUserNotFoundException]
+  Future<String> createGroupRoom({
+    required String creatorId,
+    required String name,
+    required Iterable<String> memberIds,
+  });
+
+  /// [roomId] の会話の情報（種類・グループ名・参加者）。
   /// 参加者でなければ [ChatRoomAccessException]
+  Future<ChatRoomInfo> roomInfo(String roomId, {required String userId});
+
+  /// 1対1の会話 [roomId] での、[userId] から見た相手のユーザーID。
+  /// 参加者でない・グループの会話なら [ChatRoomAccessException]
   Future<String> partnerOf({required String roomId, required String userId});
 
   /// [userId] の会話一覧。メッセージが1件以上ある会話だけを、最後のメッセージが新しい順で返す
@@ -65,7 +83,7 @@ abstract class ChatRepository {
   });
 
   /// [roomId] のメッセージのうち、[after] より後に編集されたものを返す（新着の取得では拾えない、
-  /// 相手の編集を画面に反映するため）。参加者でなければ [ChatRoomAccessException]
+  /// 他の人の編集を画面に反映するため）。参加者でなければ [ChatRoomAccessException]
   Future<List<ChatMessage>> editedMessages(
     String roomId, {
     required String userId,
@@ -80,8 +98,56 @@ abstract class ChatRepository {
   /// 参加者でなければ [ChatRoomAccessException]
   Future<void> markRead({required String roomId, required String userId});
 
-  /// [userId] の未読メッセージ（相手が送ったもの）の合計
+  /// [userId] の未読メッセージ（他の人が送ったもの）の合計
   Future<int> unreadTotal(String userId);
+
+  // ---- グループの管理 ----
+  // いずれもグループの参加者だけができる。参加者でない・1対1の会話なら [ChatRoomAccessException]。
+  // 変更したら [changes] で通知される。
+
+  /// [memberIds] のユーザーをグループに招待する（すでにいる人・重複は無視）。
+  ///
+  /// 招待された人は、招待された時点より前のメッセージを読んだ扱いになる（未読に数えない）。
+  /// 登録されていないユーザーがいれば [ChatUserNotFoundException]、
+  /// 人数が [kMaxChatGroupMembers] を超えるなら [InvalidChatInputException]
+  Future<void> addGroupMembers({
+    required String roomId,
+    required String userId,
+    required Iterable<String> memberIds,
+  });
+
+  /// [memberId] をグループから外す。できるのはグループを作った人だけで、それ以外は
+  /// [ChatGroupPermissionException]。作った人自身は外せず、外したあとの人数が
+  /// [kMinChatGroupMembersAfterRemoval] 未満になるときも [InvalidChatInputException]
+  Future<void> removeGroupMember({
+    required String roomId,
+    required String userId,
+    required String memberId,
+  });
+
+  /// グループ名を変える。空・長すぎるときは [InvalidChatInputException]
+  Future<void> renameGroup({
+    required String roomId,
+    required String userId,
+    required String name,
+  });
+
+  /// グループのアイコン画像（PNG）。設定していなければ null
+  Future<Uint8List?> groupIcon(String roomId, {required String userId});
+
+  /// グループのアイコンを設定する（すでにあれば上書き）。画像は呼び出し側で縮小しておく。
+  /// 空・大きすぎる画像は [InvalidChatInputException]
+  Future<void> setGroupIcon({
+    required String roomId,
+    required String userId,
+    required Uint8List image,
+  });
+
+  /// グループのアイコンを消す（設定していなくても何も起きない）
+  Future<void> removeGroupIcon({
+    required String roomId,
+    required String userId,
+  });
 }
 
 /// [ChatRepository.changes] の実装用。変更があったことを購読者に知らせる
@@ -97,8 +163,8 @@ class InMemoryChatRepository implements ChatRepository {
   final DateTime Function() _now;
   final ChatChangeSignal _signal = ChatChangeSignal();
 
-  /// 会話ID → 参加者2人
-  final Map<String, List<String>> _members = {};
+  /// 会話ID → 会話の情報（参加者を含む）
+  final Map<String, ChatRoomInfo> _rooms = {};
 
   /// '会話ID|ユーザーID' → 最後に読んだメッセージID
   final Map<String, int> _lastRead = {};
@@ -106,14 +172,19 @@ class InMemoryChatRepository implements ChatRepository {
 
   /// メッセージID → 添付画像
   final Map<int, ChatImage> _images = {};
+
+  /// グループの会話ID → アイコン画像
+  final Map<String, Uint8List> _groupIcons = {};
   int _nextId = 1;
 
   String _key(String roomId, String userId) => '$roomId|$userId';
 
-  void _requireMember(String roomId, String userId) {
-    if (!(_members[roomId]?.contains(userId) ?? false)) {
+  ChatRoomInfo _requireMember(String roomId, String userId) {
+    final info = _rooms[roomId];
+    if (info == null || !info.memberIds.contains(userId)) {
       throw const ChatRoomAccessException();
     }
+    return info;
   }
 
   @override
@@ -127,10 +198,47 @@ class InMemoryChatRepository implements ChatRepository {
     if (userId == partnerId) throw const ChatWithSelfException();
     if (partnerId.trim().isEmpty) throw const ChatUserNotFoundException();
     final roomId = directRoomId(userId, partnerId);
-    _members.putIfAbsent(roomId, () => [userId, partnerId]);
+    _rooms.putIfAbsent(
+      roomId,
+      () => ChatRoomInfo(
+        roomId: roomId,
+        kind: ChatRoomKind.direct,
+        memberIds: [userId, partnerId],
+      ),
+    );
     _lastRead.putIfAbsent(_key(roomId, userId), () => 0);
     _lastRead.putIfAbsent(_key(roomId, partnerId), () => 0);
     return roomId;
+  }
+
+  @override
+  Future<String> createGroupRoom({
+    required String creatorId,
+    required String name,
+    required Iterable<String> memberIds,
+  }) async {
+    final groupName = validateChatGroupName(name);
+    final members = validateChatGroupMembers(
+      creatorId: creatorId,
+      memberIds: memberIds,
+    );
+    final roomId = newGroupRoomId();
+    _rooms[roomId] = ChatRoomInfo(
+      roomId: roomId,
+      kind: ChatRoomKind.group,
+      memberIds: members,
+      name: groupName,
+      createdBy: creatorId,
+    );
+    for (final id in members) {
+      _lastRead[_key(roomId, id)] = 0;
+    }
+    return roomId;
+  }
+
+  @override
+  Future<ChatRoomInfo> roomInfo(String roomId, {required String userId}) async {
+    return _requireMember(roomId, userId);
   }
 
   @override
@@ -138,26 +246,31 @@ class InMemoryChatRepository implements ChatRepository {
     required String roomId,
     required String userId,
   }) async {
-    _requireMember(roomId, userId);
-    return _members[roomId]!.firstWhere((id) => id != userId);
+    final partnerId = _requireMember(roomId, userId).partnerOf(userId);
+    if (partnerId == null) throw const ChatRoomAccessException();
+    return partnerId;
   }
 
   @override
   Future<List<ChatRoomSummary>> rooms(String userId) async {
     final result = <ChatRoomSummary>[];
-    for (final entry in _members.entries) {
-      if (!entry.value.contains(userId)) continue;
-      final roomMessages = _messages.where((m) => m.roomId == entry.key);
+    for (final info in _rooms.values) {
+      if (!info.memberIds.contains(userId)) continue;
+      final roomMessages = _messages.where((m) => m.roomId == info.roomId);
       if (roomMessages.isEmpty) continue;
-      final lastRead = _lastRead[_key(entry.key, userId)] ?? 0;
+      final lastRead = _lastRead[_key(info.roomId, userId)] ?? 0;
       result.add(
         ChatRoomSummary(
-          roomId: entry.key,
-          partnerId: entry.value.firstWhere((id) => id != userId),
+          roomId: info.roomId,
+          partnerId: info.partnerOf(userId) ?? '',
           lastMessage: roomMessages.last,
           unreadCount: roomMessages
               .where((m) => m.id > lastRead && m.senderId != userId)
               .length,
+          kind: info.kind,
+          name: info.name,
+          memberIds: info.memberIds,
+          iconUpdatedAt: info.iconUpdatedAt,
         ),
       );
     }
@@ -267,18 +380,131 @@ class InMemoryChatRepository implements ChatRepository {
   @override
   Future<int> unreadTotal(String userId) async {
     var total = 0;
-    for (final entry in _members.entries) {
-      if (!entry.value.contains(userId)) continue;
-      final lastRead = _lastRead[_key(entry.key, userId)] ?? 0;
+    for (final info in _rooms.values) {
+      if (!info.memberIds.contains(userId)) continue;
+      final lastRead = _lastRead[_key(info.roomId, userId)] ?? 0;
       total += _messages
           .where(
             (m) =>
-                m.roomId == entry.key &&
+                m.roomId == info.roomId &&
                 m.id > lastRead &&
                 m.senderId != userId,
           )
           .length;
     }
     return total;
+  }
+
+  ChatRoomInfo _requireGroupMember(String roomId, String userId) {
+    final info = _requireMember(roomId, userId);
+    if (!info.isGroup) throw const ChatRoomAccessException();
+    return info;
+  }
+
+  int _latestMessageId(String roomId) => _messages
+      .where((m) => m.roomId == roomId)
+      .fold<int>(0, (max, m) => m.id > max ? m.id : max);
+
+  @override
+  Future<void> addGroupMembers({
+    required String roomId,
+    required String userId,
+    required Iterable<String> memberIds,
+  }) async {
+    final info = _requireGroupMember(roomId, userId);
+    final added = <String>{
+      for (final id in memberIds)
+        if (id.trim().isNotEmpty && !info.memberIds.contains(id)) id,
+    };
+    if (added.isEmpty) return;
+    if (info.memberIds.length + added.length > kMaxChatGroupMembers) {
+      throw const InvalidChatInputException(
+        'グループの人数は$kMaxChatGroupMembers人までです',
+      );
+    }
+    final latest = _latestMessageId(roomId);
+    _rooms[roomId] = info.copyWith(memberIds: [...info.memberIds, ...added]);
+    for (final id in added) {
+      _lastRead[_key(roomId, id)] = latest;
+    }
+    _signal.changed();
+  }
+
+  @override
+  Future<void> removeGroupMember({
+    required String roomId,
+    required String userId,
+    required String memberId,
+  }) async {
+    final info = _requireGroupMember(roomId, userId);
+    if (info.createdBy != userId) throw const ChatGroupPermissionException();
+    if (memberId == info.createdBy) {
+      throw const InvalidChatInputException('グループを作成した人は外せません');
+    }
+    if (!info.memberIds.contains(memberId)) {
+      throw const InvalidChatInputException('このユーザーはグループのメンバーではありません');
+    }
+    if (info.memberIds.length - 1 < kMinChatGroupMembersAfterRemoval) {
+      throw const InvalidChatInputException(
+        'グループには$kMinChatGroupMembersAfterRemoval人以上が必要です',
+      );
+    }
+    _rooms[roomId] = info.copyWith(
+      memberIds: [
+        for (final id in info.memberIds)
+          if (id != memberId) id,
+      ],
+    );
+    _lastRead.remove(_key(roomId, memberId));
+    _signal.changed();
+  }
+
+  @override
+  Future<void> renameGroup({
+    required String roomId,
+    required String userId,
+    required String name,
+  }) async {
+    final info = _requireGroupMember(roomId, userId);
+    final groupName = validateChatGroupName(name);
+    if (groupName == info.name) return;
+    _rooms[roomId] = info.copyWith(name: groupName);
+    _signal.changed();
+  }
+
+  @override
+  Future<Uint8List?> groupIcon(String roomId, {required String userId}) async {
+    _requireGroupMember(roomId, userId);
+    final icon = _groupIcons[roomId];
+    return icon == null ? null : Uint8List.fromList(icon);
+  }
+
+  @override
+  Future<void> setGroupIcon({
+    required String roomId,
+    required String userId,
+    required Uint8List image,
+  }) async {
+    final info = _requireGroupMember(roomId, userId);
+    if (image.isEmpty) throw const InvalidChatInputException('画像が空です');
+    if (image.length > kMaxChatImageBytes) {
+      throw InvalidChatInputException(
+        '画像が大きすぎます（${kMaxChatImageBytes ~/ (1024 * 1024)}MB以内にしてください）',
+      );
+    }
+    _groupIcons[roomId] = Uint8List.fromList(image);
+    _rooms[roomId] = info.copyWith(iconUpdatedAt: _now());
+    _signal.changed();
+  }
+
+  @override
+  Future<void> removeGroupIcon({
+    required String roomId,
+    required String userId,
+  }) async {
+    final info = _requireGroupMember(roomId, userId);
+    if (_groupIcons.remove(roomId) == null) return;
+    _rooms[roomId] = info.copyWith(clearIcon: true);
+    _signal.changed();
   }
 }

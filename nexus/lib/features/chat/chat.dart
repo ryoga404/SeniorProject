@@ -1,3 +1,4 @@
+import 'dart:math';
 import 'dart:typed_data';
 
 /// チャットのメッセージ1件の最大文字数（入力チェック用。装飾の記号 `[b]` なども数える）
@@ -16,6 +17,15 @@ const List<String> kChatImageMimeTypes = [
   'image/gif',
   'image/webp',
 ];
+
+/// グループ名の最大文字数
+const int kMaxChatGroupNameLength = 50;
+
+/// グループを作るときに、作った本人のほかに必要な人数（本人と合わせて3人以上）
+const int kMinChatGroupOtherMembers = 2;
+
+/// グループの最大人数（作った本人を含む）
+const int kMaxChatGroupMembers = 100;
 
 /// チャットで起きる想定内のエラー（画面にそのまま表示できるメッセージを持つ）
 class ChatException implements Exception {
@@ -52,11 +62,66 @@ class ChatEditNotAllowedException extends ChatException {
   const ChatEditNotAllowedException() : super('このメッセージは編集できません');
 }
 
+/// グループからメンバーを外せるのは、グループを作った人だけ
+class ChatGroupPermissionException extends ChatException {
+  const ChatGroupPermissionException()
+      : super('メンバーを外せるのは、グループを作成した人だけです');
+}
+
+/// メンバーを外したあとも、グループに残す最小の人数（作った人を含む）
+const int kMinChatGroupMembersAfterRemoval = 2;
+
 /// 1対1の会話のID。同じ2人なら、どちらから作っても同じIDになる
 /// （ユーザー ID を並べ替えてつなぐ）。
 String directRoomId(String userA, String userB) {
   final ids = [userA, userB]..sort();
   return 'D:${ids[0]}:${ids[1]}';
+}
+
+/// 新しいグループの会話のID。1対1と違い、メンバーから決まらないので、作るたびに新しく採番する
+String newGroupRoomId() {
+  final time = DateTime.now().microsecondsSinceEpoch.toRadixString(36);
+  final random = Random.secure().nextInt(1 << 32).toRadixString(36);
+  return 'G:$time$random';
+}
+
+/// グループ名の入力チェック。問題があれば [InvalidChatInputException]。前後の空白を除いた名前を返す
+String validateChatGroupName(String name) {
+  final text = name.trim();
+  if (text.isEmpty) {
+    throw const InvalidChatInputException('グループ名を入力してください');
+  }
+  if (text.length > kMaxChatGroupNameLength) {
+    throw const InvalidChatInputException(
+      'グループ名は$kMaxChatGroupNameLength文字以内で入力してください',
+    );
+  }
+  return text;
+}
+
+/// グループのメンバーの入力チェック。問題があれば [InvalidChatInputException]。
+///
+/// 重複と空のIDは除き、作った本人を先頭にしたメンバー全員のIDを返す。
+/// 本人のほかに [kMinChatGroupOtherMembers] 人以上、全体で [kMaxChatGroupMembers] 人以下
+List<String> validateChatGroupMembers({
+  required String creatorId,
+  required Iterable<String> memberIds,
+}) {
+  final others = <String>{
+    for (final id in memberIds)
+      if (id.trim().isNotEmpty && id != creatorId) id,
+  };
+  if (others.length < kMinChatGroupOtherMembers) {
+    throw const InvalidChatInputException(
+      'グループには、自分のほかに$kMinChatGroupOtherMembers人以上を選んでください',
+    );
+  }
+  if (others.length + 1 > kMaxChatGroupMembers) {
+    throw const InvalidChatInputException(
+      'グループの人数は$kMaxChatGroupMembers人までです',
+    );
+  }
+  return [creatorId, ...others];
 }
 
 /// メッセージの入力チェック。問題があれば [InvalidChatInputException]。
@@ -351,23 +416,104 @@ class ChatMessage {
       Object.hash(id, roomId, senderId, body, sentAt, hasImage, editedAt);
 }
 
-/// 会話一覧の1行。自分から見た会話（相手・最後のメッセージ・未読数）
+/// 会話の種類
+enum ChatRoomKind {
+  /// 2人の会話
+  direct,
+
+  /// 3人以上の会話（グループ名がある）
+  group,
+}
+
+/// 1つの会話の情報（種類・グループ名・参加者）。参加者でなければ読めない
+class ChatRoomInfo {
+  const ChatRoomInfo({
+    required this.roomId,
+    required this.kind,
+    required this.memberIds,
+    this.name = '',
+    this.createdBy,
+    this.iconUpdatedAt,
+  });
+
+  final String roomId;
+  final ChatRoomKind kind;
+
+  /// 参加者のユーザーID（グループでは作った人が先頭）
+  final List<String> memberIds;
+
+  /// グループ名。1対1では空文字
+  final String name;
+
+  /// グループを作った人のユーザーID。1対1では null
+  final String? createdBy;
+
+  /// グループのアイコンを設定した（変えた）最後の時刻。設定していなければ null。
+  /// 画面は、これが変わったときにアイコンを読み直す
+  final DateTime? iconUpdatedAt;
+
+  bool get isGroup => kind == ChatRoomKind.group;
+
+  ChatRoomInfo copyWith({
+    List<String>? memberIds,
+    String? name,
+    DateTime? iconUpdatedAt,
+    bool clearIcon = false,
+  }) =>
+      ChatRoomInfo(
+        roomId: roomId,
+        kind: kind,
+        memberIds: memberIds ?? this.memberIds,
+        name: name ?? this.name,
+        createdBy: createdBy,
+        iconUpdatedAt: clearIcon ? null : (iconUpdatedAt ?? this.iconUpdatedAt),
+      );
+
+  /// 1対1での [userId] から見た相手のユーザーID。グループ・参加者でないときは null
+  String? partnerOf(String userId) {
+    if (isGroup || !memberIds.contains(userId)) return null;
+    for (final id in memberIds) {
+      if (id != userId) return id;
+    }
+    return null;
+  }
+}
+
+/// 会話一覧の1行。自分から見た会話（相手またはグループ・最後のメッセージ・未読数）
 class ChatRoomSummary {
   const ChatRoomSummary({
     required this.roomId,
     required this.partnerId,
     required this.lastMessage,
     required this.unreadCount,
+    this.kind = ChatRoomKind.direct,
+    this.name = '',
+    this.memberIds = const [],
+    this.iconUpdatedAt,
   });
 
   final String roomId;
 
-  /// 会話の相手のユーザーID（名前などは呼び出し側がユーザー一覧から引く）
+  /// 1対1の会話の相手のユーザーID（名前などは呼び出し側がユーザー一覧から引く）。
+  /// グループでは空文字（参加者は [memberIds]）
   final String partnerId;
 
   /// 最後のメッセージ。一覧に出るのはメッセージが1件以上ある会話だけ
   final ChatMessage lastMessage;
 
-  /// 自分がまだ読んでいない、相手のメッセージの数
+  /// 自分がまだ読んでいない、他の人のメッセージの数
   final int unreadCount;
+
+  final ChatRoomKind kind;
+
+  /// グループ名。1対1では空文字
+  final String name;
+
+  /// 参加者のユーザーID（自分を含む）
+  final List<String> memberIds;
+
+  /// グループのアイコンを設定した最後の時刻（未設定・1対1は null）
+  final DateTime? iconUpdatedAt;
+
+  bool get isGroup => kind == ChatRoomKind.group;
 }

@@ -167,6 +167,73 @@ class SidebarItem extends StatelessWidget {
   }
 }
 
+/// サイドバーのアコーディオン（開閉できる項目のまとまり）。
+///
+/// 見出し（[label]）を押すと [children] が開閉する。[initiallyExpanded] が true なら最初から開く。
+/// 開閉の状態はこのウィジェットが持つ。
+class SidebarAccordion extends StatefulWidget {
+  const SidebarAccordion({
+    super.key,
+    required this.label,
+    required this.children,
+    this.initiallyExpanded = false,
+  });
+
+  final String label;
+  final List<Widget> children;
+  final bool initiallyExpanded;
+
+  @override
+  State<SidebarAccordion> createState() => _SidebarAccordionState();
+}
+
+class _SidebarAccordionState extends State<SidebarAccordion> {
+  late bool _expanded = widget.initiallyExpanded;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        InkWell(
+          onTap: () => setState(() => _expanded = !_expanded),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(52, 12, 16, 12),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(
+                  child: Text(
+                    widget.label,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 20),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Icon(
+                  _expanded ? Icons.expand_less : Icons.expand_more,
+                  size: 24,
+                ),
+              ],
+            ),
+          ),
+        ),
+        AnimatedSize(
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeInOut,
+          alignment: Alignment.topLeft,
+          child: _expanded
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: widget.children,
+                )
+              : const SizedBox(width: double.infinity),
+        ),
+      ],
+    );
+  }
+}
+
 /// 「その他機能」の下に出す、縦に並んだ4つの点（機能が入るまでの目印）
 class SidebarDots extends StatelessWidget {
   const SidebarDots({super.key});

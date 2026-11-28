@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'auth_repository.dart';
+import 'kana_auto_fill.dart';
 import 'user.dart';
 
 /// 画面をテストで探すためのキー
@@ -26,8 +27,9 @@ const Key kNewUserRoleKey = ValueKey('new_user_role');
 /// ユーザー作成画面。作れる役割は作る人の役割で決まる。
 ///
 /// - 管理者: 教員(すべての職種)と学生
-/// - 教員: 自分より下位の教員と学生（同じ・上位の教員は作れない）
-/// - 学生: 作れない
+/// - 教員（上位）: 教員（通常）・就職・事務・広報
+/// - 教員（通常）: 学生のみ
+/// - それ以外: 作れない
 ///
 /// 作れる役割は [UserRole.creatableRoles] で決まり、作れない役割は選べない
 /// （保存先でも同じ制限をかけている）。作成に成功したら入力を空にして、続けて作れる。
@@ -66,6 +68,11 @@ class _UserCreateScreenState extends State<UserCreateScreen> {
 
   late UserRole _role;
   String _gender = '';
+  String? _genderError;
+
+  /// 姓・名の入力に合わせて、ふりがなを自動で入れる（あとから編集できる）
+  late final KanaAutoFill _lastKanaFill;
+  late final KanaAutoFill _firstKanaFill;
   bool _obscure = true;
   bool _saving = false;
   String? _emailError;
@@ -110,10 +117,14 @@ class _UserCreateScreenState extends State<UserCreateScreen> {
     super.initState();
     // 作れる役割の先頭（作れない役割のときは、画面側で案内を出す）
     _role = _roles.isEmpty ? UserRole.student : _roles.first;
+    _lastKanaFill = KanaAutoFill(source: _lastName, target: _lastKana);
+    _firstKanaFill = KanaAutoFill(source: _firstName, target: _firstKana);
   }
 
   @override
   void dispose() {
+    _lastKanaFill.dispose();
+    _firstKanaFill.dispose();
     for (final c in _controllers) {
       c.dispose();
     }
@@ -128,8 +139,15 @@ class _UserCreateScreenState extends State<UserCreateScreen> {
     setState(() {
       _emailError = null;
       _numberError = null;
+      _genderError = null;
     });
-    if (!(_formKey.currentState?.validate() ?? false)) return;
+    final formValid = _formKey.currentState?.validate() ?? false;
+    // 性別は必須（未回答・その他は廃止）
+    if (_needsPersonal && _gender.isEmpty) {
+      setState(() => _genderError = '性別を選択してください');
+      return;
+    }
+    if (!formValid) return;
 
     setState(() => _saving = true);
     try {
@@ -161,6 +179,7 @@ class _UserCreateScreenState extends State<UserCreateScreen> {
       }
       setState(() {
         _gender = '';
+        _genderError = null;
         _saving = false;
       });
       ScaffoldMessenger.of(context)
@@ -304,7 +323,7 @@ class _UserCreateScreenState extends State<UserCreateScreen> {
                       controller: _lastKana,
                       textInputAction: TextInputAction.next,
                       decoration: const InputDecoration(
-                        labelText: 'せい（ふりがな）',
+                        labelText: 'せい（ふりがな・自動入力、編集可）',
                         border: OutlineInputBorder(),
                       ),
                       validator: (v) =>
@@ -318,7 +337,7 @@ class _UserCreateScreenState extends State<UserCreateScreen> {
                       controller: _firstKana,
                       textInputAction: TextInputAction.next,
                       decoration: const InputDecoration(
-                        labelText: 'めい（ふりがな）',
+                        labelText: 'めい（ふりがな・自動入力、編集可）',
                         border: OutlineInputBorder(),
                       ),
                       validator: (v) =>
@@ -342,20 +361,31 @@ class _UserCreateScreenState extends State<UserCreateScreen> {
                 validator: (v) => _numberError ?? _required(v, _numberLabel),
               ),
               const SizedBox(height: 20),
-              Text('性別（任意）', style: theme.textTheme.labelLarge),
+              Text('性別（必須）', style: theme.textTheme.labelLarge),
               const SizedBox(height: 8),
               SegmentedButton<String>(
                 key: kNewUserGenderKey,
                 showSelectedIcon: false,
+                emptySelectionAllowed: true,
                 segments: [
-                  const ButtonSegment<String>(value: '', label: Text('未回答')),
                   for (final g in kGenderOptions)
                     ButtonSegment<String>(value: g, label: Text(g)),
                 ],
-                selected: {_gender},
-                onSelectionChanged: (selection) =>
-                    setState(() => _gender = selection.first),
+                selected: _gender.isEmpty ? <String>{} : {_gender},
+                onSelectionChanged: (selection) => setState(() {
+                  _gender = selection.isEmpty ? '' : selection.first;
+                  _genderError = null;
+                }),
               ),
+              if (_genderError != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text(
+                    _genderError!,
+                    style: theme.textTheme.bodySmall
+                        ?.copyWith(color: theme.colorScheme.error),
+                  ),
+                ),
               const SizedBox(height: 16),
               TextFormField(
                 key: kNewUserBirthDateKey,

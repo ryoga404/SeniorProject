@@ -22,10 +22,12 @@ import 'features/chat/chat_center.dart';
 import 'features/chat/chat_screen.dart';
 import 'features/home/home_dashboard.dart';
 import 'features/notification/notification_center.dart';
+import 'features/notification/class_room_notifier.dart';
 import 'features/notification/notifications_screen.dart';
 import 'features/notification/timetable_change_notifier.dart';
 import 'features/school_class/class_list_screen.dart';
 import 'features/school_class/class_repository.dart';
+import 'features/school_class/course_list_screen.dart';
 import 'features/school_class/school_class.dart';
 import 'features/settings/app_feature.dart';
 import 'features/settings/feature_settings.dart';
@@ -40,6 +42,9 @@ import 'features/timetable/timetable_viewer.dart';
 
 /// テスト用のキー
 const Key kHomeTabUserListKey = ValueKey('home_tab_user_list');
+
+/// サイドバーの「ログアウト」（「その他機能」の下にある）
+const Key kHomeLogoutKey = ValueKey('home_logout');
 
 /// この幅以上ならサイドバーを常時表示し、未満ならドロワーにする
 const double _kWideBreakpoint = kSidebarWideBreakpoint;
@@ -69,6 +74,7 @@ class HomeScreen extends StatefulWidget {
     this.notificationCenter,
     this.timetableNotifier,
     this.chatCenter,
+    this.classRoomNotifier,
   });
 
   final SubjectRepository subjectRepository;
@@ -83,7 +89,7 @@ class HomeScreen extends StatefulWidget {
   /// クラスルームのファイルを選んでアップロード・保存する端末側の窓口
   final LocalFileService localFileService;
 
-  /// ユーザー画面でアイコンにする画像を選ぶ端末側の窓口
+  /// ユーザー画面・チャット（画像の添付、グループのアイコン）で画像を選ぶ端末側の窓口
   final ImagePickerService imagePicker;
 
   /// 時間割の登録・編集を許可するか（ユーザロール対応までは全員 true）
@@ -104,6 +110,9 @@ class HomeScreen extends StatefulWidget {
 
   /// 時間割を追加・更新したときに、そのクラスのユーザーへの通知を作る。省略すると作らない
   final TimetableChangeNotifier? timetableNotifier;
+
+  /// クラスルームの投稿・編集・コメント・リアクションを通知にする。省略すると通知は作らない
+  final ClassRoomNotifier? classRoomNotifier;
 
   /// チャット（1対1のテキスト）。サイドバーの「チャット」の未読バッジと、チャット画面に使う。
   /// 省略するか、ログインしていないときは、「チャット」を押しても何も起きない
@@ -234,9 +243,14 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   /// このユーザーに、機能をサイドバーで見せるか。
-  /// 「科目」は学生と教員（広報）には不要なので出さない
+  /// 「科目」は学生と教員（広報）には不要なので出さない。
+  /// 教員（就職）は、時間割と各種申請だけ（クラス・科目・学科・出席・成績は出さない）
   bool _featureVisibleTo(AppFeature feature, AppUser? user) {
     if (user == null) return true;
+    if (user.role == UserRole.careerTeacher) {
+      return feature == AppFeature.timetable ||
+          feature == AppFeature.applications;
+    }
     if (feature == AppFeature.subject) {
       return !user.role.isStudent && user.role != UserRole.publicityTeacher;
     }
@@ -290,6 +304,7 @@ class _HomeScreenState extends State<HomeScreen> {
       actorId: widget.session?.currentUser?.id,
       actorRole: widget.session?.currentUser?.role,
       authorName: widget.session?.currentUser?.displayName ?? kSystemUserName,
+      notifier: widget.classRoomNotifier,
       // 時間割は、すでにある時間割画面をそのクラスのタブで開く
       onOpenTimetable: () => _push(
         TimetableScreen(
@@ -366,6 +381,12 @@ class _HomeScreenState extends State<HomeScreen> {
           // クラスをタップするとそのクラスのクラスルームを開く
           roomBuilder: (context, schoolClass, courseName) =>
               _classRoomScreen(schoolClass, courseName),
+        );
+      case AppFeature.course:
+        // 学科は、学生以外（管理者・教員）だけが修正・削除できる。学生は確認だけ
+        return CourseListScreen(
+          repository: widget.classRepository,
+          canManage: _isStaff,
         );
       case AppFeature.applications:
         if (widget.session == null || widget.applicationRepository == null) {
@@ -473,6 +494,8 @@ class _HomeScreenState extends State<HomeScreen> {
         icons: session.icons,
         initialRoomId: roomId,
         pollInterval: chat.pollInterval,
+        // 画像の添付・グループのアイコン変更で使う（ユーザー画面と同じ窓口）
+        imagePicker: widget.imagePicker,
       ),
       chat: true,
     );
@@ -603,47 +626,59 @@ class _HomeScreenState extends State<HomeScreen> {
               : act(_openNotifications),
         ),
         const SizedBox(height: 24),
-        const SidebarItem(label: 'その他機能'),
-        for (final feature in features)
-          if (feature != AppFeature.timetable)
+        // 「その他機能」はアコーディオン。見出しを押すと開閉し、
+        // 開いている機能がその中にあるときは最初から開いておく
+        SidebarAccordion(
+          key: const ValueKey('sidebar_other_accordion'),
+          label: 'その他機能',
+          initiallyExpanded:
+              current != null && current != AppFeature.timetable,
+          children: [
+            for (final feature in features)
+              if (feature != AppFeature.timetable)
+                SidebarItem(
+                  label: feature.label,
+                  compact: true,
+                  selected: current == feature,
+                  onTap: current == feature
+                      ? null
+                      : act(() => _openFeature(feature)),
+                ),
+            if (features.isEmpty)
+              const Padding(
+                padding: EdgeInsets.fromLTRB(52, 8, 16, 8),
+                child: Text(
+                  '有効な機能がありません\n設定から機能を有効にしてください',
+                  style: TextStyle(fontSize: 13),
+                ),
+              ),
+            // 管理者だけに出す（ユーザー一覧）
+            if (user != null && user.role.isAdmin)
+              SidebarItem(
+                key: kHomeTabUserListKey,
+                label: 'ユーザー一覧',
+                compact: true,
+                onTap: act(() => _openUserList(user)),
+              ),
+            // 自分より下の役割のユーザーを作れる人（管理者・上位／通常の教員）だけに出す
+            if (user != null && user.role.creatableRoles.isNotEmpty)
+              SidebarItem(
+                label: 'ユーザー作成',
+                compact: true,
+                onTap: act(() => _openUserCreate(user)),
+              ),
             SidebarItem(
-              label: feature.label,
+              label: '設定',
               compact: true,
-              selected: current == feature,
-              onTap: current == feature ? null : act(() => _openFeature(feature)),
+              onTap: act(_openSettings),
             ),
-        if (features.isEmpty)
-          const Padding(
-            padding: EdgeInsets.fromLTRB(52, 8, 16, 8),
-            child: Text(
-              '有効な機能がありません\n設定から機能を有効にしてください',
-              style: TextStyle(fontSize: 13),
-            ),
-          ),
-        // 管理者だけに出す（ユーザー一覧）
-        if (user != null && user.role.isAdmin)
-          SidebarItem(
-            key: kHomeTabUserListKey,
-            label: 'ユーザー一覧',
-            compact: true,
-            onTap: act(() => _openUserList(user)),
-          ),
-        // 自分より下の役割のユーザーを作れる人（管理者・教員）だけに出す
-        if (user != null && user.role.creatableRoles.isNotEmpty)
-          SidebarItem(
-            label: 'ユーザー作成',
-            compact: true,
-            onTap: act(() => _openUserCreate(user)),
-          ),
-        SidebarItem(
-          label: '設定',
-          compact: true,
-          onTap: act(_openSettings),
+          ],
         ),
+        // ログアウトは「その他機能」の中ではなく、その下に置く
         if (user != null)
           SidebarItem(
+            key: kHomeLogoutKey,
             label: 'ログアウト',
-            compact: true,
             onTap: act(_confirmLogout),
           ),
       ],

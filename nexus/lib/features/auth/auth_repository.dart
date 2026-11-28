@@ -13,8 +13,8 @@ const int kMaxNameLength = 50;
 const int kMaxNumberLength = 20;
 const int kMaxAddressLength = 200;
 
-/// 性別の選択肢（未回答は空文字で保存する）
-const List<String> kGenderOptions = ['男性', '女性', 'その他'];
+/// 性別の選択肢（必須。「未回答」「その他」は廃止）
+const List<String> kGenderOptions = ['男性', '女性'];
 
 /// 認証・ユーザー作成で起きる想定内のエラー（画面にそのまま表示できるメッセージを持つ）
 class AuthException implements Exception {
@@ -123,7 +123,7 @@ class NewUser {
   /// 学籍番号（学生）／教員番号（教員）。管理者は使わない
   final String number;
 
-  /// 性別（任意）。空文字は未回答。選べる値は [kGenderOptions]
+  /// 性別（学生・教員は必須）。選べる値は [kGenderOptions]
   final String gender;
 
   /// 住所（必須）。現在住民票に登録されている所在地
@@ -350,9 +350,12 @@ String normalizeKana(String value) {
   return buffer.toString();
 }
 
-/// 性別の入力チェック（任意。空文字か [kGenderOptions] のどれか）
+/// 性別の入力チェック（必須。[kGenderOptions] のどれか）
 void validateGender(String value) {
-  if (value.isEmpty || kGenderOptions.contains(value)) return;
+  if (value.isEmpty) {
+    throw const InvalidUserInputException('性別を選択してください');
+  }
+  if (kGenderOptions.contains(value)) return;
   throw const InvalidUserInputException('性別の値が正しくありません');
 }
 

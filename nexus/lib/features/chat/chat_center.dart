@@ -92,7 +92,9 @@ class ChatCenter extends ChangeNotifier {
     }
   }
 
-  /// メッセージを送り、相手への通知を作る。送ったメッセージを返す。
+  /// メッセージを送り、他の参加者への通知を作る。送ったメッセージを返す。
+  ///
+  /// グループでは、送った本人以外のメンバー全員に通知する。
   ///
   /// [image] を渡すと画像つきで送る（本文は空でもよい）。通知には「[画像]」と出る。
   /// 空・長すぎ・画像が使えないときは [InvalidChatInputException]、参加者でなければ [ChatRoomAccessException]。
@@ -110,18 +112,23 @@ class ChatCenter extends ChangeNotifier {
       image: image,
     );
     try {
-      final partnerId = await repository.partnerOf(
-        roomId: roomId,
-        userId: sender.id,
-      );
+      // 送った本人以外の参加者全員に通知する（1対1なら相手1人、グループなら他のメンバー全員）
+      final info = await repository.roomInfo(roomId, userId: sender.id);
+      final recipients = [
+        for (final id in info.memberIds)
+          if (id != sender.id) id,
+      ];
+      final preview = chatMessagePreview(message);
       await notifications.addAll([
-        NewNotification(
-          userId: partnerId,
-          kind: NotificationKind.chatMessage,
-          refId: roomId,
-          title: sender.displayName,
-          body: chatMessagePreview(message),
-        ),
+        for (final recipientId in recipients)
+          NewNotification(
+            userId: recipientId,
+            kind: NotificationKind.chatMessage,
+            refId: roomId,
+            // グループは、グループ名を見出しにして、誰の発言かを本文の先頭に付ける
+            title: info.isGroup ? info.name : sender.displayName,
+            body: info.isGroup ? '${sender.displayName}: $preview' : preview,
+          ),
       ]);
     } catch (e, stack) {
       debugPrint('[チャット] 相手への通知を作れませんでした: $e\n$stack');

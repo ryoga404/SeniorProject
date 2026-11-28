@@ -9,6 +9,8 @@ import '../auth/user_avatar.dart';
 import '../auth/user_profile_dialog.dart';
 import 'chat.dart';
 import 'chat_center.dart';
+import 'chat_group_avatar.dart';
+import 'chat_group_dialog.dart';
 import 'chat_markup.dart';
 
 /// テスト用のキー
@@ -27,6 +29,15 @@ const Key kChatEditBannerKey = ValueKey('chat_edit_banner');
 const Key kChatEditCancelKey = ValueKey('chat_edit_cancel');
 const Key kChatEditMenuItemKey = ValueKey('chat_edit_menu_item');
 
+/// 新しい会話ダイアログの、1対1とグループの切り替え・グループ名・作成ボタン、グループ会話のヘッダー
+const Key kChatGroupToggleKey = ValueKey('chat_group_toggle');
+const Key kChatGroupNameKey = ValueKey('chat_group_name');
+const Key kChatGroupCreateKey = ValueKey('chat_group_create');
+const Key kChatGroupHeaderKey = ValueKey('chat_group_header');
+
+/// グループ会話のヘッダー（アイコン・名前）をタップしてグループ情報を開く部分
+const Key kChatGroupInfoOpenKey = ValueKey('chat_group_info_open');
+
 Key chatRoomTileKey(String roomId) => ValueKey('chat_room_$roomId');
 Key chatUserTileKey(String userId) => ValueKey('chat_user_$userId');
 Key chatMessageKey(int messageId) => ValueKey('chat_message_$messageId');
@@ -39,7 +50,7 @@ const double kChatWideBreakpoint = 640;
 /// 会話一覧の幅（横に並べるとき）
 const double _kRoomListWidth = 320;
 
-/// チャット画面（1対1のチャット。文字の装飾・画像の送信・送信後の編集ができる）。
+/// チャット画面（1対1とグループのチャット。文字の装飾・画像の送信・送信後の編集ができる）。
 ///
 /// 左に会話一覧、右に選んだ会話のメッセージを出す。幅が狭いときは、一覧と会話を切り替える。
 /// 新しい会話は、右上の「新しい会話」からユーザーを選んで始める。
@@ -148,10 +159,10 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
-  AppUser? _partner(String partnerId) => _users[partnerId];
+  /// ユーザーの表示名（まだ一覧に無いときは「ユーザー」）
+  String _userName(String userId) => _users[userId]?.displayName ?? 'ユーザー';
 
-  String _partnerName(String partnerId) =>
-      _partner(partnerId)?.displayName ?? 'ユーザー';
+  AppUser? _partner(String partnerId) => _users[partnerId];
 
   Future<void> _startNewChat() async {
     // 相手の候補は最新のユーザー一覧から選ぶ（作成直後のユーザーも出るように読み直す）
@@ -159,16 +170,24 @@ class _ChatScreenState extends State<ChatScreen> {
     if (!mounted) return;
     final candidates = _users.values.where((u) => u.id != widget.user.id).toList()
       ..sort((a, b) => a.displayName.compareTo(b.displayName));
-    final partner = await showDialog<AppUser>(
+    final result = await showDialog<_NewChatResult>(
       context: context,
       builder: (_) => _NewChatDialog(candidates: candidates, icons: widget.icons),
     );
-    if (partner == null || !mounted) return;
+    if (result == null || !mounted) return;
     try {
-      final roomId = await widget.chat.repository.openDirectRoom(
-        userId: widget.user.id,
-        partnerId: partner.id,
-      );
+      final repository = widget.chat.repository;
+      final partner = result.partner;
+      final roomId = partner != null
+          ? await repository.openDirectRoom(
+              userId: widget.user.id,
+              partnerId: partner.id,
+            )
+          : await repository.createGroupRoom(
+              creatorId: widget.user.id,
+              name: result.groupName,
+              memberIds: result.memberIds,
+            );
       if (!mounted) return;
       setState(() => _selectedRoomId = roomId);
     } on ChatException catch (e) {
@@ -190,11 +209,13 @@ class _ChatScreenState extends State<ChatScreen> {
                 chat: widget.chat,
                 user: widget.user,
                 roomId: selected,
-                resolvePartner: _resolvePartner,
+                resolveRoom: _resolveRoom,
+                userOf: (id) => _users[id],
                 loadProfile: widget.loadProfile,
                 icons: widget.icons,
                 pollInterval: widget.pollInterval,
                 imagePicker: widget.imagePicker,
+                loadUsers: widget.loadUsers,
                 onBack:
                     wide ? null : () => setState(() => _selectedRoomId = null),
               );
@@ -233,14 +254,16 @@ class _ChatScreenState extends State<ChatScreen> {
     );
   }
 
-  /// 会話の相手を、ユーザー一覧から引く（まだ読み込めていなければ null）
-  Future<AppUser?> _resolvePartner(String roomId) async {
-    final partnerId = await widget.chat.repository.partnerOf(
-      roomId: roomId,
+  /// 会話の情報（種類・グループ名・参加者）を読む。参加者のうちユーザー一覧に無い人がいれば、一覧を読み直す
+  Future<ChatRoomInfo> _resolveRoom(String roomId) async {
+    final info = await widget.chat.repository.roomInfo(
+      roomId,
       userId: widget.user.id,
     );
-    if (!_users.containsKey(partnerId)) await _loadUsers();
-    return _users[partnerId];
+    if (info.memberIds.any((id) => !_users.containsKey(id))) {
+      await _loadUsers();
+    }
+    return info;
   }
 
   Widget _buildRoomList() {
@@ -268,22 +291,34 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Widget _buildRoomTile(ChatRoomSummary room) {
     final theme = Theme.of(context);
-    // 一覧に出すのは、いつも会話の相手（自分ではない）の名前とアイコン
-    final name = _partnerName(room.partnerId);
+    // 一覧に出すのは、1対1なら会話の相手（自分ではない）の名前とアイコン、グループならグループ名
+    final isGroup = room.isGroup;
+    final name = isGroup ? room.name : _userName(room.partnerId);
     final last = room.lastMessage;
     final mine = last.senderId == widget.user.id;
     final unread = room.unreadCount;
+    // グループでは、最後のメッセージが誰の発言かも出す
+    final speaker = mine ? 'あなた' : (isGroup ? _userName(last.senderId) : null);
+    final preview = chatMessagePreview(last);
     return ListTile(
       key: chatRoomTileKey(room.roomId),
       selected: room.roomId == _selectedRoomId,
-      leading: UserAvatarButton(
-        userId: room.partnerId,
-        name: name,
-        role: _partner(room.partnerId)?.role,
-        loadProfile: widget.loadProfile,
-        icons: widget.icons,
-        radius: 22,
-      ),
+      leading: isGroup
+          ? ChatGroupAvatar(
+              repository: widget.chat.repository,
+              roomId: room.roomId,
+              userId: widget.user.id,
+              iconUpdatedAt: room.iconUpdatedAt,
+              radius: 22,
+            )
+          : UserAvatarButton(
+              userId: room.partnerId,
+              name: name,
+              role: _partner(room.partnerId)?.role,
+              loadProfile: widget.loadProfile,
+              icons: widget.icons,
+              radius: 22,
+            ),
       title: Text(
         name,
         maxLines: 1,
@@ -291,7 +326,7 @@ class _ChatScreenState extends State<ChatScreen> {
         style: TextStyle(fontWeight: unread > 0 ? FontWeight.bold : null),
       ),
       subtitle: Text(
-        '${mine ? 'あなた: ' : ''}${chatMessagePreview(last)}',
+        speaker == null ? preview : '$speaker: $preview',
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
       ),
@@ -343,7 +378,25 @@ bool _sameDay(DateTime a, DateTime b) =>
 /// 日付の区切りに出す文字（例: 2026年10月24日）
 String _dayLabel(DateTime t) => '${t.year}年${t.month}月${t.day}日';
 
-/// 新しい会話の相手を選ぶダイアログ。名前・番号・ロールで絞り込める
+/// 「新しい会話」ダイアログの選択結果。
+/// 1対1なら [partner]、グループなら、[groupName] と参加する人の [memberIds]（自分を除く）
+class _NewChatResult {
+  const _NewChatResult.direct(this.partner)
+      : groupName = '',
+        memberIds = const [];
+
+  const _NewChatResult.group({required this.groupName, required this.memberIds})
+      : partner = null;
+
+  final AppUser? partner;
+  final String groupName;
+  final List<String> memberIds;
+}
+
+/// 新しい会話を始めるダイアログ。名前・番号・ロールで絞り込める。
+///
+/// 「1対1」では相手をタップするだけで始められる。「グループ」ではグループ名を入れ、
+/// 自分のほかに [kMinChatGroupOtherMembers] 人以上を選んで「作成」を押す
 class _NewChatDialog extends StatefulWidget {
   const _NewChatDialog({required this.candidates, this.icons});
 
@@ -357,6 +410,21 @@ class _NewChatDialog extends StatefulWidget {
 class _NewChatDialogState extends State<_NewChatDialog> {
   String _query = '';
 
+  /// グループを作るモードか。グループ名と、選んだ人のユーザーID
+  bool _group = false;
+  final TextEditingController _name = TextEditingController();
+  final Set<String> _selected = {};
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  bool get _canCreate =>
+      _name.text.trim().isNotEmpty &&
+      _selected.length >= kMinChatGroupOtherMembers;
+
   @override
   Widget build(BuildContext context) {
     final query = _query.trim().toLowerCase();
@@ -368,13 +436,49 @@ class _NewChatDialogState extends State<_NewChatDialog> {
             u.role.label.toLowerCase().contains(query))
           u,
     ];
+    final theme = Theme.of(context);
     return AlertDialog(
       title: const Text('新しい会話'),
       content: SizedBox(
         width: 420,
-        height: 420,
+        height: 460,
         child: Column(
           children: [
+            SegmentedButton<bool>(
+              key: kChatGroupToggleKey,
+              showSelectedIcon: false,
+              segments: const [
+                ButtonSegment<bool>(
+                  value: false,
+                  label: Text('1対1'),
+                  icon: Icon(Icons.person_outline),
+                ),
+                ButtonSegment<bool>(
+                  value: true,
+                  label: Text('グループ'),
+                  icon: Icon(Icons.groups_outlined),
+                ),
+              ],
+              selected: {_group},
+              onSelectionChanged: (selection) =>
+                  setState(() => _group = selection.first),
+            ),
+            const SizedBox(height: 8),
+            if (_group) ...[
+              TextField(
+                key: kChatGroupNameKey,
+                controller: _name,
+                maxLength: kMaxChatGroupNameLength,
+                decoration: const InputDecoration(
+                  labelText: 'グループ名',
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                  counterText: '',
+                ),
+                onChanged: (_) => setState(() {}),
+              ),
+              const SizedBox(height: 8),
+            ],
             TextField(
               key: kChatSearchKey,
               autofocus: true,
@@ -386,7 +490,19 @@ class _NewChatDialogState extends State<_NewChatDialog> {
               ),
               onChanged: (value) => setState(() => _query = value),
             ),
-            const SizedBox(height: 8),
+            if (_group)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    '自分のほかに$kMinChatGroupOtherMembers人以上を選んでください'
+                    '（${_selected.length}人選択中）',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ),
+              ),
+            const SizedBox(height: 4),
             Expanded(
               child: shown.isEmpty
                   ? const Center(child: Text('該当するユーザーがいません'))
@@ -394,21 +510,41 @@ class _NewChatDialogState extends State<_NewChatDialog> {
                       itemCount: shown.length,
                       itemBuilder: (context, i) {
                         final u = shown[i];
+                        final avatar = UserAvatar(
+                          userId: u.id,
+                          name: u.displayName,
+                          cache: widget.icons,
+                          radius: 18,
+                        );
+                        final subtitle = Text(
+                          u.number == null || u.number!.isEmpty
+                              ? u.role.label
+                              : '${u.role.label} ・ ${u.number}',
+                        );
+                        if (_group) {
+                          return CheckboxListTile(
+                            key: chatUserTileKey(u.id),
+                            controlAffinity: ListTileControlAffinity.leading,
+                            secondary: avatar,
+                            title: Text(u.displayName),
+                            subtitle: subtitle,
+                            value: _selected.contains(u.id),
+                            onChanged: (checked) => setState(() {
+                              if (checked == true) {
+                                _selected.add(u.id);
+                              } else {
+                                _selected.remove(u.id);
+                              }
+                            }),
+                          );
+                        }
                         return ListTile(
                           key: chatUserTileKey(u.id),
-                          leading: UserAvatar(
-                            userId: u.id,
-                            name: u.displayName,
-                            cache: widget.icons,
-                            radius: 18,
-                          ),
+                          leading: avatar,
                           title: Text(u.displayName),
-                          subtitle: Text(
-                            u.number == null || u.number!.isEmpty
-                                ? u.role.label
-                                : '${u.role.label} ・ ${u.number}',
-                          ),
-                          onTap: () => Navigator.of(context).pop(u),
+                          subtitle: subtitle,
+                          onTap: () => Navigator.of(context)
+                              .pop(_NewChatResult.direct(u)),
                         );
                       },
                     ),
@@ -421,6 +557,19 @@ class _NewChatDialogState extends State<_NewChatDialog> {
           onPressed: () => Navigator.of(context).pop(),
           child: const Text('キャンセル'),
         ),
+        if (_group)
+          FilledButton(
+            key: kChatGroupCreateKey,
+            onPressed: _canCreate
+                ? () => Navigator.of(context).pop(
+                      _NewChatResult.group(
+                        groupName: _name.text.trim(),
+                        memberIds: _selected.toList(),
+                      ),
+                    )
+                : null,
+            child: const Text('作成'),
+          ),
       ],
     );
   }
@@ -439,10 +588,11 @@ class _ChatConversation extends StatefulWidget {
     required this.chat,
     required this.user,
     required this.roomId,
-    required this.resolvePartner,
+    required this.resolveRoom,
+    required this.userOf,
     required this.imagePicker,
+    required this.loadUsers,
     this.loadProfile,
-    this.partner,
     this.icons,
     this.pollInterval,
     this.onBack,
@@ -452,10 +602,15 @@ class _ChatConversation extends StatefulWidget {
   final AppUser user;
   final String roomId;
 
-  /// 相手。分かっていれば渡す（無ければ [resolvePartner] で調べる）
-  final AppUser? partner;
-  final Future<AppUser?> Function(String roomId) resolvePartner;
+  /// 会話の情報（種類・グループ名・参加者）を調べる
+  final Future<ChatRoomInfo> Function(String roomId) resolveRoom;
+
+  /// ユーザー一覧から名前を引く（まだ読み込めていない人は null）
+  final AppUser? Function(String userId) userOf;
   final ImagePickerService imagePicker;
+
+  /// グループ情報ポップアップで、メンバーの名前を引く・招待する人を選ぶためのユーザー一覧の読み込み
+  final Future<List<AppUser>> Function() loadUsers;
   final UserProfileLoader? loadProfile;
   final UserIconCache? icons;
   final Duration? pollInterval;
@@ -474,7 +629,10 @@ class _ChatConversationState extends State<_ChatConversation> {
 
   /// メッセージID → 画像（読み込み中・読み込み済み）。同じ画像を何度も読まないように持っておく
   final Map<int, Future<ChatImage?>> _imageFutures = {};
-  AppUser? _partner;
+  ChatRoomInfo? _info;
+
+  /// グループから外されて、この会話を開けなくなったか
+  bool _removed = false;
   bool _loaded = false;
   bool _loading = false;
   bool _sending = false;
@@ -498,14 +656,18 @@ class _ChatConversationState extends State<_ChatConversation> {
   @override
   void initState() {
     super.initState();
-    _partner = widget.partner;
     widget.chat.setActiveRoom(widget.roomId);
     widget.chat.repository.changes.addListener(_loadNew);
+    widget.chat.repository.changes.addListener(_loadRoom);
     final interval = widget.pollInterval;
     if (interval != null) {
-      _timer = Timer.periodic(interval, (_) => _loadNew());
+      _timer = Timer.periodic(interval, (_) {
+        _loadNew();
+        // グループ名・メンバー・アイコンの変更（他の端末からのものも）を拾う
+        _loadRoom();
+      });
     }
-    _loadPartner();
+    _loadRoom();
     _loadNew();
   }
 
@@ -513,17 +675,21 @@ class _ChatConversationState extends State<_ChatConversation> {
   void dispose() {
     _timer?.cancel();
     widget.chat.repository.changes.removeListener(_loadNew);
+    widget.chat.repository.changes.removeListener(_loadRoom);
     widget.chat.clearActiveRoom(widget.roomId);
     _controller.dispose();
     _focusNode.dispose();
     super.dispose();
   }
 
-  Future<void> _loadPartner() async {
+  Future<void> _loadRoom() async {
     try {
-      final partner = await widget.resolvePartner(widget.roomId);
+      final info = await widget.resolveRoom(widget.roomId);
       if (!mounted) return;
-      setState(() => _partner = partner);
+      setState(() => _info = info);
+    } on ChatRoomAccessException {
+      // グループから外された（会話が開けなくなった）
+      if (mounted && !_removed) setState(() => _removed = true);
     } catch (_) {
       // 名前が出ないだけで、メッセージのやり取りはできる
     }
@@ -721,6 +887,7 @@ class _ChatConversationState extends State<_ChatConversation> {
 
   @override
   Widget build(BuildContext context) {
+    if (_removed) return _buildRemoved();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -733,13 +900,64 @@ class _ChatConversationState extends State<_ChatConversation> {
     );
   }
 
+  /// グループから外されたときの表示（メッセージも入力欄も出さない）
+  Widget _buildRemoved() {
+    return Center(
+      key: const ValueKey('chat_removed'),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Text('このグループから外されました'),
+          if (widget.onBack != null)
+            TextButton(
+              key: kChatBackKey,
+              onPressed: widget.onBack,
+              child: const Text('会話一覧へ'),
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// グループの情報ポップアップ（招待・メンバー削除・メンバー情報・アイコン・グループ名）を開く
+  void _openGroupInfo() {
+    showChatGroupDialog(
+      context,
+      repository: widget.chat.repository,
+      user: widget.user,
+      roomId: widget.roomId,
+      loadUsers: widget.loadUsers,
+      imagePicker: widget.imagePicker,
+      loadProfile: widget.loadProfile,
+      icons: widget.icons,
+    );
+  }
+
   Widget _buildHeader() {
     final theme = Theme.of(context);
-    final partner = _partner;
-    final name = partner?.displayName ?? 'ユーザー';
-    return Padding(
+    final info = _info;
+    final isGroup = info?.isGroup ?? false;
+    final partnerId = info?.partnerOf(widget.user.id);
+    final partner = partnerId == null ? null : widget.userOf(partnerId);
+
+    final String name;
+    final String? subtitle;
+    if (isGroup) {
+      // グループは、グループ名と参加者（人数・名前）を出す
+      name = info!.name;
+      final names = [
+        for (final id in info.memberIds)
+          widget.userOf(id)?.displayName ?? 'ユーザー',
+      ];
+      subtitle = '${info.memberIds.length}人: ${names.join('、')}';
+    } else {
+      name = partner?.displayName ?? 'ユーザー';
+      subtitle = partner?.role.label;
+    }
+    final header = Padding(
       padding: const EdgeInsets.fromLTRB(8, 12, 16, 12),
       child: Row(
+        key: isGroup ? kChatGroupHeaderKey : null,
         children: [
           if (widget.onBack != null)
             IconButton(
@@ -750,7 +968,15 @@ class _ChatConversationState extends State<_ChatConversation> {
             )
           else
             const SizedBox(width: 8),
-          if (partner != null)
+          if (isGroup)
+            ChatGroupAvatar(
+              repository: widget.chat.repository,
+              roomId: widget.roomId,
+              userId: widget.user.id,
+              iconUpdatedAt: info!.iconUpdatedAt,
+              radius: 18,
+            )
+          else if (partner != null)
             UserAvatarButton(
               userId: partner.id,
               name: name,
@@ -770,9 +996,11 @@ class _ChatConversationState extends State<_ChatConversation> {
                   overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.titleMedium,
                 ),
-                if (partner != null)
+                if (subtitle != null)
                   Text(
-                    partner.role.label,
+                    subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.bodySmall
                         ?.copyWith(color: theme.colorScheme.outline),
                   ),
@@ -781,6 +1009,13 @@ class _ChatConversationState extends State<_ChatConversation> {
           ),
         ],
       ),
+    );
+    // グループでは、ヘッダー（アイコンや名前）をタップするとグループの情報ポップアップを開く
+    if (!isGroup) return header;
+    return InkWell(
+      key: kChatGroupInfoOpenKey,
+      onTap: _openGroupInfo,
+      child: header,
     );
   }
 
@@ -812,6 +1047,10 @@ class _ChatConversationState extends State<_ChatConversation> {
               key: chatMessageKey(message.id),
               message: message,
               mine: mine,
+              // グループでは、他の人のメッセージに発言者の名前を出す
+              senderName: (_info?.isGroup ?? false) && !mine
+                  ? (widget.userOf(message.senderId)?.displayName ?? 'ユーザー')
+                  : null,
               imageFuture: message.hasImage ? _imageFor(message.id) : null,
               highlighted: message.id == _editing?.id,
               onEdit: mine ? () => _startEdit(message) : null,
@@ -1064,6 +1303,7 @@ class _MessageBubble extends StatelessWidget {
     super.key,
     required this.message,
     required this.mine,
+    this.senderName,
     this.imageFuture,
     this.highlighted = false,
     this.onEdit,
@@ -1071,6 +1311,9 @@ class _MessageBubble extends StatelessWidget {
 
   final ChatMessage message;
   final bool mine;
+
+  /// 発言者の名前（グループの他の人のメッセージだけ）。null なら出さない
+  final String? senderName;
 
   /// 画像の読み込み。画像が無いメッセージは null
   final Future<ChatImage?>? imageFuture;
@@ -1122,6 +1365,16 @@ class _MessageBubble extends StatelessWidget {
             crossAxisAlignment:
                 mine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
             children: [
+              if (senderName != null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 2, left: 4),
+                  child: Text(
+                    senderName!,
+                    key: ValueKey('chat_sender_${message.id}'),
+                    style: theme.textTheme.labelSmall
+                        ?.copyWith(color: scheme.outline),
+                  ),
+                ),
               Row(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.center,

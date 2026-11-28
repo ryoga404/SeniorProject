@@ -52,6 +52,28 @@ class InvalidClassRoomInputException extends ClassRoomException {
   const InvalidClassRoomInputException(super.message);
 }
 
+/// 限定公開の対象を整える（重複・空文字を除く）。
+/// 限定公開にできるのは教員（学生以外）だけで、学生が指定したときは [ClassRoomPermissionException]。
+/// 対象が空なら全員に公開（学生でもできる）
+List<String> normalizePostRecipients(
+  Iterable<String> ids, {
+  required UserRole actorRole,
+}) {
+  final unique = <String>{
+    for (final id in ids)
+      if (id.trim().isNotEmpty) id,
+  };
+  if (unique.isEmpty) return const [];
+  if (!actorRole.isStaff) throw const ClassRoomPermissionException();
+  return unique.toList();
+}
+
+/// 限定公開の対象が、クラスに所属する学生ではないときのエラー
+class InvalidPostRecipientException extends InvalidClassRoomInputException {
+  const InvalidPostRecipientException()
+      : super('公開する相手は、このクラスに所属する学生から選んでください');
+}
+
 enum ClassFileSort { newest, oldest, nameAscending, nameDescending, sizeAscending, sizeDescending }
 
 String effectiveActorId(String? actorId, String displayName) =>
@@ -196,12 +218,24 @@ void validateFileInput({
 /// 通常は [SqfliteClassRoomRepository]（端末内のSQLite＋ファイル保存）を使い、
 /// テストではメモリ上の [InMemoryClassRoomRepository] を使う。
 abstract class ClassRoomRepository {
-  /// クラスの連絡事項を、新しい順で返す
-  Future<List<ClassPost>> posts(String classId);
+  /// クラスの連絡事項を、新しい順で返す。
+  ///
+  /// [viewerId] と [viewerRole] を渡すと、その人が見られる投稿だけを返す
+  /// （特定の学生だけに公開した投稿は、投稿者・管理者・対象の学生以外には見えない）。
+  /// どちらかを省略すると全部返す（ログインなしの開発用や、通知の作成など内部の用途）
+  Future<List<ClassPost>> posts(
+    String classId, {
+    String? viewerId,
+    UserRole? viewerRole,
+  });
 
   /// 連絡事項を投稿する（画像は [images]。最大 [kMaxPostImages] 枚。タグは [tags]）。
   /// 入力が正しくなければ [InvalidClassRoomInputException]、
   /// クラスが無ければ [ClassRoomClassNotFoundException]
+  ///
+  /// [recipientIds] を渡すと、その学生だけに公開する（空ならクラスの全員に公開）。
+  /// 限定公開にできるのは教員（学生以外）だけで、学生が指定したときは [ClassRoomPermissionException]。
+  /// 対象がこのクラスに所属する学生でないときは [InvalidPostRecipientException]
   Future<ClassPost> addPost({
     required String classId,
     required String author,
@@ -211,6 +245,7 @@ abstract class ClassRoomRepository {
     UserRole? authorRole,
     List<ClassPostImage> images = const [],
     List<ClassPostTag> tags = const [],
+    List<String> recipientIds = const [],
   });
 
   /// 連絡事項を編集する。投稿者本人だけができる。更新後の投稿を返す。
@@ -227,6 +262,7 @@ abstract class ClassRoomRepository {
     List<int> removeImageIds = const [],
     List<ClassPostImage> addImages = const [],
     List<ClassPostTag>? tags,
+    List<String>? recipientIds,
   });
 
   /// [userId] がまだ読んでいない、掲示板の投稿を新しい順で返す（ホーム画面の「お知らせ」用）。
@@ -254,6 +290,7 @@ abstract class ClassRoomRepository {
     required String classId,
     required String userId,
     required String displayName,
+    UserRole? role,
   });
 
   /// 連絡事項を削除。本人または上位ロールのみ。
@@ -414,15 +451,35 @@ class InMemoryClassRoomRepository implements ClassRoomRepository {
   }
 
   @override
-  Future<List<ClassPost>> posts(String classId) async {
+  Future<List<ClassPost>> posts(
+    String classId, {
+    String? viewerId,
+    UserRole? viewerRole,
+  }) async {
     return _posts.values
         .where((p) => p.classId == classId)
+        .where(
+          (p) =>
+              viewerId == null ||
+              viewerRole == null ||
+              p.isVisibleTo(viewerId, viewerRole),
+        )
         .map(_view)
         .toList()
       ..sort((a, b) {
         final byTime = b.createdAt.compareTo(a.createdAt);
         return byTime != 0 ? byTime : b.id.compareTo(a.id);
       });
+  }
+
+  /// 限定公開の対象が、クラスに所属する学生だけか確かめる
+  void _requireStudentMembers(String classId, List<String> recipientIds) {
+    for (final id in recipientIds) {
+      final member = _members[classId]?[id];
+      if (member == null || !member.role.isStudent) {
+        throw const InvalidPostRecipientException();
+      }
+    }
   }
 
   @override
@@ -435,6 +492,7 @@ class InMemoryClassRoomRepository implements ClassRoomRepository {
     UserRole? authorRole,
     List<ClassPostImage> images = const [],
     List<ClassPostTag> tags = const [],
+    List<String> recipientIds = const [],
   }) async {
     validatePostInput(
       author: author,
@@ -443,7 +501,12 @@ class InMemoryClassRoomRepository implements ClassRoomRepository {
       hasImages: images.isNotEmpty,
     );
     validatePostImages(images);
+    final recipients = normalizePostRecipients(
+      recipientIds,
+      actorRole: effectiveRole(authorRole),
+    );
     await _requireClass(classId);
+    _requireStudentMembers(classId, recipients);
     final post = ClassPost(
       id: _nextPostId++,
       classId: classId,
@@ -454,6 +517,7 @@ class InMemoryClassRoomRepository implements ClassRoomRepository {
       body: body.trim(),
       createdAt: _now(),
       tags: decodeClassPostTags(encodeClassPostTags(tags)),
+      recipientIds: recipients,
     );
     _posts[post.id] = post;
     if (images.isNotEmpty) {
@@ -474,6 +538,7 @@ class InMemoryClassRoomRepository implements ClassRoomRepository {
     List<int> removeImageIds = const [],
     List<ClassPostImage> addImages = const [],
     List<ClassPostTag>? tags,
+    List<String>? recipientIds,
   }) async {
     final current = _posts[id];
     if (current == null) throw const ClassPostNotFoundException();
@@ -505,10 +570,21 @@ class InMemoryClassRoomRepository implements ClassRoomRepository {
     final newTags = tags == null
         ? current.tags
         : decodeClassPostTags(encodeClassPostTags(tags));
+    final newRecipients = recipientIds == null
+        ? current.recipientIds
+        : normalizePostRecipients(
+            recipientIds,
+            actorRole: effectiveRole(actorRole),
+          );
+    if (recipientIds != null &&
+        !sameClassPostRecipients(newRecipients, current.recipientIds)) {
+      _requireStudentMembers(current.classId, newRecipients);
+    }
     final changed = newTitle != current.title ||
         newBody != current.body ||
         removing.isNotEmpty ||
         addImages.isNotEmpty ||
+        !sameClassPostRecipients(newRecipients, current.recipientIds) ||
         !sameClassPostTags(newTags, current.tags);
     if (!changed) return _view(current);
 
@@ -522,6 +598,7 @@ class InMemoryClassRoomRepository implements ClassRoomRepository {
       body: newBody,
       editedAt: _now(),
       tags: newTags,
+      recipientIds: newRecipients,
     );
     return _view(_posts[id]!);
   }
@@ -575,6 +652,7 @@ class InMemoryClassRoomRepository implements ClassRoomRepository {
           schoolClass?.createdBy == userId ||
           (_members[post.classId]?.containsKey(userId) ?? false);
       if (!canEnter) continue;
+      if (!post.isVisibleTo(userId, role)) continue;
       result.add(
         ClassPostDigest(
           post: _view(post),
@@ -620,9 +698,12 @@ class InMemoryClassRoomRepository implements ClassRoomRepository {
     required String classId,
     required String userId,
     required String displayName,
+    UserRole? role,
   }) async {
     for (final post in _posts.values) {
       if (post.classId != classId || post.authorId == userId) continue;
+      // 見られない限定公開の投稿は、読んだことにしない
+      if (!post.isVisibleTo(userId, role ?? UserRole.student)) continue;
       _reads.putIfAbsent(post.id, () => {}).putIfAbsent(
             userId,
             () => ClassReadReceipt(
@@ -797,10 +878,14 @@ class InMemoryClassRoomRepository implements ClassRoomRepository {
     required String classId,
   }) async {
     if (!_posts.containsKey(postId)) throw const ClassPostNotFoundException();
+    final readPost = _posts[postId]!;
     return ClassReadSummary(
       readers: (_reads[postId]?.values ?? const <ClassReadReceipt>[]).toList()
         ..sort((a, b) => a.readAt.compareTo(b.readAt)),
-      memberCount: (_members[classId]?.length ?? 0),
+      // 限定公開の投稿は、対象の学生の人数が分母
+      memberCount: readPost.isRestricted
+          ? readPost.recipientIds.length
+          : (_members[classId]?.length ?? 0),
     );
   }
 

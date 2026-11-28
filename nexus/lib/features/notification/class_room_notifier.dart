@@ -10,7 +10,8 @@ import 'notification_repository.dart';
 /// クラスルームでの操作を、関係する人への通知にする。
 ///
 /// 誰に送るか:
-/// - 新しい投稿・投稿の編集 → クラスのメンバー全員（[ClassRoomRepository.members]）
+/// - 新しい投稿・投稿の編集 → クラスのメンバー全員（[ClassRoomRepository.members]）。
+///   特定の学生だけに公開した投稿は、その学生（[ClassPost.recipientIds]）だけ
 /// - 投稿へのコメント → その投稿をした人
 /// - コメントへの返信 → そのコメントをした人
 /// - 投稿・コメントへのリアクション → その投稿・コメントをした人
@@ -138,9 +139,12 @@ class ClassRoomNotifier {
   }) async {
     try {
       final members = await classRoomRepository.members(post.classId);
+      // 特定の学生だけに公開した投稿は、その学生だけに通知する（他のメンバーにタイトルを見せない）
       final recipients = <String>{
         for (final member in members)
-          if (_shouldSend(member.userId, actorId: post.authorId)) member.userId,
+          if (_shouldSend(member.userId, actorId: post.authorId) &&
+              (!post.isRestricted || post.recipientIds.contains(member.userId)))
+            member.userId,
       };
       if (recipients.isEmpty) return 0;
       await notifications.addAll([

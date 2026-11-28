@@ -148,6 +148,18 @@ class SqfliteClassRoomRepository implements ClassRoomRepository {
       'ORDER BY x.created_at ASC',
       args,
     );
+    final recipientRows = await _db.rawQuery(
+      'SELECT x.post_id, x.user_id FROM class_post_recipients x '
+      'JOIN $_postsTable p ON p.post_id = x.post_id WHERE $filter '
+      'ORDER BY x.rowid ASC',
+      args,
+    );
+    final recipientsByPost = <int, List<String>>{};
+    for (final row in recipientRows) {
+      recipientsByPost
+          .putIfAbsent(row['post_id']! as int, () => [])
+          .add(row['user_id']! as String);
+    }
 
     final imageIdsByPost = <int, List<int>>{};
     for (final row in imageRows) {
@@ -185,6 +197,7 @@ class SqfliteClassRoomRepository implements ClassRoomRepository {
             postReactions[row['post_id']! as int] ?? const [],
           ),
           replies: repliesByPost[row['post_id']! as int] ?? const [],
+          recipientIds: recipientsByPost[row['post_id']! as int] ?? const [],
         ),
     ];
   }
@@ -195,9 +208,65 @@ class SqfliteClassRoomRepository implements ClassRoomRepository {
     return posts.single;
   }
 
+  /// [userId]（役割 [role]）が見られる投稿だけに絞る条件（class_posts は別名 p）。
+  ///
+  /// 公開範囲を限っていない投稿は誰でも、限っている投稿は投稿者本人・対象の学生・管理者だけ
+  ({String sql, List<Object?> args}) _visibleTo(String userId, UserRole role) {
+    if (role.isAdmin) return (sql: '1 = 1', args: const <Object?>[]);
+    return (
+      sql: 'NOT EXISTS (SELECT 1 FROM class_post_recipients vr '
+          'WHERE vr.post_id = p.post_id) '
+          'OR p.author_id = ? '
+          'OR EXISTS (SELECT 1 FROM class_post_recipients vr2 '
+          'WHERE vr2.post_id = p.post_id AND vr2.user_id = ?)',
+      args: <Object?>[userId, userId],
+    );
+  }
+
+  /// 限定公開の対象が、クラスに所属する学生だけか確かめる
+  Future<void> _requireStudentMembers(
+    DatabaseExecutor db,
+    String classId,
+    List<String> recipientIds,
+  ) async {
+    for (final id in recipientIds) {
+      final rows = await db.rawQuery(
+        'SELECT 1 FROM class_members cm '
+        'JOIN users u ON u.user_id = cm.user_id '
+        "WHERE cm.class_id = ? AND cm.user_id = ? AND u.role = 'student' "
+        'LIMIT 1',
+        [classId, id],
+      );
+      if (rows.isEmpty) throw const InvalidPostRecipientException();
+    }
+  }
+
+  Future<List<String>> _recipientsOf(DatabaseExecutor db, int postId) async {
+    final rows = await db.query(
+      'class_post_recipients',
+      columns: ['user_id'],
+      where: 'post_id = ?',
+      whereArgs: [postId],
+      orderBy: 'rowid ASC',
+    );
+    return [for (final row in rows) row['user_id']! as String];
+  }
+
   @override
-  Future<List<ClassPost>> posts(String classId) =>
-      _loadPosts('p.class_id = ?', [classId]);
+  Future<List<ClassPost>> posts(
+    String classId, {
+    String? viewerId,
+    UserRole? viewerRole,
+  }) {
+    if (viewerId == null || viewerRole == null) {
+      return _loadPosts('p.class_id = ?', [classId]);
+    }
+    final visible = _visibleTo(viewerId, viewerRole);
+    return _loadPosts(
+      'p.class_id = ? AND (${visible.sql})',
+      [classId, ...visible.args],
+    );
+  }
 
   @override
   Future<ClassPost> addPost({
@@ -209,6 +278,7 @@ class SqfliteClassRoomRepository implements ClassRoomRepository {
     UserRole? authorRole,
     List<ClassPostImage> images = const [],
     List<ClassPostTag> tags = const [],
+    List<String> recipientIds = const [],
   }) async {
     validatePostInput(
       author: author,
@@ -217,9 +287,14 @@ class SqfliteClassRoomRepository implements ClassRoomRepository {
       hasImages: images.isNotEmpty,
     );
     validatePostImages(images);
+    final recipients = normalizePostRecipients(
+      recipientIds,
+      actorRole: effectiveRole(authorRole),
+    );
     final createdAt = _now();
     final id = await _db.transaction((txn) async {
       await _requireClass(txn, classId);
+      await _requireStudentMembers(txn, classId, recipients);
       final id = await txn.insert(_postsTable, {
         'class_id': classId,
         'author_id': effectiveActorId(authorId, author),
@@ -238,6 +313,12 @@ class SqfliteClassRoomRepository implements ClassRoomRepository {
           'sort_order': i,
         });
       }
+      for (final userId in recipients) {
+        await txn.insert('class_post_recipients', {
+          'post_id': id,
+          'user_id': userId,
+        });
+      }
       return id;
     });
     return _loadPost(id);
@@ -253,6 +334,7 @@ class SqfliteClassRoomRepository implements ClassRoomRepository {
     List<int> removeImageIds = const [],
     List<ClassPostImage> addImages = const [],
     List<ClassPostTag>? tags,
+    List<String>? recipientIds,
   }) async {
     final rows = await _db.query(
       _postsTable,
@@ -291,10 +373,23 @@ class SqfliteClassRoomRepository implements ClassRoomRepository {
     final newTitle = title.trim();
     final newBody = body.trim();
     final newTags = tags == null ? current.tags : decodeClassPostTags(encodeClassPostTags(tags));
+    final currentRecipients = await _recipientsOf(_db, id);
+    final newRecipients = recipientIds == null
+        ? currentRecipients
+        : normalizePostRecipients(
+            recipientIds,
+            actorRole: effectiveRole(actorRole),
+          );
+    final recipientsChanged =
+        !sameClassPostRecipients(newRecipients, currentRecipients);
+    if (recipientsChanged) {
+      await _requireStudentMembers(_db, current.classId, newRecipients);
+    }
     final changed = newTitle != current.title ||
         newBody != current.body ||
         removing.isNotEmpty ||
         addImages.isNotEmpty ||
+        recipientsChanged ||
         !sameClassPostTags(newTags, current.tags);
     if (!changed) return _loadPost(id);
 
@@ -317,6 +412,19 @@ class SqfliteClassRoomRepository implements ClassRoomRepository {
           where: 'image_id = ? AND post_id = ?',
           whereArgs: [imageId, id],
         );
+      }
+      if (recipientsChanged) {
+        await txn.delete(
+          'class_post_recipients',
+          where: 'post_id = ?',
+          whereArgs: [id],
+        );
+        for (final userId in newRecipients) {
+          await txn.insert('class_post_recipients', {
+            'post_id': id,
+            'user_id': userId,
+          });
+        }
       }
       if (addImages.isNotEmpty) {
         final maxRows = await txn.rawQuery(
@@ -357,11 +465,14 @@ class SqfliteClassRoomRepository implements ClassRoomRepository {
       args.addAll([userId, userId]);
     }
     args.addAll(conditionArgs);
+    // 限定公開の投稿は、見られる人の分だけ
+    final visible = _visibleTo(userId, role);
+    args.addAll(visible.args);
     args.add(limit);
     final rows = await _db.rawQuery(
       'SELECT p.*, c.name AS class_name FROM $_postsTable p '
       'JOIN classes c ON c.class_id = p.class_id '
-      'WHERE $access AND ($condition) '
+      'WHERE $access AND ($condition) AND (${visible.sql}) '
       'ORDER BY p.created_at DESC, p.post_id DESC LIMIT ?',
       args,
     );
@@ -410,13 +521,16 @@ class SqfliteClassRoomRepository implements ClassRoomRepository {
     required String classId,
     required String userId,
     required String displayName,
+    UserRole? role,
   }) async {
-    // すでに既読のものは、読んだ時刻を変えないようそのままにする（INSERT OR IGNORE）
+    // すでに既読のものは、読んだ時刻を変えないようそのままにする（INSERT OR IGNORE）。
+    // 見られない限定公開の投稿は、読んだことにしない
+    final visible = _visibleTo(userId, role ?? UserRole.student);
     await _db.rawInsert(
       'INSERT OR IGNORE INTO class_post_reads (post_id, user_id, read_at) '
       'SELECT p.post_id, ?, ? FROM $_postsTable p '
-      'WHERE p.class_id = ? AND p.author_id <> ?',
-      [userId, _now().toIso8601String(), classId, userId],
+      'WHERE p.class_id = ? AND p.author_id <> ? AND (${visible.sql})',
+      [userId, _now().toIso8601String(), classId, userId, ...visible.args],
     );
   }
 
@@ -736,6 +850,13 @@ ORDER BY r.read_at ASC''', [postId]);
         [classId],
       ),
     ) ?? 0;
+    // 限定公開の投稿は、対象の学生の人数が分母
+    final recipientCount = Sqflite.firstIntValue(
+      await _db.rawQuery(
+        'SELECT COUNT(*) FROM class_post_recipients WHERE post_id = ?',
+        [postId],
+      ),
+    ) ?? 0;
     return ClassReadSummary(
       readers: [
         for (final row in rows)
@@ -745,7 +866,7 @@ ORDER BY r.read_at ASC''', [postId]);
             readAt: DateTime.parse(row['read_at']! as String),
           ),
       ],
-      memberCount: count,
+      memberCount: recipientCount > 0 ? recipientCount : count,
     );
   }
 

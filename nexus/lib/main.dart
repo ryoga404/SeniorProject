@@ -23,6 +23,7 @@ import 'features/chat/sqflite_chat_repository.dart';
 import 'features/class_room/class_room_repository.dart';
 import 'features/class_room/local_file_service.dart';
 import 'features/class_room/sqflite_class_room_repository.dart';
+import 'features/notification/class_room_notifier.dart';
 import 'features/notification/local_system_notifier.dart';
 import 'features/notification/notification_center.dart';
 import 'features/notification/notification_repository.dart';
@@ -205,6 +206,8 @@ class NexusApp extends StatelessWidget {
     final classes = classRepository ?? InMemoryClassRepository();
     final rooms =
         classRoomRepository ?? InMemoryClassRoomRepository(classRepository: classes);
+    // 時間割・クラスルームの通知は、同じ保存先に作る（省略時はメモリ上）
+    final notifications = notificationRepository ?? InMemoryNotificationRepository();
     return NexusApp._(
       key: key,
       subjectRepository: subjectRepository,
@@ -232,7 +235,14 @@ class NexusApp extends StatelessWidget {
       timetableNotifier: TimetableChangeNotifier(
         classRoomRepository: rooms,
         classRepository: classes,
-        notifications: notificationRepository ?? InMemoryNotificationRepository(),
+        notifications: notifications,
+      ),
+      // クラスルームの投稿・編集・コメント・リアクションを、関係する人への通知にする。
+      // 特定の学生だけに公開した投稿は、その学生にだけ通知する
+      classRoomNotifier: ClassRoomNotifier(
+        classRoomRepository: rooms,
+        classRepository: classes,
+        notifications: notifications,
       ),
     );
   }
@@ -254,6 +264,7 @@ class NexusApp extends StatelessWidget {
     required this.notificationCenter,
     required this.chatCenter,
     required this.timetableNotifier,
+    required this.classRoomNotifier,
   });
 
   final SubjectRepository subjectRepository;
@@ -295,6 +306,9 @@ class NexusApp extends StatelessWidget {
   /// 時間割を追加・更新したときに、そのクラスのユーザーへの通知を作る。
   final TimetableChangeNotifier timetableNotifier;
 
+  /// クラスルームでの操作を通知にする。
+  final ClassRoomNotifier classRoomNotifier;
+
   @override
   Widget build(BuildContext context) {
     Widget homeFor() => HomeScreen(
@@ -313,11 +327,13 @@ class NexusApp extends StatelessWidget {
       notificationCenter: notificationCenter,
       chatCenter: chatCenter,
       timetableNotifier: timetableNotifier,
+      classRoomNotifier: classRoomNotifier,
     );
 
     final auth = session;
     return MaterialApp(
       title: 'NEXUS',
+      debugShowCheckedModeBanner: false,
       theme: ThemeData(colorSchemeSeed: Colors.indigo, useMaterial3: true),
       home: auth == null
           ? homeFor()

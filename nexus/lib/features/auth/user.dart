@@ -7,9 +7,9 @@
 ///
 /// ユーザーを作れる役割は決まっている:
 /// - 管理者: 教員（すべての職種）と学生
-/// - 教員（上位・通常）: 自分より下位の教員（就職・事務・広報を含む）と学生
-/// - 教員（就職・事務・広報）: 誰も作れない（学生も作れない）。就職・事務・広報は互いに別系統（[TeacherLine]）で、
-///   たとえ [level] が低くても、他の系統の教員は作れない（就職の教員が事務の教員を作れない、など）
+/// - 教員（上位）: 教員（通常）・教員（就職）・教員（事務）・教員（広報）。学生は作れない
+/// - 教員（通常）: 学生だけ
+/// - 教員（就職・事務・広報）: 誰も作れない
 /// - 学生: 作れない
 ///
 /// 利用停止・退職・卒業などのアカウント状態は、まだ持たない（役割とは別に扱う）。
@@ -96,30 +96,26 @@ enum UserRole {
   /// この役割のユーザーが、[target] の役割のユーザーを作れるか
   bool canCreate(UserRole target) => creatableRoles.contains(target);
 
-  /// この役割のユーザーが作れる役割。教員の職種は上位から順、最後に学生。
+  /// この役割が作れる役割。教員の職種は上位から順、最後に学生。
   ///
   /// - 管理者: 教員すべてと学生
-  /// - 教員（上位・通常）: 自分より [level] が低い教員（どの系統でも）と学生
-  /// - 教員（就職・事務・広報）: なし。自分と同じ系統に下位の役割がなく、学生も作れない
-  /// - 学生: なし
+  /// - 教員（上位）: 教員（通常）・教員（就職）・教員（事務）・教員（広報）
+  /// - 教員（通常）: 学生だけ
+  /// - 教員（就職・事務・広報）・学生: なし
   List<UserRole> get creatableRoles {
-    if (isStudent) return const [];
-    return [
-      for (final role in teacherRoles)
-        if (_canCreateTeacher(role)) role,
-      if (_canCreateStudent) UserRole.student,
-    ];
-  }
-
-  /// 学生を作れるか。管理者と、上位・通常の教員だけ（就職・事務・広報は不可）
-  bool get _canCreateStudent => isAdmin || line == TeacherLine.main;
-
-  /// この役割が、教員の役割 [target] を作れるか（学生は [creatableRoles] で別に足す）
-  bool _canCreateTeacher(UserRole target) {
-    if (isAdmin) return true;
-    if (target.level >= level) return false;
-    // 上位・通常の教員は全系統の下位を作れる。就職・事務・広報は自分の系統の下位だけ
-    return line == TeacherLine.main || line == target.line;
+    switch (this) {
+      case UserRole.admin:
+        return const [...teacherRoles, UserRole.student];
+      case UserRole.seniorTeacher:
+        return const [teacher, careerTeacher, clerkTeacher, publicityTeacher];
+      case UserRole.teacher:
+        return const [UserRole.student];
+      case UserRole.careerTeacher:
+      case UserRole.clerkTeacher:
+      case UserRole.publicityTeacher:
+      case UserRole.student:
+        return const [];
+    }
   }
 
   /// DBの値から役割を得る。未知の値なら [ArgumentError]

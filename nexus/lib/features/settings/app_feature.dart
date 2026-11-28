@@ -9,6 +9,7 @@ enum AppFeature {
   timetable(label: '時間割', icon: Icons.calendar_month_outlined),
   subject(label: '科目', icon: Icons.menu_book_outlined),
   schoolClass(label: 'クラス', icon: Icons.groups_outlined),
+  course(label: '学科', icon: Icons.school_outlined),
   applications(label: '各種申請', icon: Icons.description_outlined),
   academicRecords(label: '出席・成績', icon: Icons.assessment_outlined);
 

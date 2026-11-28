@@ -24,6 +24,13 @@ const Key kPostReplyFieldKey = ValueKey('class_room_post_reply');
 const Key kPostReplySubmitKey = ValueKey('class_room_post_reply_submit');
 const Key kPostImageErrorKey = ValueKey('class_room_post_image_error');
 Key kPostTagKey(ClassPostTag tag) => ValueKey('class_room_post_tag_${tag.dbValue}');
+
+/// 特定の学生だけに公開する設定（教員のみ）をテストで探すためのキー
+const Key kPostRestrictKey = ValueKey('class_room_post_restrict');
+const Key kPostRecipientsAllKey = ValueKey('class_room_post_recipients_all');
+const Key kPostRecipientErrorKey = ValueKey('class_room_post_recipient_error');
+Key kPostRecipientKey(String userId) =>
+    ValueKey('class_room_post_recipient_$userId');
 const Key kFilesButtonKey = ValueKey('class_room_files_button');
 const Key kMembersButtonKey = ValueKey('class_room_members_button');
 const Key kTimetableButtonKey = ValueKey('class_room_timetable_button');
@@ -105,7 +112,12 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
 
   Future<void> _load() async {
     try {
-      final posts = await widget.repository.posts(widget.schoolClass.id);
+      // 特定の学生だけに公開された投稿は、見られる人（本人・対象の学生・管理者）にだけ返る
+      final posts = await widget.repository.posts(
+        widget.schoolClass.id,
+        viewerId: widget.actorId,
+        viewerRole: widget.actorRole,
+      );
       if (!mounted) return;
       setState(() {
         _posts = posts;
@@ -133,6 +145,7 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
         classId: widget.schoolClass.id,
         userId: actorId,
         displayName: widget.authorName,
+        role: widget.actorRole,
       );
     } catch (_) {}
   }
@@ -142,14 +155,35 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
         .showSnackBar(SnackBar(content: Text(message)));
   }
 
+  /// 特定の学生だけに公開するときの、公開先の候補（このクラスに所属する学生）
+  Future<List<ClassMember>> _loadRecipientCandidates() async {
+    try {
+      final members = await widget.repository.members(widget.schoolClass.id);
+      return [
+        for (final member in members)
+          if (member.role.isStudent) member,
+      ];
+    } catch (_) {
+      // 読めなくても、全員に公開する投稿は書ける
+      return const [];
+    }
+  }
+
   /// 投稿を書く（[existing] を渡すと、その投稿の編集）。保存できたら、関係する人への通知も作る
   Future<void> _compose([ClassPost? existing]) async {
+    // 特定の学生だけに公開できるのは教員（学生以外）だけ
+    final canRestrict = effectiveRole(widget.actorRole).isStaff;
+    final candidates =
+        canRestrict ? await _loadRecipientCandidates() : const <ClassMember>[];
+    if (!mounted) return;
     final input = await showDialog<_PostInput>(
       context: context,
       builder: (_) => _PostComposeDialog(
         existing: existing,
         imageLoader: widget.repository.postImage,
         imagePicker: widget.imagePicker,
+        canRestrict: canRestrict,
+        recipientCandidates: candidates,
       ),
     );
     if (input == null) return;
@@ -164,6 +198,7 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
           authorRole: widget.actorRole,
           images: input.addImages,
           tags: input.tags,
+          recipientIds: input.recipientIds ?? const [],
         );
         await widget.notifier?.notifyPostCreated(created);
       } else {
@@ -176,6 +211,7 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
           removeImageIds: input.removeImageIds,
           addImages: input.addImages,
           tags: input.tags,
+          recipientIds: input.recipientIds,
         );
         // 何も変えずに保存したときは編集扱いにならないので、通知もしない
         if (updated.editedAt != existing.editedAt) {
@@ -767,6 +803,7 @@ class _PostInput {
     required this.title,
     required this.body,
     this.tags = const [],
+    this.recipientIds,
     this.addImages = const [],
     this.removeImageIds = const [],
   });
@@ -776,6 +813,10 @@ class _PostInput {
 
   /// 付けるタグ（編集では、これに差し替える）
   final List<ClassPostTag> tags;
+
+  /// 公開する学生のユーザーID。空なら全員に公開。null は、公開範囲を設定できない人（学生）で、
+  /// 新規なら全員に公開、編集なら今のまま
+  final List<String>? recipientIds;
   final List<ClassPostImage> addImages;
   final List<int> removeImageIds;
 }
@@ -787,9 +828,17 @@ class _PostComposeDialog extends StatefulWidget {
     required this.imageLoader,
     required this.imagePicker,
     this.existing,
+    this.canRestrict = false,
+    this.recipientCandidates = const [],
   });
 
   final ClassPost? existing;
+
+  /// 特定の学生だけに公開する設定を出すか（教員のみ）
+  final bool canRestrict;
+
+  /// 公開先として選べる学生（このクラスに所属する学生）
+  final List<ClassMember> recipientCandidates;
   final ClassPostImageLoader imageLoader;
   final ImagePickerService imagePicker;
 
@@ -805,6 +854,11 @@ class _PostComposeDialogState extends State<_PostComposeDialog> {
 
   /// 付けるタグ（重要・締切）
   late Set<ClassPostTag> _tags;
+
+  /// 特定の学生だけに公開するか。公開先に選んだ学生のユーザーID
+  late bool _restricted;
+  late Set<String> _recipients;
+  String? _recipientError;
 
   /// 編集前から付いていて、まだ外していない画像のID
   late List<int> _existingIds;
@@ -830,6 +884,13 @@ class _PostComposeDialogState extends State<_PostComposeDialog> {
     _body.text = widget.existing?.body ?? '';
     _tags = {...?widget.existing?.tags};
     _existingIds = [...?widget.existing?.imageIds];
+    _restricted = widget.existing?.isRestricted ?? false;
+    // クラスから外れた学生は、公開先の候補にないので引き継がない
+    final candidateIds = {for (final m in widget.recipientCandidates) m.userId};
+    _recipients = {
+      for (final id in widget.existing?.recipientIds ?? const <String>[])
+        if (candidateIds.contains(id)) id,
+    };
   }
 
   @override
@@ -867,8 +928,97 @@ class _PostComposeDialogState extends State<_PostComposeDialog> {
     }
   }
 
+  /// 「特定の学生だけに公開」の設定（教員だけに出す）。オフならクラスの全員に公開
+  List<Widget> _buildRestrictSection(ThemeData theme) {
+    if (!widget.canRestrict) return const [];
+    final candidates = widget.recipientCandidates;
+    return [
+      SwitchListTile(
+        key: kPostRestrictKey,
+        contentPadding: EdgeInsets.zero,
+        title: const Text('特定の学生だけに公開'),
+        subtitle: Text(
+          _restricted ? '選んだ学生・自分・管理者だけが見られます' : 'オフならクラスの全員に公開します',
+        ),
+        value: _restricted,
+        onChanged: (value) => setState(() {
+          _restricted = value;
+          _recipientError = null;
+        }),
+      ),
+      if (_restricted) ...[
+        if (candidates.isEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(
+              'このクラスに所属する学生がいません。先に「クラス所属」で学生を追加してください',
+              style: theme.textTheme.bodySmall,
+            ),
+          )
+        else ...[
+          Row(
+            children: [
+              Text(
+                '公開する学生（${_recipients.length}/${candidates.length}人）',
+                style: theme.textTheme.labelLarge,
+              ),
+              const Spacer(),
+              TextButton(
+                key: kPostRecipientsAllKey,
+                onPressed: () => setState(() {
+                  _recipients = {for (final m in candidates) m.userId};
+                  _recipientError = null;
+                }),
+                child: const Text('全員を選ぶ'),
+              ),
+            ],
+          ),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 200),
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                for (final member in candidates)
+                  CheckboxListTile(
+                    key: kPostRecipientKey(member.userId),
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    controlAffinity: ListTileControlAffinity.leading,
+                    title: Text(member.displayName),
+                    value: _recipients.contains(member.userId),
+                    onChanged: (checked) => setState(() {
+                      if (checked == true) {
+                        _recipients.add(member.userId);
+                      } else {
+                        _recipients.remove(member.userId);
+                      }
+                      _recipientError = null;
+                    }),
+                  ),
+              ],
+            ),
+          ),
+        ],
+        if (_recipientError != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+              _recipientError!,
+              key: kPostRecipientErrorKey,
+              style: TextStyle(color: theme.colorScheme.error),
+            ),
+          ),
+      ],
+    ];
+  }
+
   void _submit() {
     if (!_formKey.currentState!.validate()) return;
+    // 限定公開にしたのに、公開先が1人もいない投稿は作れない（誰にも見えなくなる）
+    if (widget.canRestrict && _restricted && _recipients.isEmpty) {
+      setState(() => _recipientError = '公開する学生を1人以上選んでください');
+      return;
+    }
     Navigator.of(context).pop(
       _PostInput(
         title: _title.text,
@@ -879,6 +1029,9 @@ class _PostComposeDialogState extends State<_PostComposeDialog> {
         ],
         addImages: List.of(_added),
         removeImageIds: List.of(_removedIds),
+        recipientIds: widget.canRestrict
+            ? (_restricted ? _recipients.toList() : <String>[])
+            : null,
       ),
     );
   }
@@ -933,6 +1086,8 @@ class _PostComposeDialogState extends State<_PostComposeDialog> {
                       ),
                   ],
                 ),
+                const SizedBox(height: 8),
+                ..._buildRestrictSection(theme),
                 const SizedBox(height: 8),
                 ClassRoomMarkupField(
                   controller: _body,

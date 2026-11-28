@@ -121,6 +121,21 @@ List<ClassPostTag> decodeClassPostTags(String? value) {
   ];
 }
 
+/// 2つのユーザーIDの並びが同じか（並び順は問わない）
+bool _sameIds(List<String> a, List<String> b) {
+  if (a.length != b.length) return false;
+  final sortedA = [...a]..sort();
+  final sortedB = [...b]..sort();
+  for (var i = 0; i < sortedA.length; i++) {
+    if (sortedA[i] != sortedB[i]) return false;
+  }
+  return true;
+}
+
+/// 限定公開の対象の組み合わせが同じか（並び順・重複は問わない）
+bool sameClassPostRecipients(Iterable<String> a, Iterable<String> b) =>
+    _sameIds(a.toSet().toList(), b.toSet().toList());
+
 bool _sameTags(List<ClassPostTag> a, List<ClassPostTag> b) {
   if (a.length != b.length) return false;
   for (var i = 0; i < a.length; i++) {
@@ -172,6 +187,7 @@ class ClassPost {
     this.imageIds = const [],
     this.reactions = const {},
     this.replies = const [],
+    this.recipientIds = const [],
   });
 
   /// 連絡ID（保存先が採番する）
@@ -211,6 +227,21 @@ class ClassPost {
 
   final List<ClassReply> replies;
 
+  /// 限定公開の対象の学生のユーザーID。空ならクラスの全員に公開。
+  /// 空でないとき、この投稿を見られるのは、投稿者本人・管理者・ここにある学生だけ
+  final List<String> recipientIds;
+
+  /// 特定の学生だけに公開している投稿か
+  bool get isRestricted => recipientIds.isNotEmpty;
+
+  /// [userId]（役割 [role]）がこの投稿を見られるか。
+  /// 公開範囲の制限がなければ誰でも。制限があるときは、投稿者本人・管理者・対象の学生だけ
+  bool isVisibleTo(String userId, UserRole role) =>
+      !isRestricted ||
+      role.isAdmin ||
+      authorId == userId ||
+      recipientIds.contains(userId);
+
   bool get isEdited => editedAt != null;
 
   ClassPost copyWith({
@@ -221,6 +252,7 @@ class ClassPost {
     List<int>? imageIds,
     ClassReactions? reactions,
     List<ClassReply>? replies,
+    List<String>? recipientIds,
   }) {
     return ClassPost(
       id: id,
@@ -236,6 +268,7 @@ class ClassPost {
       imageIds: imageIds ?? this.imageIds,
       reactions: reactions ?? this.reactions,
       replies: replies ?? this.replies,
+      recipientIds: recipientIds ?? this.recipientIds,
     );
   }
 
@@ -244,6 +277,7 @@ class ClassPost {
     return identical(this, other) ||
         other is ClassPost &&
             _sameTags(other.tags, tags) &&
+            _sameIds(other.recipientIds, recipientIds) &&
             other.id == id &&
             other.classId == classId &&
             other.authorId == authorId &&
@@ -268,6 +302,7 @@ class ClassPost {
         createdAt,
         editedAt,
         Object.hashAll(tags),
+        Object.hashAll([...recipientIds]..sort()),
         replies,
       );
 

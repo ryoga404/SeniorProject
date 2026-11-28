@@ -13,6 +13,8 @@ const Key kClassImageButtonKey = ValueKey('class_room_image_button');
 const Key kPostCommentButtonKey = ValueKey('class_room_post_comment_button');
 
 Key classPostCardKey(int postId) => ValueKey('class_post_$postId');
+Key classPostRestrictedKey(int postId) =>
+    ValueKey('class_post_restricted_$postId');
 Key classPostImageKey(int imageId) => ValueKey('class_post_image_$imageId');
 Key classPendingImageKey(int index) => ValueKey('class_pending_image_$index');
 Key classPendingImageRemoveKey(int index) =>
@@ -774,6 +776,43 @@ class ClassPostCard extends StatelessWidget {
                 ),
               ],
             ),
+            if (post.isRestricted) ...[
+              const SizedBox(height: 10),
+              Padding(
+                padding: const EdgeInsets.only(right: 12),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Container(
+                    key: classPostRestrictedKey(post.id),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: scheme.secondaryContainer,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.lock_outline,
+                          size: 14,
+                          color: scheme.onSecondaryContainer,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          '限定公開（${post.recipientIds.length}人）',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                            color: scheme.onSecondaryContainer,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
             if (post.tags.isNotEmpty) ...[
               const SizedBox(height: 10),
               Padding(

@@ -349,18 +349,18 @@ class _UserEditScreenState extends State<UserEditScreen> {
                         const SizedBox(height: 12),
                         DropdownButtonFormField<String>(
                           key: kEditUserGenderKey,
-                          value: _gender.isEmpty ? null : _gender,
+                          // 以前「その他」「未回答」で保存されたものは選び直してもらう
+                          value: kGenderOptions.contains(_gender) ? _gender : null,
                           decoration: const InputDecoration(
-                            labelText: '性別（任意）',
+                            labelText: '性別（必須）',
                             border: OutlineInputBorder(),
                           ),
-                          items: const [
-                            DropdownMenuItem(value: '', child: Text('未回答')),
-                            DropdownMenuItem(value: '男性', child: Text('男性')),
-                            DropdownMenuItem(value: '女性', child: Text('女性')),
-                            DropdownMenuItem(value: 'その他', child: Text('その他')),
+                          items: [
+                            for (final g in kGenderOptions)
+                              DropdownMenuItem(value: g, child: Text(g)),
                           ],
                           onChanged: (v) => setState(() => _gender = v ?? ''),
+                          validator: (v) => _check(() => validateGender(v ?? '')),
                         ),
                         const SizedBox(height: 12),
                         TextFormField(

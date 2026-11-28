@@ -51,7 +51,11 @@ class AppDatabase {
   ///     既存データは残す
   /// 22: クラスルームの投稿にタグ(class_posts.tags。重要・締切をカンマ区切りで持つ。無ければ空文字)を追加。
   ///     既存データは残す（既存の投稿はタグなし）
-  static const int version = 22;
+  /// 23: グループチャットに対応（chat_rooms を kind = 'group' とグループ名（name）が持てるように作り直す。
+  ///     データは残す）と、クラスの投稿を特定の学生だけに公開する class_post_recipients を追加。
+  ///     既存の投稿は対象なし（＝全員に公開）のまま
+  /// 24: グループチャットのアイコン画像(chat_room_icons)を追加。既存データは残してテーブルを足すだけ
+  static const int version = 24;
   static const String fileName = 'nexus.db';
 
   /// users.role に保存できる値(`UserRole.dbValue` と同じ)。役割を足すときはここと `UserRole` を同時に変え、
@@ -100,20 +104,18 @@ CREATE TABLE notifications (
 
   /// チャット（version 18 で追加。新規作成と 17 → 18 の移行で共用）。
   ///
-  /// - chat_rooms: 会話。いまは 1対1（kind = 'direct'）だけで、グループを足すときもテーブルはそのまま使える
-  /// - chat_room_members: 参加者。last_read_message_id より新しい相手のメッセージが未読
+  /// - chat_rooms: 会話。1対1（kind = 'direct'）とグループ（kind = 'group'、version 23）。
+  ///   グループは name にグループ名、created_by に作った人を持つ（1対1では name は空文字）
+  /// - chat_room_members: 参加者。last_read_message_id より新しい相手のメッセージが未読。
+  ///   1対1は2人、グループは3人以上
   /// - chat_messages: メッセージ。message_id は連番なので、新しいものほど大きい。
   ///   body は装飾つきの文字列（[b]太字[/b] など）で、画像だけのメッセージでは空文字。
   ///   has_image（version 19）は画像の有無、edited_at（version 19）は送信後に編集した最後の時刻（未編集は NULL）
   /// - chat_attachments（version 19）: メッセージに添えた画像の中身。1メッセージ1枚。
   ///   画像は大きいので、メッセージ一覧の取得には含めず、表示するときに別に読む
   static const List<String> _chatSchema = [
-    '''
-CREATE TABLE chat_rooms (
-  room_id    TEXT PRIMARY KEY,
-  kind       TEXT NOT NULL DEFAULT 'direct' CHECK (kind IN ('direct')),
-  created_at TEXT NOT NULL
-)''',
+    _chatRoomsTableSql,
+    _chatRoomIconsSql,
     '''
 CREATE TABLE chat_room_members (
   room_id              TEXT NOT NULL REFERENCES chat_rooms (room_id) ON DELETE CASCADE,
@@ -135,6 +137,25 @@ CREATE TABLE chat_messages (
     'CREATE INDEX idx_chat_messages_room ON chat_messages (room_id, message_id)',
     _chatAttachmentSql,
   ];
+
+  /// チャットの会話（version 23 でグループに対応。新規作成と 22 → 23 の作り直しで共用）
+  static const String _chatRoomsTableSql = '''
+CREATE TABLE chat_rooms (
+  room_id    TEXT PRIMARY KEY,
+  kind       TEXT NOT NULL DEFAULT 'direct' CHECK (kind IN ('direct', 'group')),
+  name       TEXT NOT NULL DEFAULT '',
+  created_by TEXT,
+  created_at TEXT NOT NULL
+)''';
+
+  /// グループチャットのアイコン画像（version 24 で追加。新規作成と 23 → 24 の移行で共用）。
+  /// 設定していないグループには行が無い。updated_at は、画面がアイコンを読み直す目印
+  static const String _chatRoomIconsSql = '''
+CREATE TABLE chat_room_icons (
+  room_id    TEXT PRIMARY KEY REFERENCES chat_rooms (room_id) ON DELETE CASCADE,
+  image      BLOB NOT NULL,
+  updated_at TEXT NOT NULL
+)''';
 
   /// チャットの画像（version 19 で追加。新規作成と 18 → 19 の移行で共用）
   static const String _chatAttachmentSql = '''
@@ -328,6 +349,15 @@ CREATE TABLE class_files (
     ..._roomExtraSchema,
   ];
 
+  /// 投稿を特定の学生だけに公開するときの対象（version 23 で追加）。
+  /// 投稿に対象が1人もいなければ、クラスの全員に公開。既にあってもエラーにならないよう IF NOT EXISTS
+  static const String _postRecipientsSql = '''
+CREATE TABLE IF NOT EXISTS class_post_recipients (
+  post_id INTEGER NOT NULL REFERENCES class_posts (post_id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users (user_id) ON DELETE CASCADE,
+  PRIMARY KEY (post_id, user_id)
+)''';
+
   /// クラスルームの投稿の画像・リアクション（version 21 で追加。新規作成と 20 → 21 の移行で共用）。
   ///
   /// - class_post_images: 投稿に添えた画像の中身。1投稿に最大4枚で、sort_order が表示順。
@@ -336,6 +366,7 @@ CREATE TABLE class_files (
   ///   同じ人が同じ絵文字を1回だけ付けられる。user_id は外部キーにしない
   ///   （ログインが無い開発用の動作では、ユーザーIDの代わりに名前が入るため）
   static const List<String> _roomExtraSchema = [
+    _postRecipientsSql,
     '''
 CREATE TABLE class_post_images (
   image_id   INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -474,6 +505,7 @@ CREATE TABLE timetable_entries (
 
   /// テーブルを作り直すときに消す順番（外部キーの子 → 親）
   static const List<String> _tablesToDrop = [
+    'chat_room_icons',
     'chat_attachments',
     'chat_messages',
     'chat_room_members',
@@ -493,6 +525,7 @@ CREATE TABLE timetable_entries (
     'users',
     'class_reply_reactions',
     'class_post_reactions',
+    'class_post_recipients',
     'class_post_images',
     'class_post_replies',
     'class_post_reads',
@@ -708,6 +741,38 @@ CREATE TABLE class_post_replies (
         "ALTER TABLE class_posts ADD COLUMN tags TEXT NOT NULL DEFAULT ''",
       );
     }
+    // version 4 未満からの場合は、上で最新の列構成で作っている（IF NOT EXISTS なので重ねて実行してもよい）
+    if (oldVersion >= 4 && oldVersion < 23) {
+      await db.execute(_postRecipientsSql);
+    }
+    // チャットは version 18 未満からの場合、上で最新の列構成（グループ対応）で作っている
+    if (oldVersion >= 18 && oldVersion < 23) {
+      await _migrateChatRoomsTable(db);
+    }
+    // version 18 未満からの場合は、上で最新の列構成（アイコンあり）で作っている
+    if (oldVersion >= 18 && oldVersion < 24) {
+      await db.execute(_chatRoomIconsSql);
+    }
+  }
+
+  /// chat_rooms を作り直して、グループ（kind = 'group'）とグループ名を持てるようにする
+  /// （SQLite は CHECK 制約を後から変えられない）。既存の会話はすべて 1対1のまま残す。
+  ///
+  /// chat_room_members / chat_messages の外部キーはテーブル名 `chat_rooms` を参照しているので、
+  /// 同じ名前に戻せばそのままつながる（外部キー無効の状態で実行すること。[_onConfigure] 参照）。
+  static Future<void> _migrateChatRoomsTable(Database db) async {
+    await db.execute(
+      _chatRoomsTableSql.replaceFirst(
+        'CREATE TABLE chat_rooms ',
+        'CREATE TABLE chat_rooms_new ',
+      ),
+    );
+    await db.execute(
+      'INSERT INTO chat_rooms_new (room_id, kind, created_at) '
+      'SELECT room_id, kind, created_at FROM chat_rooms',
+    );
+    await db.execute('DROP TABLE chat_rooms');
+    await db.execute('ALTER TABLE chat_rooms_new RENAME TO chat_rooms');
   }
 
   /// users を作り直して、users.role の許可値を広げる（SQLite は CHECK 制約を後から変えられない）。
