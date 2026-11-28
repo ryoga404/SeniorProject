@@ -104,12 +104,14 @@ class ChatCenter extends ChangeNotifier {
     required String roomId,
     required String body,
     ChatImage? image,
+    ChatFile? file,
   }) async {
     final message = await repository.send(
       roomId: roomId,
       senderId: sender.id,
       body: body,
       image: image,
+      file: file,
     );
     try {
       // 送った本人以外の参加者全員に通知する（1対1なら相手1人、グループなら他のメンバー全員）

@@ -57,7 +57,9 @@ class AppDatabase {
   /// 24: グループチャットのアイコン画像(chat_room_icons)を追加。既存データは残してテーブルを足すだけ
   /// 25: 授業科目(subjects)を追加。これまで科目はメモリ上だけで、再起動すると消えていた。既存データは残してテーブルを足すだけ
   /// 26: classes に追加の学年(extra_grades。学科混合のクラスが複数の学年を持つため。カンマ区切り、無ければ空文字)を追加。既存データは残す
-  static const int version = 26;
+  /// 27: チャットにファイル添付（chat_messages.file_name / file_size と chat_files）を追加。
+  ///     これまで列・テーブルが無く、チャットの送信が失敗していた。既存データは残す
+  static const int version = 27;
   static const String fileName = 'nexus.db';
 
   /// users.role に保存できる値(`UserRole.dbValue` と同じ)。役割を足すときはここと `UserRole` を同時に変え、
@@ -134,10 +136,13 @@ CREATE TABLE chat_messages (
   body       TEXT NOT NULL,
   sent_at    TEXT NOT NULL,
   has_image  INTEGER NOT NULL DEFAULT 0 CHECK (has_image IN (0, 1)),
-  edited_at  TEXT
+  edited_at  TEXT,
+  file_name  TEXT,
+  file_size  INTEGER NOT NULL DEFAULT 0
 )''',
     'CREATE INDEX idx_chat_messages_room ON chat_messages (room_id, message_id)',
     _chatAttachmentSql,
+    _chatFileSql,
   ];
 
   /// チャットの会話（version 23 でグループに対応。新規作成と 22 → 23 の作り直しで共用）
@@ -157,6 +162,13 @@ CREATE TABLE chat_room_icons (
   room_id    TEXT PRIMARY KEY REFERENCES chat_rooms (room_id) ON DELETE CASCADE,
   image      BLOB NOT NULL,
   updated_at TEXT NOT NULL
+)''';
+
+  /// チャットに添付したファイルの中身（version 27 で追加。新規作成と 26 → 27 の移行で共用）。1メッセージ1ファイル
+  static const String _chatFileSql = '''
+CREATE TABLE chat_files (
+  message_id INTEGER PRIMARY KEY REFERENCES chat_messages (message_id) ON DELETE CASCADE,
+  file       BLOB NOT NULL
 )''';
 
   /// チャットの画像（version 19 で追加。新規作成と 18 → 19 の移行で共用）
@@ -524,6 +536,7 @@ CREATE TABLE timetable_entries (
   /// テーブルを作り直すときに消す順番（外部キーの子 → 親）
   static const List<String> _tablesToDrop = [
     'chat_room_icons',
+    'chat_files',
     'chat_attachments',
     'chat_messages',
     'chat_room_members',
@@ -776,6 +789,14 @@ CREATE TABLE class_post_replies (
       for (final statement in _subjectSchema) {
         await db.execute(statement);
       }
+    }
+    // version 18 未満からの場合は、上で最新の列構成（ファイル添付あり）で作っている
+    if (oldVersion >= 18 && oldVersion < 27) {
+      await db.execute('ALTER TABLE chat_messages ADD COLUMN file_name TEXT');
+      await db.execute(
+        'ALTER TABLE chat_messages ADD COLUMN file_size INTEGER NOT NULL DEFAULT 0',
+      );
+      await db.execute(_chatFileSql);
     }
     if (oldVersion >= 3 && oldVersion < 26) {
       await db.execute(
