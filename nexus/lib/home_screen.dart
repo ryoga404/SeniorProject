@@ -530,6 +530,8 @@ class _HomeScreenState extends State<HomeScreen> {
         pollInterval: chat.pollInterval,
         // 画像の添付・グループのアイコン変更で使う（ユーザー画面と同じ窓口）
         imagePicker: widget.imagePicker,
+        // 画像以外のファイルの送信・保存（クラスルームと同じ窓口）
+        fileService: widget.localFileService,
       ),
       chat: true,
     );

@@ -7,6 +7,8 @@ import '../auth/image_picker_service.dart';
 import '../auth/user.dart';
 import '../auth/user_avatar.dart';
 import '../auth/user_profile_dialog.dart';
+import '../class_room/file_preview.dart';
+import '../class_room/local_file_service.dart';
 import 'chat.dart';
 import 'chat_center.dart';
 import 'chat_group_avatar.dart';
@@ -25,6 +27,9 @@ const Key kChatUnderlineKey = ValueKey('chat_format_underline');
 const Key kChatImageButtonKey = ValueKey('chat_image_button');
 const Key kChatImageRemoveKey = ValueKey('chat_image_remove');
 const Key kChatPendingImageKey = ValueKey('chat_pending_image');
+const Key kChatFileButtonKey = ValueKey('chat_file_button');
+const Key kChatFileRemoveKey = ValueKey('chat_file_remove');
+const Key kChatPendingFileKey = ValueKey('chat_pending_file');
 const Key kChatEditBannerKey = ValueKey('chat_edit_banner');
 const Key kChatEditCancelKey = ValueKey('chat_edit_cancel');
 const Key kChatEditMenuItemKey = ValueKey('chat_edit_menu_item');
@@ -43,6 +48,17 @@ Key chatUserTileKey(String userId) => ValueKey('chat_user_$userId');
 Key chatMessageKey(int messageId) => ValueKey('chat_message_$messageId');
 Key chatMessageMenuKey(int messageId) => ValueKey('chat_message_menu_$messageId');
 Key chatImageKey(int messageId) => ValueKey('chat_image_$messageId');
+Key chatFileKey(int messageId) => ValueKey('chat_file_$messageId');
+
+/// ファイルの大きさの表示（例: 512 B / 1.5 KB / 3.2 MB）
+String _formatBytes(int bytes) {
+  if (bytes < 1024) return '$bytes B';
+  if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+  return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+}
+
+/// 会話の幅がこれ以上なら、ファイルをメッセージの右のビューで開く。これより狭いときは全画面で開く
+const double kChatFileSplitMinWidth = 820;
 
 /// この幅以上なら、会話一覧とメッセージ画面を左右に並べる。未満なら、どちらか一方を出す
 const double kChatWideBreakpoint = 640;
@@ -69,9 +85,13 @@ class ChatScreen extends StatefulWidget {
     this.initialRoomId,
     this.pollInterval,
     this.imagePicker = const FilePickerImagePicker(),
+    this.fileService = const FilePickerLocalFileService(),
   });
 
   final ChatCenter chat;
+
+  /// 画像以外のファイルを選んで送る・受け取ったファイルを保存する端末側の窓口（テストでは偽物に差し替える）
+  final LocalFileService fileService;
 
   /// 相手のアイコンを押したときのポップアップに、名前のふりがなを出すための個人情報の読み込み
   /// （通常は `AuthRepository.profile`）。省略するとふりがなは出ない
@@ -215,6 +235,7 @@ class _ChatScreenState extends State<ChatScreen> {
                 icons: widget.icons,
                 pollInterval: widget.pollInterval,
                 imagePicker: widget.imagePicker,
+                fileService: widget.fileService,
                 loadUsers: widget.loadUsers,
                 onBack:
                     wide ? null : () => setState(() => _selectedRoomId = null),
@@ -591,12 +612,15 @@ class _ChatConversation extends StatefulWidget {
     required this.resolveRoom,
     required this.userOf,
     required this.imagePicker,
+    required this.fileService,
     required this.loadUsers,
     this.loadProfile,
     this.icons,
     this.pollInterval,
     this.onBack,
   });
+
+  final LocalFileService fileService;
 
   final ChatCenter chat;
   final AppUser user;
@@ -641,6 +665,16 @@ class _ChatConversationState extends State<_ChatConversation> {
 
   /// 送る前に選んだ画像
   ChatImage? _pendingImage;
+
+  /// 送る前に選んだ画像以外のファイル（画像とは同時に送れない）
+  ChatFile? _pendingFile;
+
+  /// 右のビューで開いているファイルつきメッセージと、その中身（読み込み中のFuture）
+  ChatMessage? _viewing;
+  Future<ChatFile?>? _viewingFile;
+
+  /// 直近の描画で、右のビューを並べられる幅だったか
+  bool _splitView = false;
 
   /// 編集中のメッセージ。null なら新しいメッセージを書いている
   ChatMessage? _editing;
@@ -778,10 +812,12 @@ class _ChatConversationState extends State<_ChatConversation> {
 
     final text = _controller.text;
     final image = _pendingImage;
-    if (text.trim().isEmpty && image == null) return;
+    final file = _pendingFile;
+    if (text.trim().isEmpty && image == null && file == null) return;
     setState(() {
       _sending = true;
       _pendingImage = null;
+      _pendingFile = null;
     });
     // 送信を待つ間に入力欄を空にする。失敗したら元に戻す
     _controller.clear();
@@ -791,17 +827,24 @@ class _ChatConversationState extends State<_ChatConversation> {
         roomId: widget.roomId,
         body: text,
         image: image,
+        file: file,
       );
       await _loadNew();
     } on ChatException catch (e) {
       if (!mounted) return;
       _controller.text = text;
-      setState(() => _pendingImage = image);
+      setState(() {
+        _pendingImage = image;
+        _pendingFile = file;
+      });
       _showMessage(e.message);
     } catch (_) {
       if (!mounted) return;
       _controller.text = text;
-      setState(() => _pendingImage = image);
+      setState(() {
+        _pendingImage = image;
+        _pendingFile = file;
+      });
       _showMessage('送信できませんでした。もう一度お試しください');
     } finally {
       if (mounted) setState(() => _sending = false);
@@ -815,6 +858,7 @@ class _ChatConversationState extends State<_ChatConversation> {
       if (_editing == null) _draft = _controller.text;
       _editing = message;
       _pendingImage = null;
+      _pendingFile = null;
       _controller.value = TextEditingValue(
         text: message.body,
         selection: TextSelection.collapsed(offset: message.body.length),
@@ -869,12 +913,153 @@ class _ChatConversationState extends State<_ChatConversation> {
       }
       final image = chatImageFromBytes(await picked.readBytes());
       if (!mounted) return;
-      setState(() => _pendingImage = image);
+      // 画像とファイルは同時に送れないので、選んだほうに入れ替える
+      setState(() {
+        _pendingImage = image;
+        _pendingFile = null;
+      });
       _focusNode.requestFocus();
     } on ChatException catch (e) {
       _showMessage(e.message);
     } catch (_) {
       _showMessage('画像を読み込めませんでした');
+    }
+  }
+
+  /// 画像以外のファイルを端末から選んで、送る前の状態にする
+  Future<void> _pickFile() async {
+    if (_editing != null || _sending) return;
+    try {
+      final picked = await widget.fileService.pickFiles();
+      if (picked.isEmpty) return;
+      final file = picked.first;
+      // 大きすぎる・空のファイルは、読み込む前に断る
+      validateChatFile(name: file.name, size: file.size);
+      final bytes = await file.readBytes();
+      if (!mounted) return;
+      setState(() {
+        _pendingFile = ChatFile(name: file.name, bytes: bytes);
+        _pendingImage = null;
+      });
+      _focusNode.requestFocus();
+    } on ChatException catch (e) {
+      _showMessage(e.message);
+    } catch (_) {
+      _showMessage('ファイルを読み込めませんでした');
+    }
+  }
+
+  Future<ChatFile?> _loadFile(ChatMessage message) => widget.chat.repository
+      .file(message.id, userId: widget.user.id)
+      .then<ChatFile?>((file) => file, onError: (_) => null);
+
+  /// ファイルをその場で開く（クラスルームのファイルと同じビュー）。
+  /// 広いときは会話の右のビュー、狭いときは全画面で開く
+  void _openFile(ChatMessage message) {
+    final future = _loadFile(message);
+    if (_splitView) {
+      setState(() {
+        _viewing = message;
+        _viewingFile = future;
+      });
+      return;
+    }
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => Scaffold(
+          appBar: AppBar(
+            title: Text(message.fileName ?? 'ファイル'),
+            actions: [
+              IconButton(
+                tooltip: 'ダウンロード',
+                icon: const Icon(Icons.download_outlined),
+                onPressed: () => _saveFile(message),
+              ),
+            ],
+          ),
+          body: _filePreviewBody(message, future),
+        ),
+      ),
+    );
+  }
+
+  /// 中身を読み込んでから [FilePreview] を出す
+  Widget _filePreviewBody(ChatMessage message, Future<ChatFile?> future) {
+    return FutureBuilder<ChatFile?>(
+      key: ValueKey('chat_file_preview_${message.id}'),
+      future: future,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        final file = snapshot.data;
+        if (snapshot.hasError || file == null) {
+          return const Center(child: Text('ファイルを開けませんでした'));
+        }
+        return FilePreview(
+          name: file.name,
+          bytes: file.bytes,
+          onDownload: () => _saveFile(message),
+        );
+      },
+    );
+  }
+
+  /// 右のビュー（開いているファイルの名前・ダウンロード・閉じる）
+  Widget _buildFilePane(ChatMessage message) {
+    final theme = Theme.of(context);
+    return Column(
+      key: const ValueKey('chat_file_pane'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  message.fileName ?? 'ファイル',
+                  style: theme.textTheme.titleMedium,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              IconButton(
+                tooltip: 'ダウンロード',
+                icon: const Icon(Icons.download_outlined),
+                onPressed: () => _saveFile(message),
+              ),
+              IconButton(
+                tooltip: '閉じる',
+                icon: const Icon(Icons.close),
+                onPressed: () => setState(() {
+                  _viewing = null;
+                  _viewingFile = null;
+                }),
+              ),
+            ],
+          ),
+        ),
+        const Divider(height: 1),
+        Expanded(child: _filePreviewBody(message, _viewingFile!)),
+      ],
+    );
+  }
+
+  /// ファイルを、保存先を選んで保存する
+  Future<void> _saveFile(ChatMessage message) async {
+    try {
+      final file = await widget.chat.repository
+          .file(message.id, userId: widget.user.id);
+      if (file == null) {
+        _showMessage('ファイルが見つかりません');
+        return;
+      }
+      final saved = await widget.fileService.saveFile(file.name, file.bytes);
+      if (saved) _showMessage('「${file.name}」を保存しました');
+    } on ChatException catch (e) {
+      _showMessage(e.message);
+    } catch (_) {
+      _showMessage('ファイルを保存できませんでした');
     }
   }
 
@@ -888,7 +1073,7 @@ class _ChatConversationState extends State<_ChatConversation> {
   @override
   Widget build(BuildContext context) {
     if (_removed) return _buildRemoved();
-    return Column(
+    final conversation = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _buildHeader(),
@@ -897,6 +1082,23 @@ class _ChatConversationState extends State<_ChatConversation> {
         const Divider(height: 1),
         _buildInput(),
       ],
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        _splitView = constraints.maxWidth >= kChatFileSplitMinWidth;
+        final viewing = _viewing;
+        if (!_splitView || viewing == null || _viewingFile == null) {
+          return conversation;
+        }
+        // 広いときは、メッセージの右に、開いたファイルのビューを並べる
+        return Row(
+          children: [
+            Expanded(child: conversation),
+            const VerticalDivider(width: 1),
+            Expanded(child: _buildFilePane(viewing)),
+          ],
+        );
+      },
     );
   }
 
@@ -1052,6 +1254,7 @@ class _ChatConversationState extends State<_ChatConversation> {
                   ? (widget.userOf(message.senderId)?.displayName ?? 'ユーザー')
                   : null,
               imageFuture: message.hasImage ? _imageFor(message.id) : null,
+              onOpenFile: message.hasFile ? () => _openFile(message) : null,
               highlighted: message.id == _editing?.id,
               onEdit: mine ? () => _startEdit(message) : null,
             ),
@@ -1065,6 +1268,7 @@ class _ChatConversationState extends State<_ChatConversation> {
     final theme = Theme.of(context);
     final editing = _editing != null;
     final hasImage = _pendingImage != null;
+    final hasFile = _pendingFile != null;
     return SafeArea(
       top: false,
       child: Padding(
@@ -1075,6 +1279,7 @@ class _ChatConversationState extends State<_ChatConversation> {
           children: [
             if (editing) _buildEditBanner(),
             if (hasImage) _buildPendingImage(_pendingImage!),
+            if (hasFile) _buildPendingFile(_pendingFile!),
             _buildToolbar(),
             Row(
               crossAxisAlignment: CrossAxisAlignment.end,
@@ -1113,8 +1318,8 @@ class _ChatConversationState extends State<_ChatConversation> {
                       decoration: InputDecoration(
                         hintText: editing
                             ? 'メッセージを編集（Ctrl+Enter で保存）'
-                            : hasImage
-                                ? '画像に添えるメッセージ（省略できます）'
+                            : hasImage || hasFile
+                                ? '${hasFile ? 'ファイル' : '画像'}に添えるメッセージ（省略できます）'
                                 : 'メッセージを入力（Ctrl+Enter で送信）',
                         border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(20),
@@ -1195,7 +1400,57 @@ class _ChatConversationState extends State<_ChatConversation> {
           // 編集では画像を差し替えられない
           onPressed: _editing != null || _sending ? null : _pickImage,
         ),
+        IconButton(
+          key: kChatFileButtonKey,
+          tooltip: 'ファイルを添付',
+          iconSize: 20,
+          visualDensity: VisualDensity.compact,
+          icon: const Icon(Icons.attach_file),
+          // 編集ではファイルを差し替えられない
+          onPressed: _editing != null || _sending ? null : _pickFile,
+        ),
       ],
+    );
+  }
+
+  /// 送る前に選んだファイル（名前と大きさ。×で取り消せる）
+  Widget _buildPendingFile(ChatFile file) {
+    final scheme = Theme.of(context).colorScheme;
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Container(
+        key: kChatPendingFileKey,
+        margin: const EdgeInsets.only(top: 4, bottom: 4, right: 8),
+        padding: const EdgeInsets.only(left: 12),
+        decoration: BoxDecoration(
+          color: scheme.secondaryContainer,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.insert_drive_file_outlined,
+                size: 18, color: scheme.onSecondaryContainer),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                '${file.name}（${_formatBytes(file.bytes.length)}）',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: scheme.onSecondaryContainer),
+              ),
+            ),
+            IconButton(
+              key: kChatFileRemoveKey,
+              tooltip: 'ファイルを取り消す',
+              iconSize: 18,
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.close),
+              onPressed: _sending ? null : () => setState(() => _pendingFile = null),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -1305,12 +1560,16 @@ class _MessageBubble extends StatelessWidget {
     required this.mine,
     this.senderName,
     this.imageFuture,
+    this.onOpenFile,
     this.highlighted = false,
     this.onEdit,
   });
 
   final ChatMessage message;
   final bool mine;
+
+  /// ファイルつきのメッセージで、タップして保存するとき。ファイルが無ければ null
+  final VoidCallback? onOpenFile;
 
   /// 発言者の名前（グループの他の人のメッセージだけ）。null なら出さない
   final String? senderName;
@@ -1344,6 +1603,45 @@ class _MessageBubble extends StatelessWidget {
             Padding(
               padding: EdgeInsets.only(bottom: hasText ? 8 : 0),
               child: _BubbleImage(messageId: message.id, future: imageFuture!),
+            ),
+          if (message.hasFile)
+            Padding(
+              padding: EdgeInsets.only(bottom: hasText ? 8 : 0),
+              child: InkWell(
+                key: chatFileKey(message.id),
+                onTap: onOpenFile,
+                borderRadius: BorderRadius.circular(8),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.insert_drive_file_outlined, color: scheme.primary),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              message.fileName ?? '',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            Text(
+                              '${_formatBytes(message.fileSize)} ・ タップして開く',
+                              style: theme.textTheme.labelSmall
+                                  ?.copyWith(color: scheme.outline),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             ),
           if (hasText)
             SelectableText.rich(
