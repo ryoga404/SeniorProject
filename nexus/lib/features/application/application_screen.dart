@@ -21,9 +21,18 @@ class ApplicationScreen extends StatefulWidget {
   State<ApplicationScreen> createState() => _ApplicationScreenState();
 }
 
-class _ApplicationScreenState extends State<ApplicationScreen> {
+class _ApplicationScreenState extends State<ApplicationScreen>
+    with SingleTickerProviderStateMixin {
+  /// 0: 申請一覧、1: 教室使用状況。申請作成ボタンの内容を切り替えるのに使う
+  late final TabController _tabs = TabController(length: 2, vsync: this)
+    ..addListener(() {
+      if (mounted) setState(() {});
+    });
   List<StudentApplication> _applications = const [];
   bool _loading = true;
+
+  /// 教室使用状況タブの再読み込みボタンを押したときに、タブを作り直すための番号
+  int _statusVersion = 0;
 
   /// 学生以外（申請を見て審査できる側）。実際に承認できる種類は [_canReview] で絞る
   bool get _isReviewer => widget.session.currentUser?.role.isStaff ?? false;
@@ -40,10 +49,17 @@ class _ApplicationScreenState extends State<ApplicationScreen> {
     _reload();
   }
 
+  @override
+  void dispose() {
+    _tabs.dispose();
+    super.dispose();
+  }
+
   Future<void> _reload() async {
     final user = widget.session.currentUser;
     if (user == null) return;
-    setState(() => _loading = true);
+    // 初回だけ読み込み中の表示にする（再読み込みでタブの状態を作り直さない）
+    if (_applications.isEmpty && _loading) setState(() => _loading = true);
     final applications = await widget.repository.find(
       applicantUserId: _isReviewer ? null : user.id,
       pendingOnly: false,
@@ -55,7 +71,17 @@ class _ApplicationScreenState extends State<ApplicationScreen> {
     });
   }
 
-  Future<void> _openForm([StudentApplication? application]) async {
+  /// 申請フォームで選べる種類。教室使用状況タブからは教室使用届だけ、
+  /// 申請一覧からは教室使用届以外（編集のときは、その申請の種類の側）
+  List<ApplicationType> _typesFor({required bool classroom}) => [
+        for (final type in ApplicationType.all)
+          if ((type.value == 'classroom') == classroom) type,
+      ];
+
+  Future<void> _openForm({
+    StudentApplication? application,
+    required bool classroom,
+  }) async {
     final user = widget.session.currentUser;
     if (user == null) return;
     final result = await Navigator.of(context).push<bool>(
@@ -66,11 +92,13 @@ class _ApplicationScreenState extends State<ApplicationScreen> {
           applicantName: user.displayName,
           applicantNumber: user.number,
           application: application,
+          allowedTypes: _typesFor(classroom: classroom),
         ),
       ),
     );
     if (result == true) {
       _reload();
+      setState(() => _statusVersion++);
     }
   }
 
@@ -133,10 +161,29 @@ class _ApplicationScreenState extends State<ApplicationScreen> {
     }
   }
 
-  void _openDetail(StudentApplication application) {
-    Navigator.of(context).push<void>(
+  Future<void> _openDetail(StudentApplication application) async {
+    // 確認者はIDではなく名前で見せる
+    String? reviewerName;
+    final reviewerId = application.reviewerUserId;
+    if (reviewerId != null) {
+      try {
+        for (final u in await widget.session.repository.allUsers()) {
+          if (u.id == reviewerId) {
+            reviewerName = u.displayName;
+            break;
+          }
+        }
+      } catch (_) {
+        // 名前を引けなければ「不明」と表示する
+      }
+    }
+    if (!mounted) return;
+    await Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (_) => ApplicationDetailScreen(application: application),
+        builder: (_) => ApplicationDetailScreen(
+          application: application,
+          reviewerName: reviewerName,
+        ),
       ),
     );
   }
@@ -182,8 +229,9 @@ class _ApplicationScreenState extends State<ApplicationScreen> {
         appBar: AppBar(
           title: const Text('各種申請'),
           // 学生も教室の空きを確認できる（登録・無効化は学生以外のみ）
-          bottom: const TabBar(
-            tabs: [
+          bottom: TabBar(
+            controller: _tabs,
+            tabs: const [
               Tab(text: '申請一覧'),
               Tab(text: '教室使用状況'),
             ],
@@ -192,16 +240,19 @@ class _ApplicationScreenState extends State<ApplicationScreen> {
         floatingActionButton: _isReviewer
             ? null
             : FloatingActionButton.extended(
-                onPressed: _openForm,
+                // 教室使用状況タブでは教室使用届だけ、申請一覧では教室使用届以外を作る
+                onPressed: () => _openForm(classroom: _tabs.index == 1),
                 icon: const Icon(Icons.add),
                 label: const Text('申請作成'),
               ),
         body: _loading
             ? const Center(child: CircularProgressIndicator())
             : TabBarView(
+                controller: _tabs,
                 children: [
                   _buildApplicationList(),
                   ClassroomStatusScreen(
+                    key: ValueKey('classroom_status_$_statusVersion'),
                     repository: widget.repository,
                     creatorUserId: widget.session.currentUser!.id,
                     canManage: _isReviewer,
@@ -213,6 +264,26 @@ class _ApplicationScreenState extends State<ApplicationScreen> {
   }
 
   Widget _buildApplicationList() {
+    return Column(
+      children: [
+        Align(
+          alignment: Alignment.centerRight,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
+            child: IconButton(
+              key: const ValueKey('application_list_reload'),
+              tooltip: '再読み込み',
+              onPressed: _reload,
+              icon: const Icon(Icons.refresh),
+            ),
+          ),
+        ),
+        Expanded(child: _buildApplicationItems()),
+      ],
+    );
+  }
+
+  Widget _buildApplicationItems() {
     return _applications.isEmpty
         ? const Center(child: Text('申請はありません'))
         : RefreshIndicator(
@@ -227,7 +298,10 @@ class _ApplicationScreenState extends State<ApplicationScreen> {
                   reviewer: _isReviewer,
                   onTap: () => _openDetail(application),
                   onEdit: application.canApplicantEdit && !_isReviewer
-                      ? () => _openForm(application)
+                      ? () => _openForm(
+                            application: application,
+                            classroom: application.type == 'classroom',
+                          )
                       : null,
                   onWithdraw: application.canApplicantEdit && !_isReviewer
                       ? () => _withdraw(application)
@@ -340,11 +414,15 @@ class ApplicationFormScreen extends StatefulWidget {
     required this.applicantName,
     this.applicantNumber,
     this.application,
+    this.allowedTypes,
   });
 
   final ApplicationRepository repository;
   final String applicantUserId;
   final String applicantName;
+
+  /// 選べる申請の種類。省略するとすべて
+  final List<ApplicationType>? allowedTypes;
 
   /// 学籍番号（学生）。あれば、学籍番号の欄に自動で入れる
   final String? applicantNumber;
@@ -368,6 +446,11 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
   String? _classroomId;
   bool _saving = false;
 
+  List<ApplicationType> get _types =>
+      widget.allowedTypes == null || widget.allowedTypes!.isEmpty
+          ? ApplicationType.all
+          : widget.allowedTypes!;
+
   String get _applicantName => widget.applicantName;
 
   String get _inputDate => _formatDate(DateTime.now());
@@ -375,7 +458,7 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
   @override
   void initState() {
     super.initState();
-    _type = widget.application?.type ?? ApplicationType.all.first.value;
+    _type = widget.application?.type ?? _types.first.value;
     final payload = widget.application?.payload ?? const <String, String>{};
     _absenceDate = TextEditingController(text: payload['absenceDate']);
     _absenceDays = TextEditingController(text: payload['absenceDays']);
@@ -798,7 +881,7 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
             initialValue: _type,
             decoration: const InputDecoration(labelText: '申請種類'),
             items: [
-              for (final type in ApplicationType.all)
+              for (final type in _types)
                 DropdownMenuItem(value: type.value, child: Text(type.label)),
             ],
             onChanged: _saving

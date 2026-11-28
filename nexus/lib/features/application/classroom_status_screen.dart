@@ -208,6 +208,12 @@ class _ClassroomStatusScreenState extends State<ClassroomStatusScreen> {
               icon: const Icon(Icons.domain_disabled_outlined),
             ),
           ],
+          IconButton(
+            key: const ValueKey('classroom_status_reload'),
+            tooltip: '再読み込み',
+            onPressed: _load,
+            icon: const Icon(Icons.refresh),
+          ),
           const Spacer(),
           IconButton(
             tooltip: '前の週',

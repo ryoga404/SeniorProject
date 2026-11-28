@@ -3,9 +3,16 @@ import 'package:flutter/material.dart';
 import 'application.dart';
 
 class ApplicationDetailScreen extends StatelessWidget {
-  const ApplicationDetailScreen({super.key, required this.application});
+  const ApplicationDetailScreen({
+    super.key,
+    required this.application,
+    this.reviewerName,
+  });
 
   final StudentApplication application;
+
+  /// 確認者（承認・却下した人）の名前。分からないときは null
+  final String? reviewerName;
 
   @override
   Widget build(BuildContext context) {
@@ -27,7 +34,7 @@ class ApplicationDetailScreen extends StatelessWidget {
           if (application.rejectionReason.isNotEmpty)
             _item('却下理由', application.rejectionReason),
           if (application.reviewerUserId != null)
-            _item('確認者ID', application.reviewerUserId),
+            _item('確認者', reviewerName ?? '（不明）'),
         ],
       ),
     );
