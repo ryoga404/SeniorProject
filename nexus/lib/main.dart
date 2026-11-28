@@ -187,6 +187,59 @@ Future<void> main() async {
   );
 }
 
+/// 日本語を読みやすく表示するための、端末に入っている日本語フォントの候補（先頭から順に探す）。
+/// フォントを同梱しなくても、各OSの標準の日本語フォントが使われる
+const List<String> _kJapaneseFontFallback = [
+  'Noto Sans JP',
+  'Noto Sans CJK JP',
+  'Hiragino Sans',
+  'Hiragino Kaku Gothic ProN',
+  'Yu Gothic UI',
+  'Yu Gothic',
+  'Meiryo',
+  'IPAexGothic',
+  'sans-serif',
+];
+
+/// アプリ全体の見た目。配色・レイアウトはそのままに、文字を読みやすく整える
+/// （日本語フォント・行間・字間・太さ、タイトルや入力欄の細かい調整）。
+ThemeData _buildTheme() {
+  final base = ThemeData(colorSchemeSeed: Colors.indigo, useMaterial3: true);
+  final text = base.textTheme
+      .apply(fontFamilyFallback: _kJapaneseFontFallback)
+      .copyWith(
+        // 日本語は行間を少し広めに取ると読みやすい
+        bodyLarge: base.textTheme.bodyLarge?.copyWith(height: 1.5),
+        bodyMedium: base.textTheme.bodyMedium?.copyWith(height: 1.5),
+        bodySmall: base.textTheme.bodySmall?.copyWith(height: 1.45),
+        titleMedium: base.textTheme.titleMedium?.copyWith(
+          fontWeight: FontWeight.w600,
+          height: 1.4,
+        ),
+        titleLarge: base.textTheme.titleLarge?.copyWith(
+          fontWeight: FontWeight.w600,
+          height: 1.35,
+        ),
+        labelLarge: base.textTheme.labelLarge?.copyWith(
+          fontWeight: FontWeight.w600,
+        ),
+      );
+  return base.copyWith(
+    textTheme: text,
+    primaryTextTheme:
+        base.primaryTextTheme.apply(fontFamilyFallback: _kJapaneseFontFallback),
+    appBarTheme: AppBarTheme(
+      titleTextStyle: text.titleLarge?.copyWith(
+        color: base.colorScheme.onSurface,
+        fontWeight: FontWeight.w600,
+      ),
+      scrolledUnderElevation: 1,
+    ),
+    listTileTheme: const ListTileThemeData(minVerticalPadding: 8),
+    dividerTheme: const DividerThemeData(thickness: 0.8),
+  );
+}
+
 class NexusApp extends StatelessWidget {
   /// [classRepository] を省略するとメモリ上のクラス保存先を使う。
   /// [timetableRepository] を省略したときの時間割は、その [classRepository] に
@@ -347,7 +400,7 @@ class NexusApp extends StatelessWidget {
     return MaterialApp(
       title: 'NEXUS',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(colorSchemeSeed: Colors.indigo, useMaterial3: true),
+      theme: _buildTheme(),
       home: auth == null
           ? homeFor()
           : ListenableBuilder(

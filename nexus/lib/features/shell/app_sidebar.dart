@@ -3,6 +3,9 @@ import 'package:flutter/material.dart';
 /// サイドバーの背景に使う水色
 const Color kSidebarColor = Color(0xFFC1E4F5);
 
+/// サイドバーで、今開いている項目の背景に使う、少し濃い水色
+const Color kSidebarSelectedColor = Color(0xFF93CBE6);
+
 /// この幅以上ならサイドバーを常時表示し、未満ならドロワー（または非表示）にする
 const double kSidebarWideBreakpoint = 700;
 
@@ -113,7 +116,7 @@ class SidebarItem extends StatelessWidget {
   /// タップしたときの動作。省略すると表示だけで何も起きない
   final VoidCallback? onTap;
 
-  /// 今開いている画面か（下線を付ける）
+  /// 今開いている画面か（背景を少し濃くして示す）
   final bool selected;
 
   /// 件数バッジ。0 なら出さない
@@ -124,7 +127,12 @@ class SidebarItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
+    // 今開いている項目は、サイドバーの幅いっぱいに少し濃い背景を敷いて示す
+    return SizedBox(
+      width: double.infinity,
+      child: Material(
+        color: selected ? kSidebarSelectedColor : Colors.transparent,
+        child: InkWell(
       onTap: onTap,
       child: Padding(
         padding: EdgeInsets.fromLTRB(
@@ -142,7 +150,7 @@ class SidebarItem extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   fontSize: compact ? 17 : 20,
-                  decoration: selected ? TextDecoration.underline : null,
+                  fontWeight: selected ? FontWeight.w600 : null,
                 ),
               ),
             ),
@@ -161,6 +169,8 @@ class SidebarItem extends StatelessWidget {
               ),
             ],
           ],
+        ),
+      ),
         ),
       ),
     );
