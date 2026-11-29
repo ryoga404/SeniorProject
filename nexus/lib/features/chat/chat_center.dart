@@ -120,7 +120,8 @@ class ChatCenter extends ChangeNotifier {
         for (final id in info.memberIds)
           if (id != sender.id) id,
       ];
-      final preview = chatMessagePreview(message);
+      // 通知にはファイル名を出さない（ロック画面などで見えるため）
+      final preview = chatNotificationPreview(message);
       await notifications.addAll([
         for (final recipientId in recipients)
           NewNotification(

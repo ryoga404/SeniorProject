@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart' show PdfGoogleFonts;
@@ -15,14 +16,44 @@ class AttendancePdfFonts {
   final pw.Font regular;
   final pw.Font bold;
 
-  /// Noto Sans JP を取得する。初回はインターネット接続が必要（取得後は端末にキャッシュされる）。
-  /// 取得できなければ例外を投げるので、呼び出し側でメッセージを出す
-  static Future<AttendancePdfFonts> load() async {
+  /// アプリに同梱するフォント（オフラインでもPDFを出せる。置き方は assets/fonts/README.md）
+  static const String bundledRegularAsset = 'assets/fonts/NotoSansJP-Regular.ttf';
+  static const String bundledBoldAsset = 'assets/fonts/NotoSansJP-Bold.ttf';
+
+  /// 読み込み済みのフォント（成功したときだけ記憶する。失敗は次回もやり直す）
+  static Future<AttendancePdfFonts>? _cached;
+
+  /// 日本語フォントを読み込む。同梱フォント（[bundledRegularAsset] / [bundledBoldAsset]）を先に使い、
+  /// 無ければ Noto Sans JP をネットから取得する（初回はインターネット接続が必要）。
+  /// どちらもできなければ例外を投げるので、呼び出し側でメッセージを出す
+  static Future<AttendancePdfFonts> load() {
+    final cached = _cached ??= _loadUncached();
+    // 失敗した結果を記憶しない（オンラインに戻ったあとに再試行できるように）
+    cached.then<void>((_) {}, onError: (Object _) {
+      if (identical(_cached, cached)) _cached = null;
+    });
+    return cached;
+  }
+
+  static Future<AttendancePdfFonts> _loadUncached() async {
+    try {
+      final regular = await rootBundle.load(bundledRegularAsset);
+      final bold = await rootBundle.load(bundledBoldAsset);
+      return AttendancePdfFonts(
+        regular: pw.Font.ttf(regular),
+        bold: pw.Font.ttf(bold),
+      );
+    } catch (_) {
+      // 同梱していない。ネットから取得する
+    }
     final regular = await PdfGoogleFonts.notoSansJPRegular();
     final bold = await PdfGoogleFonts.notoSansJPBold();
     return AttendancePdfFonts(regular: regular, bold: bold);
   }
 }
+
+/// PDFの1つの表に並べる開講日の最大数（超えると表を縦に分ける）
+const int kPdfDatesPerTable = 24;
 
 /// 出席簿のファイル名（例: 出席簿_IS1A_情報処理.pdf）。ファイル名に使えない文字は「_」にする
 String attendancePdfFileName(String className, String subjectName) {
@@ -32,7 +63,8 @@ String attendancePdfFileName(String className, String subjectName) {
 
 /// 出席簿をPDFにする（A4横。学生が縦、開講日が横、いちばん右に各合計）。
 ///
-/// 日付が多いときは、文字を小さくして1枚の幅に収める。学生が多いときは次のページに続ける
+/// 開講日が [kPdfDatesPerTable] を超えるときは表を縦に分け、各合計は最後の表の右端に出す。
+/// 学生が多いときは次のページに続ける
 Future<Uint8List> buildAttendancePdf(
   AttendanceSheet sheet, {
   required AttendancePdfFonts fonts,
@@ -44,32 +76,53 @@ Future<Uint8List> buildAttendancePdf(
     title: '出席簿 ${sheet.title}',
   );
 
-  final dateCount = sheet.dates.length;
-  final fontSize = dateCount > 40 ? 5.0 : (dateCount > 25 ? 6.0 : 8.0);
+  const fontSize = 8.0;
 
-  final headers = <String>[
-    '学生',
-    for (final d in sheet.dates) '${d.month}/${d.day}',
-    '出席\n合計',
-    '欠席\n合計',
-    '欠課\n合計',
-    '遅早\n合計',
-    '換算欠席\n日数',
-  ];
+  // 開講日が多いときは、1枚の幅に収まる日数ごとに表を縦に分ける。
+  // 各表の左は学生、各合計は最後の表のいちばん右に出す
+  final dateChunks = <List<DateTime>>[];
+  for (var i = 0; i < sheet.dates.length; i += kPdfDatesPerTable) {
+    final end = i + kPdfDatesPerTable;
+    dateChunks.add(
+      sheet.dates.sublist(i, end > sheet.dates.length ? sheet.dates.length : end),
+    );
+  }
+  if (dateChunks.isEmpty) dateChunks.add(const []);
 
-  final data = <List<String>>[
-    for (final row in sheet.rows)
-      [
-        row.student.name,
-        for (final d in sheet.dates)
-          (row.byDate[dateKey(d)] ?? const []).map(attendanceStatusMark).join(),
-        '${row.presentTotal}',
-        '${row.absentTotal}',
-        '${row.shortageTotal}',
-        '${row.lateEarlyTotal}',
-        formatAbsenceDays(row.convertedAbsences),
-      ],
-  ];
+  pw.Widget tableFor(List<DateTime> dates, {required bool last}) {
+    final headers = <String>[
+      '学生',
+      for (final d in dates) '${d.month}/${d.day}',
+      if (last) ...['出席\n合計', '欠席\n合計', '欠課\n合計', '遅早\n合計', '換算欠席\n日数'],
+    ];
+    final data = <List<String>>[
+      for (final row in sheet.rows)
+        [
+          row.student.name,
+          for (final d in dates)
+            (row.byDate[dateKey(d)] ?? const []).map(attendanceStatusMark).join(),
+          if (last) ...[
+            '${row.presentTotal}',
+            '${row.absentTotal}',
+            '${row.shortageTotal}',
+            '${row.lateEarlyTotal}',
+            formatAbsenceDays(row.convertedAbsences),
+          ],
+        ],
+    ];
+    return pw.TableHelper.fromTextArray(
+      headers: headers,
+      data: data,
+      headerStyle: pw.TextStyle(font: fonts.bold, fontSize: fontSize),
+      cellStyle: const pw.TextStyle(fontSize: fontSize),
+      headerDecoration: const pw.BoxDecoration(color: PdfColors.grey300),
+      cellAlignment: pw.Alignment.center,
+      cellAlignments: {0: pw.Alignment.centerLeft},
+      border: pw.TableBorder.all(color: PdfColors.grey600, width: 0.4),
+      cellPadding: const pw.EdgeInsets.symmetric(horizontal: 2, vertical: 3),
+      columnWidths: {0: const pw.FixedColumnWidth(90)},
+    );
+  }
 
   final rules = sheet.rules;
   doc.addPage(
@@ -105,21 +158,10 @@ Future<Uint8List> buildAttendancePdf(
         if (sheet.rows.isEmpty)
           pw.Text('所属している学生がいません')
         else
-          pw.TableHelper.fromTextArray(
-            headers: headers,
-            data: data,
-            headerStyle: pw.TextStyle(font: fonts.bold, fontSize: fontSize),
-            cellStyle: pw.TextStyle(fontSize: fontSize),
-            headerDecoration: const pw.BoxDecoration(color: PdfColors.grey300),
-            cellAlignment: pw.Alignment.center,
-            cellAlignments: {0: pw.Alignment.centerLeft},
-            border: pw.TableBorder.all(color: PdfColors.grey600, width: 0.4),
-            cellPadding: const pw.EdgeInsets.symmetric(
-              horizontal: 2,
-              vertical: 3,
-            ),
-            columnWidths: {0: const pw.FixedColumnWidth(90)},
-          ),
+          for (var i = 0; i < dateChunks.length; i++) ...[
+            if (i > 0) pw.SizedBox(height: 12),
+            tableFor(dateChunks[i], last: i == dateChunks.length - 1),
+          ],
       ],
     ),
   );

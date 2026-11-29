@@ -8,43 +8,82 @@ import 'user.dart';
 const int kMaxStudentCsvBytes = 2 * 1024 * 1024;
 const int kMaxStudentCsvRows = 1000;
 
+/// ヘッダー（列名）。ユーザー作成画面（単一ユーザー）の入力項目の名前に合わせ、
+/// 必須の列には「必須」、空でよい列には「任意」と列名の中に書いてある。
+const String kCsvLastName = '姓（必須）';
+const String kCsvFirstName = '名（必須）';
+const String kCsvLastKana = 'せい（必須・ふりがな・自動入力、編集可）';
+const String kCsvFirstKana = 'めい（必須・ふりがな・自動入力、編集可）';
+const String kCsvNumber = '学籍番号（必須）';
+const String kCsvGender = '性別（必須）';
+const String kCsvBirthDate = '生年月日（必須・8桁・例: 20050401）';
+const String kCsvAddress = '住所（必須・住民票に登録されている所在地）';
+const String kCsvPhone1 = '電話番号①（固定電話・任意）';
+const String kCsvPhone2 = '電話番号②（必須・携帯電話）';
+const String kCsvEmail = 'メールアドレス（必須・ログインID・認証コードの送り先）';
+const String kCsvSchoolEmail1 = '学校配布メールアドレス①（Microsoft・任意）';
+const String kCsvSchoolEmail2 = '学校配布メールアドレス②（Google・任意）';
+const String kCsvContactEmail = '連絡用メールアドレス（個人・任意）';
+
 /// 学生の一括登録CSVのヘッダー（この順に並べたテンプレートを出す）。
 ///
 /// 必須でない列は [kStudentCsvOptionalHeaders]。列の並び順は自由で、ヘッダーの名前で読み取る。
 const List<String> kStudentCsvHeaders = [
-  '姓',
-  '名',
-  'せい',
-  'めい',
-  '学籍番号',
-  '性別',
-  '生年月日',
-  '住所',
-  '電話番号1',
-  '電話番号2',
-  'メールアドレス',
-  '学校配布メール1',
-  '学校配布メール2',
-  '連絡用メール',
+  kCsvLastName,
+  kCsvFirstName,
+  kCsvLastKana,
+  kCsvFirstKana,
+  kCsvNumber,
+  kCsvGender,
+  kCsvBirthDate,
+  kCsvAddress,
+  kCsvPhone1,
+  kCsvPhone2,
+  kCsvEmail,
+  kCsvSchoolEmail1,
+  kCsvSchoolEmail2,
+  kCsvContactEmail,
 ];
 
-/// 空でもよい列（電話番号1は固定電話、学校配布メール・連絡用メールは任意）
+/// 空でもよい列（電話番号①は固定電話、学校配布メール・連絡用メールは任意）
 const Set<String> kStudentCsvOptionalHeaders = {
-  '電話番号1',
-  '学校配布メール1',
-  '学校配布メール2',
-  '連絡用メール',
+  kCsvPhone1,
+  kCsvSchoolEmail1,
+  kCsvSchoolEmail2,
+  kCsvContactEmail,
 };
 
-/// ヘッダーの別名（画面の項目名のままでも読めるように）
+/// ヘッダーの別名。以前のひな形の短い列名や、注意書きを省いた項目名でも読めるように、
+/// 正式な列名（画面の項目名）へ読み替える
 const Map<String, String> _headerAliases = {
-  '電話番号①': '電話番号1',
-  '電話番号②': '電話番号2',
-  '学校配布メールアドレス①': '学校配布メール1',
-  '学校配布メールアドレス②': '学校配布メール2',
-  '連絡用メールアドレス': '連絡用メール',
-  '姓（ふりがな）': 'せい',
-  '名（ふりがな）': 'めい',
+  '姓': kCsvLastName,
+  '名': kCsvFirstName,
+  '学籍番号': kCsvNumber,
+  // 「必須」を付ける前のひな形（画面の項目名と同じ列名）
+  'せい（ふりがな・自動入力、編集可）': kCsvLastKana,
+  'めい（ふりがな・自動入力、編集可）': kCsvFirstKana,
+  '生年月日（8桁・例: 20050401）': kCsvBirthDate,
+  '住所（住民票に登録されている所在地）': kCsvAddress,
+  '電話番号②（携帯電話）': kCsvPhone2,
+  'メールアドレス（ログインID・認証コードの送り先）': kCsvEmail,
+  'せい': kCsvLastKana,
+  'めい': kCsvFirstKana,
+  '性別': kCsvGender,
+  '生年月日': kCsvBirthDate,
+  '住所': kCsvAddress,
+  '電話番号1': kCsvPhone1,
+  '電話番号2': kCsvPhone2,
+  '電話番号①': kCsvPhone1,
+  '電話番号②': kCsvPhone2,
+  'メールアドレス': kCsvEmail,
+  '学校配布メール1': kCsvSchoolEmail1,
+  '学校配布メール2': kCsvSchoolEmail2,
+  '学校配布メールアドレス①': kCsvSchoolEmail1,
+  '学校配布メールアドレス②': kCsvSchoolEmail2,
+  '連絡用メール': kCsvContactEmail,
+  '連絡用メールアドレス': kCsvContactEmail,
+  '姓（ふりがな）': kCsvLastKana,
+  '名（ふりがな）': kCsvFirstKana,
 };
 
 /// CSVの1行（学生1人）の読み取り結果。[user] か [error] のどちらかが入る
@@ -164,28 +203,27 @@ StudentCsvResult parseStudentCsv(String source) {
 
   for (final record in body) {
     final c = record.cells;
-    final gender = switch (cell(c, '性別')) {
+    final gender = switch (cell(c, kCsvGender)) {
       '男' => '男性',
       '女' => '女性',
       final other => other,
     };
     final user = NewUser(
       role: UserRole.student,
-      email: cell(c, 'メールアドレス'),
-      lastName: cell(c, '姓'),
-      firstName: cell(c, '名'),
-      lastNameKana: cell(c, 'せい'),
-      firstNameKana: cell(c, 'めい'),
-      number: cell(c, '学籍番号'),
+      email: cell(c, kCsvEmail),
+      lastName: cell(c, kCsvLastName),
+      firstName: cell(c, kCsvFirstName),
+      lastNameKana: cell(c, kCsvLastKana),
+      firstNameKana: cell(c, kCsvFirstKana),
+      number: cell(c, kCsvNumber),
       gender: gender,
-      // 2005/04/01・2005-04-01 のような書き方でも読めるよう、数字だけにする
-      birthDate: cell(c, '生年月日').replaceAll(RegExp(r'[^0-9]'), ''),
-      address: cell(c, '住所'),
-      phone1: cell(c, '電話番号1'),
-      phone2: cell(c, '電話番号2'),
-      schoolEmail1: cell(c, '学校配布メール1'),
-      schoolEmail2: cell(c, '学校配布メール2'),
-      contactEmail: cell(c, '連絡用メール'),
+      birthDate: normalizeCsvBirthDate(cell(c, kCsvBirthDate)),
+      address: cell(c, kCsvAddress),
+      phone1: cell(c, kCsvPhone1),
+      phone2: cell(c, kCsvPhone2),
+      schoolEmail1: cell(c, kCsvSchoolEmail1),
+      schoolEmail2: cell(c, kCsvSchoolEmail2),
+      contactEmail: cell(c, kCsvContactEmail),
     );
 
     String? error;
@@ -215,6 +253,20 @@ StudentCsvResult parseStudentCsv(String source) {
     );
   }
   return StudentCsvResult(rows: rows);
+}
+
+/// 生年月日を 8 桁の数字（例: 20050401）にする。
+///
+/// `2005/04/01`・`2005-4-1`・`2005.4.1`・`2005年4月1日` のように、月・日が1桁でも読める。
+/// 区切りが無いときは、数字だけをそのまま返す（桁数のチェックは入力チェックに任せる）
+String normalizeCsvBirthDate(String raw) {
+  final text = raw.trim();
+  final match = RegExp(r'^(\d{4})\D+(\d{1,2})\D+(\d{1,2})\D*$').firstMatch(text);
+  if (match != null) {
+    return '${match.group(1)}${match.group(2)!.padLeft(2, '0')}'
+        '${match.group(3)!.padLeft(2, '0')}';
+  }
+  return text.replaceAll(RegExp(r'[^0-9]'), '');
 }
 
 /// CSV（RFC 4180）を、行ごとの列に分ける。ダブルクォートで囲んだ中のカンマ・改行・`""` に対応する。

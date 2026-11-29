@@ -52,6 +52,10 @@ class _UserCsvImportViewState extends State<UserCsvImportView> {
   StudentCsvResult? _parsed;
   bool _busy = false;
 
+  /// 登録中の進捗（処理した人数 / 登録する人数）
+  int _progress = 0;
+  int _progressTotal = 0;
+
   /// 直前の登録の結果
   int? _createdCount;
   List<_ImportFailure> _failures = const [];
@@ -113,7 +117,11 @@ class _UserCsvImportViewState extends State<UserCsvImportView> {
     final rows = parsed.validRows;
     if (rows.isEmpty) return;
 
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      _progress = 0;
+      _progressTotal = rows.length;
+    });
     var created = 0;
     final failures = <_ImportFailure>[];
     for (final row in rows) {
@@ -128,6 +136,10 @@ class _UserCsvImportViewState extends State<UserCsvImportView> {
       } catch (_) {
         failures.add(_ImportFailure(row, '登録できませんでした'));
       }
+      // 画面を固めないよう進捗を更新し、描画の機会を渡す
+      if (!mounted) return;
+      setState(() => _progress = created + failures.length);
+      await Future<void>.delayed(Duration.zero);
       if (!mounted) return;
     }
     setState(() {
@@ -157,13 +169,14 @@ class _UserCsvImportViewState extends State<UserCsvImportView> {
         const SizedBox(height: 4),
         Text(
           'CSVで一括登録できるのは学生アカウントだけです（教員・管理者は「単一ユーザー」から作成します）。\n'
+          '列名は「単一ユーザー」の入力項目と同じで、列名の中に「必須」「任意」と書いてあります。\n'
           '1行目はヘッダー、2行目からが学生のデータです。列の順番は自由で、UTF-8で保存してください。\n'
           '必須: ${[
             for (final h in kStudentCsvHeaders)
               if (!kStudentCsvOptionalHeaders.contains(h)) h,
           ].join('・')}\n'
           '任意: ${kStudentCsvOptionalHeaders.join('・')}\n'
-          '性別は「男性」「女性」「その他」、生年月日は 20050401 のような8桁（2005/04/01 でも可）。'
+          '性別は「男性」「女性」「その他」、生年月日は 20050401 のような8桁（2005/04/01・2005/4/1・2005年4月1日 でも可）。'
           '学籍番号や電話番号の先頭の0が消えないよう、表計算ソフトでは文字列として入力してください。',
           style: theme.textTheme.bodySmall?.copyWith(
             color: theme.colorScheme.onSurfaceVariant,
@@ -288,10 +301,17 @@ class _UserCsvImportViewState extends State<UserCsvImportView> {
         key: kCsvImportKey,
         onPressed: _busy || valid.isEmpty ? null : _import,
         child: _busy
-            ? const SizedBox(
-                width: 20,
-                height: 20,
-                child: CircularProgressIndicator(strokeWidth: 2),
+            ? Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                  const SizedBox(width: 8),
+                  Text('登録中 $_progress / $_progressTotal'),
+                ],
               )
             : Text('${valid.length}人を登録する'),
       ),

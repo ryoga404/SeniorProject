@@ -841,12 +841,17 @@ CREATE TABLE class_post_replies (
     await db.execute('ALTER TABLE users_new RENAME TO users');
   }
 
-  /// 古いビルドに戻した場合も、列構成が合わないので作り直す。
+  /// 古いビルドに戻した場合は、データを消さずそのまま開く。
+  ///
+  /// 移行は列・テーブルを足すものが中心で、古いビルドは足された分を使わないだけなので、
+  /// 既存データは読み書きできる（以前は全テーブルを消して作り直していたため、バージョンを戻すと
+  /// データがすべて消えた）。users の作り直しなど、古いビルドと合わなくなる変更を入れるときは、
+  /// ここで扱いを決めること
   static Future<void> _onDowngrade(
     Database db,
     int oldVersion,
     int newVersion,
-  ) => _reset(db);
+  ) async {}
 
   static Future<void> _reset(Database db) async {
     for (final table in _tablesToDrop) {

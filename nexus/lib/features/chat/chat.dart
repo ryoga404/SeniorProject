@@ -166,6 +166,15 @@ String chatMessagePreview(ChatMessage message) {
   return text.isEmpty ? mark : '$mark $text';
 }
 
+/// OSの通知・通知一覧に出す要約。[chatMessagePreview] と同じだが、ファイル名は出さない
+/// （画面ロック中などにファイル名が見えないように。「[ファイル]」だけ）
+String chatNotificationPreview(ChatMessage message) {
+  final text = chatPreview(message.body);
+  final mark = message.hasFile ? '[ファイル]' : (message.hasImage ? '[画像]' : '');
+  if (mark.isEmpty) return text;
+  return text.isEmpty ? mark : '$mark $text';
+}
+
 // ---------------------------------------------------------------------------
 // 画像以外のファイル
 // ---------------------------------------------------------------------------

@@ -448,7 +448,7 @@ class SqfliteClassRoomRepository implements ClassRoomRepository {
 
   /// [userId] が入れるクラスの投稿のうち、[condition]（class_posts は別名 p）に合うものを新しい順で読む。
   ///
-  /// 入れるクラスは、管理者なら全クラス。それ以外は、作成したクラスか、所属しているクラス
+  /// 入れるクラスは、ロールに関係なく（管理者も）、自分が作成したクラスか、所属しているクラスだけ
   Future<List<ClassPostDigest>> _digests({
     required String userId,
     required UserRole role,
@@ -457,13 +457,11 @@ class SqfliteClassRoomRepository implements ClassRoomRepository {
     required int limit,
   }) async {
     final args = <Object?>[];
-    var access = '1 = 1';
-    if (role != UserRole.admin) {
-      access = '(c.created_by = ? OR EXISTS ('
-          'SELECT 1 FROM class_members cm '
-          'WHERE cm.class_id = p.class_id AND cm.user_id = ?))';
-      args.addAll([userId, userId]);
-    }
+    // 管理者も、自分が作成していない・所属していないクラスの投稿は見られない
+    const access = '(c.created_by = ? OR EXISTS ('
+        'SELECT 1 FROM class_members cm '
+        'WHERE cm.class_id = p.class_id AND cm.user_id = ?))';
+    args.addAll([userId, userId]);
     args.addAll(conditionArgs);
     // 限定公開の投稿は、見られる人の分だけ
     final visible = _visibleTo(userId, role);
@@ -705,12 +703,9 @@ ORDER BY u.role, cm.user_id''', [classId]);
     required String userId,
     required UserRole role,
   }) async {
-    final where = <String>[];
-    final args = <Object?>[];
-    if (role != UserRole.admin) {
-      where.add('(c.created_by = ? OR cm.user_id = ?)');
-      args.addAll([userId, userId]);
-    }
+    // 管理者も、自分が作成したクラスか、所属しているクラスだけを出す
+    final where = <String>['(c.created_by = ? OR cm.user_id = ?)'];
+    final args = <Object?>[userId, userId];
     if (query.year != null) {
       where.add('c.school_year = ?');
       args.add(query.year);

@@ -442,26 +442,33 @@ class _HomeScreenState extends State<HomeScreen> {
         if (user == null || repository == null) {
           return const Scaffold(body: Center(child: Text('ログインが必要です')));
         }
-        if (user.role != UserRole.student) {
-          return AttendanceManagementScreen(
-            records: repository,
-            classRooms: widget.classRoomRepository,
-            subjects: widget.subjectRepository,
-            timetable: widget.timetableRepository,
-            classRepository: widget.classRepository,
-            user: user,
-            rules: _attendanceSettings.rules,
-            fileService: widget.localFileService,
-            gradeScale: _gradeSettings.scale,
-          );
-        }
-        return AcademicRecordsScreen(
-          repository: repository,
-          user: user,
-          subjects: widget.subjectRepository,
-          rules: _attendanceSettings.rules,
-          fileService: widget.localFileService,
-          gradeScale: _gradeSettings.scale,
+        // 出席設定・成績設定を変えたら、開いている画面の集計も即座に変わるよう、
+        // 設定を購読して作り直す（狭い画面では設定画面の下に開いたままになるため）
+        return ListenableBuilder(
+          listenable: Listenable.merge([_attendanceSettings, _gradeSettings]),
+          builder: (context, _) {
+            if (user.role != UserRole.student) {
+              return AttendanceManagementScreen(
+                records: repository,
+                classRooms: widget.classRoomRepository,
+                subjects: widget.subjectRepository,
+                timetable: widget.timetableRepository,
+                classRepository: widget.classRepository,
+                user: user,
+                rules: _attendanceSettings.rules,
+                fileService: widget.localFileService,
+                gradeScale: _gradeSettings.scale,
+              );
+            }
+            return AcademicRecordsScreen(
+              repository: repository,
+              user: user,
+              subjects: widget.subjectRepository,
+              rules: _attendanceSettings.rules,
+              fileService: widget.localFileService,
+              gradeScale: _gradeSettings.scale,
+            );
+          },
         );
     }
   }
@@ -585,6 +592,8 @@ class _HomeScreenState extends State<HomeScreen> {
       UserCreateScreen(
         repository: widget.session!.repository,
         creator: creator,
+        // CSV一括登録のファイル選択・ひな形保存も、クラスルームと同じ窓口を使う
+        fileService: widget.localFileService,
       ),
     );
   }

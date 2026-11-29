@@ -267,7 +267,7 @@ abstract class ClassRoomRepository {
 
   /// [userId] がまだ読んでいない、掲示板の投稿を新しい順で返す（ホーム画面の「お知らせ」用）。
   ///
-  /// 対象は、[userId] が入れるクラス（管理者は全クラス。それ以外は作成したクラスか所属しているクラス）の
+  /// 対象は、[userId] が入れるクラス（管理者も含め、作成したクラスか所属しているクラスだけ）の
   /// 投稿のうち、自分の投稿ではなく、まだ既読にしていないもの。最大 [limit] 件
   Future<List<ClassPostDigest>> unreadPosts({
     required String userId,
@@ -325,6 +325,7 @@ abstract class ClassRoomRepository {
 
   Future<List<ClassMember>> members(String classId);
 
+  /// [userId] が入れるクラス。管理者も含め、自分が作成したクラスか、所属しているクラスだけ
   Future<List<SchoolClass>> accessibleClasses({
     required ClassQuery query,
     required String userId,
@@ -648,8 +649,8 @@ class InMemoryClassRoomRepository implements ClassRoomRepository {
         classes[post.classId] = await _classRepository?.findById(post.classId);
       }
       final schoolClass = classes[post.classId];
-      final canEnter = role == UserRole.admin ||
-          schoolClass?.createdBy == userId ||
+      // 管理者も、自分が作成したクラスか、所属しているクラスだけ
+      final canEnter = schoolClass?.createdBy == userId ||
           (_members[post.classId]?.containsKey(userId) ?? false);
       if (!canEnter) continue;
       if (!post.isVisibleTo(userId, role)) continue;
@@ -805,8 +806,7 @@ class InMemoryClassRoomRepository implements ClassRoomRepository {
     final classes = await (_classRepository?.search(query) ?? Future.value([]));
     return [
       for (final schoolClass in classes)
-        if (role == UserRole.admin ||
-            schoolClass.createdBy == userId ||
+        if (schoolClass.createdBy == userId ||
             (_members[schoolClass.id]?.containsKey(userId) ?? false))
           schoolClass,
     ];
