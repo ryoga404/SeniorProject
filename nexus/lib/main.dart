@@ -34,6 +34,7 @@ import 'features/school_class/class_repository.dart';
 import 'features/school_class/sqflite_class_repository.dart';
 import 'features/settings/attendance_settings.dart';
 import 'features/settings/feature_settings.dart';
+import 'features/settings/grade_settings.dart';
 import 'features/records/records_repository.dart';
 import 'features/subject/sqflite_subject_repository.dart';
 import 'features/subject/subject_repository.dart';
@@ -107,10 +108,13 @@ Future<void> main() async {
   final featureSettingsFuture = FeatureSettings.load();
   // 出席設定（遅刻・早退→欠課、欠課→欠席の換算）も端末に保存されているものを復元する
   final attendanceSettingsFuture = AttendanceSettings.load();
+  // 成績設定（秀・優・良・可の基準点）も端末に保存されているものを復元する
+  final gradeSettingsFuture = GradeSettings.load();
   // クラス・学科・時間割は端末内のSQLite（sqflite）に保存する
   final databaseFuture = AppDatabase.open();
   final featureSettings = await featureSettingsFuture;
   final attendanceSettings = await attendanceSettingsFuture;
+  final gradeSettings = await gradeSettingsFuture;
   final database = await databaseFuture;
   final classRepository = SqfliteClassRepository(database);
 
@@ -165,6 +169,7 @@ Future<void> main() async {
       session: session,
       featureSettings: featureSettings,
       attendanceSettings: attendanceSettings,
+      gradeSettings: gradeSettings,
       classRepository: classRepository,
       classRoomRepository: configuredClassRoomRepository,
       notificationRepository: notificationRepository,
@@ -258,6 +263,7 @@ class NexusApp extends StatelessWidget {
     TimetableViewer timetableViewer = const TimetableViewer.everyone(),
     FeatureSettings? featureSettings,
     AttendanceSettings? attendanceSettings,
+    GradeSettings? gradeSettings,
     AuthSession? session,
     NotificationRepository? notificationRepository,
     NotificationCenter? notificationCenter,
@@ -289,6 +295,7 @@ class NexusApp extends StatelessWidget {
       timetableViewer: timetableViewer,
       featureSettings: featureSettings,
       attendanceSettings: attendanceSettings,
+      gradeSettings: gradeSettings,
       session: session,
       notificationCenter: notificationCenter,
       chatCenter: chatCenter,
@@ -322,6 +329,7 @@ class NexusApp extends StatelessWidget {
     required this.timetableViewer,
     required this.featureSettings,
     required this.attendanceSettings,
+    required this.gradeSettings,
     required this.session,
     required this.notificationCenter,
     required this.chatCenter,
@@ -359,6 +367,9 @@ class NexusApp extends StatelessWidget {
   /// 出席設定（換算ルール）。省略するとメモリ上の既定値で動く。管理者の設定画面で変えられる。
   final AttendanceSettings? attendanceSettings;
 
+  /// 成績設定（評価の基準点）。省略するとメモリ上の既定値（90/80/70/60）で動く。
+  final GradeSettings? gradeSettings;
+
   /// ログイン状態。渡すとログイン画面から始まる。省略するとログインなしでホームを開く。
   final AuthSession? session;
 
@@ -389,6 +400,7 @@ class NexusApp extends StatelessWidget {
       timetableViewer: timetableViewer,
       featureSettings: featureSettings,
       attendanceSettings: attendanceSettings,
+      gradeSettings: gradeSettings,
       session: session,
       notificationCenter: notificationCenter,
       chatCenter: chatCenter,

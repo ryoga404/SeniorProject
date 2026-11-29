@@ -3,7 +3,11 @@ import 'package:flutter/material.dart';
 import '../auth/user.dart';
 import '../subject/subject.dart';
 import '../subject/subject_repository.dart';
+import '../class_room/local_file_service.dart';
+import 'attendance_pdf.dart' show AttendancePdfFonts;
 import 'attendance_rules.dart';
+import 'grade_report_pdf.dart';
+import 'grade_scale.dart';
 import 'records.dart';
 import 'records_repository.dart';
 
@@ -14,7 +18,15 @@ class AcademicRecordsScreen extends StatefulWidget {
     required this.user,
     this.subjects,
     this.rules = const AttendanceRules(),
+    this.fileService,
+    this.gradeScale = const GradeScale(),
   });
+
+  /// 成績表（PDF）を保存する端末側の窓口。省略すると PDF のボタンは出さない
+  final LocalFileService? fileService;
+
+  /// 成績設定の換算表（◯点以上が秀・優・良・可）。評価の表示と成績表に使う
+  final GradeScale gradeScale;
 
   /// 出席設定の換算ルール（遅刻・早退→欠課、欠課→欠席）。出席の集計と、評価不可の判定に使う
   final AttendanceRules rules;
@@ -42,6 +54,7 @@ class _AcademicRecordsScreenState extends State<AcademicRecordsScreen>
   Map<String, Subject> _subjectsById = const {};
   bool _loading = true;
   String? _error;
+  bool _exporting = false;
 
   bool get _canEdit => widget.user.role != UserRole.student;
 
@@ -268,24 +281,88 @@ class _AcademicRecordsScreenState extends State<AcademicRecordsScreen>
     );
   }
 
+  /// 自分の成績表（科目名・評価）をPDFにして保存する（学生本人の画面）
+  Future<void> _exportGradePdf() async {
+    final service = widget.fileService;
+    if (service == null || _exporting) return;
+    setState(() => _exporting = true);
+    try {
+      final rows = buildGradeReportRows(
+        grades: _grades.where((g) => g.studentId == widget.user.id),
+        subjectNames: {
+          ..._subjectNames,
+          'HR': 'HR',
+        },
+        scale: widget.gradeScale,
+      );
+      final AttendancePdfFonts fonts;
+      try {
+        fonts = await AttendancePdfFonts.load();
+      } catch (_) {
+        _snack('日本語フォントを取得できませんでした。インターネットに接続して、もう一度お試しください');
+        return;
+      }
+      final bytes = await buildGradeReportPdf(
+        studentName: widget.user.displayName,
+        rows: rows,
+        fonts: fonts,
+      );
+      final saved = await service.saveFile(
+        gradeReportPdfFileName(widget.user.displayName),
+        bytes,
+      );
+      if (saved) _snack('成績表をPDFとして保存しました');
+    } catch (_) {
+      _snack('PDFを作成できませんでした');
+    } finally {
+      if (mounted) setState(() => _exporting = false);
+    }
+  }
+
+  void _snack(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
   Widget _gradesView() => Stack(
         children: [
-          ListView.builder(
+          Column(
+            children: [
+              if (!_canEdit && widget.fileService != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: OutlinedButton.icon(
+                      key: const ValueKey('grade_report_pdf_button'),
+                      onPressed: _exporting ? null : _exportGradePdf,
+                      icon: const Icon(Icons.picture_as_pdf_outlined),
+                      label: const Text('成績表をPDFに'),
+                    ),
+                  ),
+                ),
+              Expanded(child: _gradeList()),
+            ],
+          ),
+          if (_canEdit) _addButton(_addGrade),
+        ],
+      );
+
+  Widget _gradeList() => ListView.builder(
             padding: const EdgeInsets.all(12),
             itemCount: _grades.length,
             itemBuilder: (context, index) {
               final record = _grades[index];
               return ListTile(
-                title: Text('${_subjectLabel(record.subjectId)} ・ ${record.term} ・ ${record.score}点'),
+                title: Text('${_subjectLabel(record.subjectId)} ・ ${record.term} ・ ${record.score}点（${widget.gradeScale.evaluate(record.score)}）'),
                 // 学生本人の画面では自分の成績だけなので、ユーザーIDは出さない
                 subtitle: _canEdit ? Text(record.studentId) : null,
                 trailing: Text(record.note),
               );
             },
-          ),
-          if (_canEdit) _addButton(_addGrade),
-        ],
-      );
+          );
 
   String _subjectLabel(String subjectId) =>
       subjectId == 'HR' ? 'HR' : (_subjectNames[subjectId] ?? subjectId);

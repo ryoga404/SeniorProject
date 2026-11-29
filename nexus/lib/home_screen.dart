@@ -33,6 +33,7 @@ import 'features/school_class/school_class.dart';
 import 'features/settings/app_feature.dart';
 import 'features/settings/attendance_settings.dart';
 import 'features/settings/feature_settings.dart';
+import 'features/settings/grade_settings.dart';
 import 'features/settings/settings_screen.dart';
 import 'features/shell/app_sidebar.dart';
 import 'features/subject/subject_list_screen.dart';
@@ -73,6 +74,7 @@ class HomeScreen extends StatefulWidget {
     this.timetableViewer = const TimetableViewer.everyone(),
     this.featureSettings,
     this.attendanceSettings,
+    this.gradeSettings,
     this.session,
     this.notificationCenter,
     this.timetableNotifier,
@@ -108,6 +110,10 @@ class HomeScreen extends StatefulWidget {
   /// 出席管理・出席・成績の集計と評価不可の判定に使う。省略するとメモリ上の既定値で始める
   final AttendanceSettings? attendanceSettings;
 
+  /// 成績設定（秀・優・良・可の基準点）。管理者の設定画面の「成績設定」タブで変え、
+  /// 成績表（PDF）の評価に使う。省略するとメモリ上の既定値で始める
+  final GradeSettings? gradeSettings;
+
   /// ログイン状態。省略するとログインなしで動く（ユーザー作成・ログアウトの項目も出ない）
   final AuthSession? session;
 
@@ -138,6 +144,11 @@ class _HomeScreenState extends State<HomeScreen> {
   AttendanceSettings get _attendanceSettings =>
       widget.attendanceSettings ??
       (_ownedAttendanceSettings ??= AttendanceSettings());
+
+  /// 成績設定。渡されていないときだけ、ここで作って捨てる
+  GradeSettings? _ownedGradeSettings;
+  GradeSettings get _gradeSettings =>
+      widget.gradeSettings ?? (_ownedGradeSettings ??= GradeSettings());
 
   /// 今日の授業（時限順）。読み込み中は null
   final ValueNotifier<List<TimetableEntry>?> _today = ValueNotifier(null);
@@ -173,6 +184,7 @@ class _HomeScreenState extends State<HomeScreen> {
   void dispose() {
     if (_ownsSettings) _settings.dispose();
     _ownedAttendanceSettings?.dispose();
+    _ownedGradeSettings?.dispose();
     _today.dispose();
     _todayEvents.dispose();
     _boardRefresh.dispose();
@@ -267,6 +279,10 @@ class _HomeScreenState extends State<HomeScreen> {
     if (user.role == UserRole.careerTeacher) {
       return feature == AppFeature.timetable ||
           feature == AppFeature.applications;
+    }
+    // 出席・成績は各教員が操作・登録する。管理者は設定（出席設定・成績設定）だけで、この機能は使わない
+    if (user.role.isAdmin && feature == AppFeature.academicRecords) {
+      return false;
     }
     if (feature == AppFeature.subject) {
       return !user.role.isStudent && user.role != UserRole.publicityTeacher;
@@ -436,6 +452,7 @@ class _HomeScreenState extends State<HomeScreen> {
             user: user,
             rules: _attendanceSettings.rules,
             fileService: widget.localFileService,
+            gradeScale: _gradeSettings.scale,
           );
         }
         return AcademicRecordsScreen(
@@ -443,6 +460,8 @@ class _HomeScreenState extends State<HomeScreen> {
           user: user,
           subjects: widget.subjectRepository,
           rules: _attendanceSettings.rules,
+          fileService: widget.localFileService,
+          gradeScale: _gradeSettings.scale,
         );
     }
   }
@@ -496,6 +515,7 @@ class _HomeScreenState extends State<HomeScreen> {
       SettingsScreen(
         settings: _settings,
         attendanceSettings: isAdmin ? _attendanceSettings : null,
+        gradeSettings: isAdmin ? _gradeSettings : null,
         // そのロールで使わない機能は、切り替えの項目にも出さない
         isFeatureVisible: (feature) => _featureVisibleTo(feature, user),
         // 学生は機能の切り替えをしない（設定画面は白紙）

@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 
 import '../records/attendance_rules.dart';
+import '../records/grade_scale.dart';
 import 'app_feature.dart';
 import 'attendance_settings.dart';
 import 'feature_settings.dart';
+import 'grade_settings.dart';
 
 /// テスト用のキー
 const Key kSettingsTabsKey = ValueKey('settings_tabs');
@@ -13,6 +15,11 @@ const Key kAttendanceLateEarlyValueKey = ValueKey('attendance_late_early_value')
 const Key kAttendanceShortageDownKey = ValueKey('attendance_shortage_down');
 const Key kAttendanceShortageUpKey = ValueKey('attendance_shortage_up');
 const Key kAttendanceShortageValueKey = ValueKey('attendance_shortage_value');
+
+/// 成績設定の各行のキー（`grade_value_shu` / `grade_down_shu` / `grade_up_shu` など）
+Key gradeValueKey(GradeLevel level) => ValueKey('grade_value_${level.name}');
+Key gradeDownKey(GradeLevel level) => ValueKey('grade_down_${level.name}');
+Key gradeUpKey(GradeLevel level) => ValueKey('grade_up_${level.name}');
 
 /// 設定画面。
 ///
@@ -26,6 +33,7 @@ class SettingsScreen extends StatelessWidget {
     super.key,
     required this.settings,
     this.attendanceSettings,
+    this.gradeSettings,
     this.isFeatureVisible,
     this.showFeatureToggles = true,
   });
@@ -42,10 +50,14 @@ class SettingsScreen extends StatelessWidget {
   /// 出席設定。渡したとき（管理者のとき）だけ「出席設定」タブを出す
   final AttendanceSettings? attendanceSettings;
 
+  /// 成績設定（秀・優・良・可の点数）。渡したとき（管理者のとき）だけ「成績設定」タブを出す
+  final GradeSettings? gradeSettings;
+
   @override
   Widget build(BuildContext context) {
     final attendance = attendanceSettings;
-    if (attendance == null) {
+    final grade = gradeSettings;
+    if (attendance == null && grade == null) {
       return Scaffold(
         appBar: AppBar(title: const Text('設定')),
         body: showFeatureToggles
@@ -56,28 +68,29 @@ class SettingsScreen extends StatelessWidget {
             : const SizedBox.expand(),
       );
     }
+    final tabs = <(String, Widget)>[
+      (
+        '機能追加',
+        _FeatureSettingsView(
+          settings: settings,
+          isFeatureVisible: isFeatureVisible,
+        ),
+      ),
+      if (attendance != null)
+        ('出席設定', _AttendanceSettingsView(settings: attendance)),
+      if (grade != null) ('成績設定', _GradeSettingsView(settings: grade)),
+    ];
     return DefaultTabController(
-      length: 2,
+      length: tabs.length,
       child: Scaffold(
         appBar: AppBar(
           title: const Text('設定'),
-          bottom: const TabBar(
+          bottom: TabBar(
             key: kSettingsTabsKey,
-            tabs: [
-              Tab(text: '機能追加'),
-              Tab(text: '出席設定'),
-            ],
+            tabs: [for (final tab in tabs) Tab(text: tab.$1)],
           ),
         ),
-        body: TabBarView(
-          children: [
-            _FeatureSettingsView(
-              settings: settings,
-              isFeatureVisible: isFeatureVisible,
-            ),
-            _AttendanceSettingsView(settings: attendance),
-          ],
-        ),
+        body: TabBarView(children: [for (final tab in tabs) tab.$2]),
       ),
     );
   }
@@ -211,6 +224,142 @@ class _AttendanceSettingsView extends StatelessWidget {
           ],
         );
       },
+    );
+  }
+}
+
+/// 「成績設定」: ◯点以上が 秀・優・良・可。可に届かない点数は不可
+class _GradeSettingsView extends StatelessWidget {
+  const _GradeSettingsView({required this.settings});
+
+  final GradeSettings settings;
+
+  static const _levels = [
+    GradeLevel.shu,
+    GradeLevel.yu,
+    GradeLevel.ryo,
+    GradeLevel.ka,
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return ListenableBuilder(
+      listenable: settings,
+      builder: (context, _) {
+        final scale = settings.scale;
+        return ListView(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+              child: Text(
+                '評価の基準点',
+                style: theme.textTheme.titleSmall
+                    ?.copyWith(color: theme.colorScheme.primary),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Text(
+                '点数が◯点以上のとき、その評価になります。'
+                '上の評価ほど高い点数になるよう、前後の評価の点数の間で変えられます',
+                style: theme.textTheme.bodySmall
+                    ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+              ),
+            ),
+            const SizedBox(height: 8),
+            for (var i = 0; i < _levels.length; i++)
+              _GradeRow(
+                level: _levels[i],
+                value: scale.thresholdOf(_levels[i]),
+                // 上の評価の基準点より小さく、下の評価の基準点より大きい範囲で動かす
+                min: i == _levels.length - 1
+                    ? kMinGradeThreshold
+                    : scale.thresholdOf(_levels[i + 1]) + 1,
+                max: i == 0
+                    ? kMaxGradeThreshold
+                    : scale.thresholdOf(_levels[i - 1]) - 1,
+                onChanged: (v) => settings.setThreshold(_levels[i], v),
+              ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+              child: Text(
+                '${scale.ka}点未満は 不可',
+                style: theme.textTheme.bodyLarge,
+              ),
+            ),
+            const Divider(height: 32),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Text(
+                '現在の設定: 秀 ${scale.shu}点以上 / 優 ${scale.yu}点以上 / '
+                '良 ${scale.ryo}点以上 / 可 ${scale.ka}点以上 / '
+                '不可 ${scale.ka}点未満。\n'
+                '個人の成績表（PDF）の「評価」にこの基準が使われます。',
+                style: theme.textTheme.bodySmall
+                    ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _GradeRow extends StatelessWidget {
+  const _GradeRow({
+    required this.level,
+    required this.value,
+    required this.min,
+    required this.max,
+    required this.onChanged,
+  });
+
+  final GradeLevel level;
+  final int value;
+  final int min;
+  final int max;
+  final ValueChanged<int> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+      child: Row(
+        children: [
+          IconButton.outlined(
+            key: gradeDownKey(level),
+            tooltip: '減らす',
+            icon: const Icon(Icons.remove),
+            onPressed: value > min ? () => onChanged(value - 1) : null,
+          ),
+          SizedBox(
+            width: 64,
+            child: Text(
+              '$value',
+              key: gradeValueKey(level),
+              textAlign: TextAlign.center,
+              style: theme.textTheme.headlineSmall,
+            ),
+          ),
+          IconButton.outlined(
+            key: gradeUpKey(level),
+            tooltip: '増やす',
+            icon: const Icon(Icons.add),
+            onPressed: value < max ? () => onChanged(value + 1) : null,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              '点以上が ${level.label}',
+              style: theme.textTheme.bodyLarge,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

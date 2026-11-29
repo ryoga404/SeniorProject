@@ -13,6 +13,8 @@ import '../timetable/timetable_repository.dart';
 import 'attendance_pdf.dart';
 import 'attendance_rules.dart';
 import 'attendance_sheet.dart';
+import 'grade_report_pdf.dart';
+import 'grade_scale.dart';
 import 'records.dart';
 import 'records_repository.dart';
 
@@ -30,7 +32,11 @@ class AttendanceManagementScreen extends StatefulWidget {
     this.rules = const AttendanceRules(),
     this.fileService = const FilePickerLocalFileService(),
     this.classRepository,
+    this.gradeScale = const GradeScale(),
   });
+
+  /// 成績設定の換算表（◯点以上が秀・優・良・可）。成績の評価の表示と、成績表（PDF）に使う
+  final GradeScale gradeScale;
 
   /// 学科名を調べるための、クラス・学科の保存先。渡すと、クラスを選んだときの科目を
   /// 「そのクラスの学年・学科の科目（学科が共通の科目を含む）」に絞る。省略すると学年だけで絞る
@@ -61,6 +67,9 @@ class _AttendanceManagementScreenState
   String _term = kGradeTerms.first;
   List<SchoolClass> _classes = const [];
   List<Subject> _subjects = const [];
+
+  /// 科目ID→科目名（担当で絞らない全科目。成績表に出す科目名用）
+  Map<String, String> _allSubjectNames = const {};
 
   /// 学科ID→学科名（クラスの学科の科目を絞り込むため）
   Map<String, String> _courseNames = const {};
@@ -128,6 +137,7 @@ class _AttendanceManagementScreenState
     setState(() {
       _classes = classes;
       _subjects = subjects;
+      _allSubjectNames = {for (final s in allSubjects) s.id: s.name};
       _courseNames = courseNames;
       _records = records;
       _grades = grades;
@@ -590,10 +600,28 @@ class _AttendanceManagementScreenState
                               fontWeight: FontWeight.bold,
                             ),
                           )
-                        : Text(
-                            _grade(student.userId) == null
-                                ? '未入力'
-                                : '${_grade(student.userId)!.score}点',
+                        : Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                _grade(student.userId) == null
+                                    ? '未入力'
+                                    : '${_grade(student.userId)!.score}点'
+                                        '（${widget.gradeScale.evaluate(_grade(student.userId)!.score)}）',
+                              ),
+                              IconButton(
+                                key: ValueKey(
+                                  'grade_pdf_${student.userId}',
+                                ),
+                                tooltip: '成績表をPDFに',
+                                icon: const Icon(
+                                  Icons.picture_as_pdf_outlined,
+                                ),
+                                onPressed: _exporting
+                                    ? null
+                                    : () => _exportGradePdf(student),
+                              ),
+                            ],
                           ),
                     onTap: () => _editGrade(student),
                   ),
@@ -649,6 +677,50 @@ class _AttendanceManagementScreenState
         bytes,
       );
       if (saved) _snack('出席簿をPDFとして保存しました');
+    } catch (_) {
+      _snack('PDFを作成できませんでした');
+    } finally {
+      if (mounted) setState(() => _exporting = false);
+    }
+  }
+
+  /// [student] 個人の成績表（科目名・評価）をPDFにして保存する。
+  /// 選択中のクラスで登録されている全科目・全学期が対象。評価は成績設定の基準点で決める
+  Future<void> _exportGradePdf(ClassMember student) async {
+    final selected = _class;
+    if (selected == null) {
+      _snack('クラスを選択してください');
+      return;
+    }
+    if (_exporting) return;
+    setState(() => _exporting = true);
+    try {
+      final rows = buildGradeReportRows(
+        grades: [
+          for (final g in _grades)
+            if (g.classId == selected.id && g.studentId == student.userId) g,
+        ],
+        subjectNames: _allSubjectNames,
+        scale: widget.gradeScale,
+      );
+      final AttendancePdfFonts fonts;
+      try {
+        fonts = await AttendancePdfFonts.load();
+      } catch (_) {
+        _snack('日本語フォントを取得できませんでした。インターネットに接続して、もう一度お試しください');
+        return;
+      }
+      final bytes = await buildGradeReportPdf(
+        studentName: student.displayName,
+        className: selected.name,
+        rows: rows,
+        fonts: fonts,
+      );
+      final saved = await widget.fileService.saveFile(
+        gradeReportPdfFileName(student.displayName),
+        bytes,
+      );
+      if (saved) _snack('${student.displayName} の成績表をPDFとして保存しました');
     } catch (_) {
       _snack('PDFを作成できませんでした');
     } finally {
