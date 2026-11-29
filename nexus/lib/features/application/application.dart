@@ -49,7 +49,7 @@ class ApplicationType {
 /// ※ 就職・事務・広報の担当分けは仮の割り当て（学校の運用に合わせて調整すること）。
 const Map<TeacherLine, Set<String>> kApplicationReviewScope = {
   TeacherLine.career: {'certificate', 'company_event', 'resume'},
-  TeacherLine.clerk: {'certificate', 'commuting_pass', 'bicycle', 'name_tag', 'classroom'},
+  TeacherLine.clerk: {'classroom'},
   TeacherLine.publicity: {'classroom'},
 };
 
