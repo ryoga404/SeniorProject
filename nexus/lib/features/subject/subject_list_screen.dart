@@ -14,9 +14,14 @@ class SubjectListScreen extends StatefulWidget {
     required this.repository,
     this.canManage = true,
     this.loadDepartments,
+    this.embedded = false,
   });
 
   final SubjectRepository repository;
+
+  /// true のときは、「学科・科目」画面のタブの中に置くので、上部バー（AppBar）は出さない。
+  /// CSV出力ボタンは検索欄の横に移る
+  final bool embedded;
 
   /// 科目の作成・編集で選べる学科名（存在する学科。「共通」は自動で加わる）を返す。省略すると自由入力
   final Future<List<String>> Function()? loadDepartments;
@@ -113,16 +118,18 @@ class _SubjectListScreenState extends State<SubjectListScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('授業科目'),
-        actions: [
-          IconButton(
-            tooltip: 'CSV出力（クリップボードにコピー）',
-            icon: const Icon(Icons.file_download_outlined),
-            onPressed: _exportCsv,
-          ),
-        ],
-      ),
+      appBar: widget.embedded
+          ? null
+          : AppBar(
+              title: const Text('授業科目'),
+              actions: [
+                IconButton(
+                  tooltip: 'CSV出力（クリップボードにコピー）',
+                  icon: const Icon(Icons.file_download_outlined),
+                  onPressed: _exportCsv,
+                ),
+              ],
+            ),
       floatingActionButton: widget.canManage
           ? FloatingActionButton.extended(
               onPressed: _create,
@@ -134,14 +141,27 @@ class _SubjectListScreenState extends State<SubjectListScreen> {
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-            child: TextField(
-              decoration: const InputDecoration(
-                hintText: '科目ID・科目名・学科名で検索',
-                prefixIcon: Icon(Icons.search),
-                border: OutlineInputBorder(),
-                isDense: true,
-              ),
-              onChanged: (value) => _updateQuery(_query.withKeyword(value)),
+            child: Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    decoration: const InputDecoration(
+                      hintText: '科目ID・科目名・学科名で検索',
+                      prefixIcon: Icon(Icons.search),
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                    onChanged: (value) =>
+                        _updateQuery(_query.withKeyword(value)),
+                  ),
+                ),
+                if (widget.embedded)
+                  IconButton(
+                    tooltip: 'CSV出力（クリップボードにコピー）',
+                    icon: const Icon(Icons.file_download_outlined),
+                    onPressed: _exportCsv,
+                  ),
+              ],
             ),
           ),
           _buildFilters(),

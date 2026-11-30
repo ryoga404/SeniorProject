@@ -28,7 +28,6 @@ import 'features/notification/notifications_screen.dart';
 import 'features/notification/timetable_change_notifier.dart';
 import 'features/school_class/class_list_screen.dart';
 import 'features/school_class/class_repository.dart';
-import 'features/school_class/course_list_screen.dart';
 import 'features/school_class/school_class.dart';
 import 'features/settings/app_feature.dart';
 import 'features/settings/attendance_settings.dart';
@@ -36,7 +35,7 @@ import 'features/settings/feature_settings.dart';
 import 'features/settings/grade_settings.dart';
 import 'features/settings/settings_screen.dart';
 import 'features/shell/app_sidebar.dart';
-import 'features/subject/subject_list_screen.dart';
+import 'features/subject/course_subject_screen.dart';
 import 'features/subject/subject_repository.dart';
 import 'features/timetable/timetable_entry.dart';
 import 'features/timetable/timetable_repository.dart';
@@ -290,11 +289,10 @@ class _HomeScreenState extends State<HomeScreen> {
     if (user.role.isAdmin && feature == AppFeature.academicRecords) {
       return false;
     }
+    // 学科・科目はひとつの画面（学生には不要なので出さない）
     if (feature == AppFeature.subject) {
       return !user.role.isStudent && user.role != UserRole.publicityTeacher;
     }
-    // 学科一覧は学生には不要なので出さない
-    if (feature == AppFeature.course) return !user.role.isStudent;
     return true;
   }
 
@@ -401,8 +399,11 @@ class _HomeScreenState extends State<HomeScreen> {
           loadTeachers: widget.session?.repository.allUsers,
         );
       case AppFeature.subject:
-        return SubjectListScreen(
-          repository: widget.subjectRepository,
+        // 学科と科目はタブで切り替えるひとつの画面。
+        // 学科の追加・修正・削除と科目の作成・編集は、学生以外だけができる
+        return CourseSubjectScreen(
+          classRepository: widget.classRepository,
+          subjectRepository: widget.subjectRepository,
           canManage: _isStaff,
           // 科目の学科名は、存在する学科＋「共通」から選ぶ
           loadDepartments: () async => [
@@ -429,12 +430,6 @@ class _HomeScreenState extends State<HomeScreen> {
           // クラスをタップするとそのクラスのクラスルームを開く
           roomBuilder: (context, schoolClass, courseName) =>
               _classRoomScreen(schoolClass, courseName),
-        );
-      case AppFeature.course:
-        // 学科は、学生以外（管理者・教員）だけが修正・削除できる。学生は確認だけ
-        return CourseListScreen(
-          repository: widget.classRepository,
-          canManage: _isStaff,
         );
       case AppFeature.applications:
         if (widget.session == null || widget.applicationRepository == null) {

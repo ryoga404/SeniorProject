@@ -21,12 +21,16 @@ class CourseListScreen extends StatefulWidget {
     super.key,
     required this.repository,
     this.canManage = true,
+    this.embedded = false,
   });
 
   final ClassRepository repository;
 
   /// 学科の追加・修正・削除を許可するか
   final bool canManage;
+
+  /// true のときは、「学科・科目」画面のタブの中に置くので、この画面の上部バー（AppBar）は出さない
+  final bool embedded;
 
   @override
   State<CourseListScreen> createState() => _CourseListScreenState();
@@ -163,7 +167,7 @@ class _CourseListScreenState extends State<CourseListScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('学科')),
+      appBar: widget.embedded ? null : AppBar(title: const Text('学科')),
       floatingActionButton: widget.canManage
           ? FloatingActionButton.extended(
               key: kCourseAddButtonKey,
