@@ -31,6 +31,16 @@ class _ApplicationScreenState extends State<ApplicationScreen>
   List<StudentApplication> _applications = const [];
   bool _loading = true;
 
+  /// 閉じているステータスのセクション。見出しを押すと、そのステータスの申請を開閉する（初期はすべて開いている）
+  final Set<ApplicationStatus> _collapsed = {};
+
+  /// 申請一覧のセクションの並べ順
+  static const List<ApplicationStatus> _statusOrder = [
+    ApplicationStatus.pending,
+    ApplicationStatus.approved,
+    ApplicationStatus.rejected,
+  ];
+
   /// 教室使用状況タブの再読み込みボタンを押したときに、タブを作り直すための番号
   int _statusVersion = 0;
 
@@ -284,42 +294,85 @@ class _ApplicationScreenState extends State<ApplicationScreen>
   }
 
   Widget _buildApplicationItems() {
-    return _applications.isEmpty
-        ? const Center(child: Text('申請はありません'))
-        : RefreshIndicator(
-            onRefresh: _reload,
-            child: ListView.builder(
-              padding: const EdgeInsets.all(16),
-              itemCount: _applications.length,
-              itemBuilder: (context, index) {
-                final application = _applications[index];
-                return _ApplicationTile(
-                  application: application,
-                  reviewer: _isReviewer,
-                  onTap: () => _openDetail(application),
-                  onEdit: application.canApplicantEdit && !_isReviewer
-                      ? () => _openForm(
-                            application: application,
-                            classroom: application.type == 'classroom',
-                          )
-                      : null,
-                  onWithdraw: application.canApplicantEdit && !_isReviewer
-                      ? () => _withdraw(application)
-                      : null,
-                  onApprove:
-                      application.status == ApplicationStatus.pending &&
-                          _canReview(application)
-                      ? () => _review(application, true)
-                      : null,
-                  onReject:
-                      application.status == ApplicationStatus.pending &&
-                          _canReview(application)
-                      ? () => _review(application, false)
-                      : null,
-                );
-              },
-            ),
-          );
+    if (_applications.isEmpty) {
+      return const Center(child: Text('申請はありません'));
+    }
+    return RefreshIndicator(
+      onRefresh: _reload,
+      child: ListView(
+        padding: const EdgeInsets.all(16),
+        physics: const AlwaysScrollableScrollPhysics(),
+        children: [
+          for (final status in _statusOrder) ..._buildStatusSection(status),
+        ],
+      ),
+    );
+  }
+
+  /// ステータスごとのセクション。見出し（「申請中 (3)」など）を押すと、その下の申請が開閉する
+  List<Widget> _buildStatusSection(ApplicationStatus status) {
+    final items = [
+      for (final a in _applications)
+        if (a.status == status) a,
+    ];
+    final expanded = !_collapsed.contains(status);
+    return [
+      InkWell(
+        key: ValueKey('application_section_${status.name}'),
+        onTap: () => setState(() {
+          if (!_collapsed.remove(status)) _collapsed.add(status);
+        }),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
+          child: Row(
+            children: [
+              Text(
+                '${status.label} (${items.length})',
+                style: const TextStyle(fontSize: 18),
+              ),
+              const SizedBox(width: 8),
+              Icon(
+                expanded ? Icons.expand_less : Icons.expand_more,
+                size: 24,
+              ),
+            ],
+          ),
+        ),
+      ),
+      if (expanded)
+        if (items.isEmpty)
+          const Padding(
+            padding: EdgeInsets.fromLTRB(4, 0, 4, 12),
+            child: Text('申請はありません', style: TextStyle(color: Colors.black54)),
+          )
+        else
+          for (final application in items) _buildTile(application),
+    ];
+  }
+
+  Widget _buildTile(StudentApplication application) {
+    return _ApplicationTile(
+      application: application,
+      reviewer: _isReviewer,
+      onTap: () => _openDetail(application),
+      onEdit: application.canApplicantEdit && !_isReviewer
+          ? () => _openForm(
+                application: application,
+                classroom: application.type == 'classroom',
+              )
+          : null,
+      onWithdraw: application.canApplicantEdit && !_isReviewer
+          ? () => _withdraw(application)
+          : null,
+      onApprove: application.status == ApplicationStatus.pending &&
+              _canReview(application)
+          ? () => _review(application, true)
+          : null,
+      onReject: application.status == ApplicationStatus.pending &&
+              _canReview(application)
+          ? () => _review(application, false)
+          : null,
+    );
   }
 }
 

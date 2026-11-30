@@ -49,6 +49,9 @@ const Key kHomeTabUserListKey = ValueKey('home_tab_user_list');
 /// サイドバーの「ログアウト」（「その他機能」の下にある）
 const Key kHomeLogoutKey = ValueKey('home_logout');
 
+/// サイドバーの「設定」（「その他機能」の下にある）
+const Key kHomeSettingsKey = ValueKey('home_settings');
+
 /// この幅以上ならサイドバーを常時表示し、未満ならドロワーにする
 const double _kWideBreakpoint = kSidebarWideBreakpoint;
 
@@ -750,14 +753,15 @@ class _HomeScreenState extends State<HomeScreen> {
                 compact: true,
                 onTap: act(() => _openUserCreate(user)),
               ),
-            SidebarItem(
-              label: '設定',
-              compact: true,
-              onTap: act(_openSettings),
-            ),
           ],
         ),
-        // ログアウトは「その他機能」の中ではなく、その下に置く
+        // 設定は全ロール共通で、「その他機能」の中ではなく、その下に置く
+        SidebarItem(
+          key: kHomeSettingsKey,
+          label: '設定',
+          onTap: act(_openSettings),
+        ),
+        // ログアウトも「その他機能」の中ではなく、その下に置く
         if (user != null)
           SidebarItem(
             key: kHomeLogoutKey,
