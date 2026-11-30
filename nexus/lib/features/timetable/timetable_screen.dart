@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 
+import '../auth/user.dart';
 import '../school_class/class_repository.dart';
 import '../school_class/school_class.dart';
 import '../shell/app_sidebar.dart';
@@ -73,6 +74,7 @@ class TimetableScreen extends StatefulWidget {
     this.onEntrySaved,
     this.onEventSaved,
     this.embedded = false,
+    this.loadTeachers,
   });
 
   final TimetableRepository repository;
@@ -110,6 +112,10 @@ class TimetableScreen extends StatefulWidget {
   /// true のときは、外側の共通サイドバー（[AppShell]）の中で開かれている。
   /// この画面独自のサイドバー・ドロワーは出さず、時間割本体だけを表示する。
   final bool embedded;
+
+  /// 担当教員の選択肢（DBのユーザー）の取得元。渡すと、登録ダイアログの担当教員は
+  /// 教員（事務・広報を除く）から選ぶ。省略すると自由入力
+  final Future<List<AppUser>> Function()? loadTeachers;
 
   @override
   State<TimetableScreen> createState() => _TimetableScreenState();
@@ -322,6 +328,7 @@ class _TimetableScreenState extends State<TimetableScreen>
         period: period,
         initial: entry,
         onSaved: widget.onEntrySaved,
+        loadTeachers: widget.loadTeachers,
       );
       if (changed == true && mounted) await _load();
       return;

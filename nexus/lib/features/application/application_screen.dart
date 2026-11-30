@@ -188,11 +188,29 @@ class _ApplicationScreenState extends State<ApplicationScreen>
       }
     }
     if (!mounted) return;
+    // 教室使用届は教室IDではなく教室名で見せる（無効化された教室も含めて引く）
+    String? classroomName;
+    final classroomId = application.payload['classroomId'];
+    if (classroomId != null && classroomId.isNotEmpty) {
+      try {
+        for (final c
+            in await widget.repository.classrooms(enabledOnly: false)) {
+          if (c.id == classroomId) {
+            classroomName = c.name;
+            break;
+          }
+        }
+      } catch (_) {
+        // 名前を引けなければ教室IDをそのまま表示する
+      }
+    }
+    if (!mounted) return;
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (_) => ApplicationDetailScreen(
           application: application,
           reviewerName: reviewerName,
+          classroomName: classroomName,
         ),
       ),
     );

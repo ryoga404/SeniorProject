@@ -360,6 +360,7 @@ class _HomeScreenState extends State<HomeScreen> {
           onEntrySaved: _onTimetableSaved,
           onEventSaved: _onTimetableEventSaved,
           embedded: true,
+          loadTeachers: widget.session?.repository.allUsers,
         ),
         current: AppFeature.timetable,
       ),
@@ -397,6 +398,7 @@ class _HomeScreenState extends State<HomeScreen> {
           onEntrySaved: _onTimetableSaved,
           onEventSaved: _onTimetableEventSaved,
           embedded: true,
+          loadTeachers: widget.session?.repository.allUsers,
         );
       case AppFeature.subject:
         return SubjectListScreen(

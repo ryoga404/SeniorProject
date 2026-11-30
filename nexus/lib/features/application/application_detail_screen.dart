@@ -7,12 +7,16 @@ class ApplicationDetailScreen extends StatelessWidget {
     super.key,
     required this.application,
     this.reviewerName,
+    this.classroomName,
   });
 
   final StudentApplication application;
 
   /// 確認者（承認・却下した人）の名前。分からないときは null
   final String? reviewerName;
+
+  /// 教室使用届の教室名。分からないときは null（そのときは教室IDをそのまま出す）
+  final String? classroomName;
 
   @override
   Widget build(BuildContext context) {
@@ -59,7 +63,7 @@ class ApplicationDetailScreen extends StatelessWidget {
       'lateArrival': '入室',
       'earlyLeaveDate': '早退日',
       'earlyLeaveTime': '退室',
-      'classroomId': '教室ID',
+      'classroomId': '教室',
       'usageDate': '使用日',
       'startMinute': '開始時刻',
       'endMinute': '終了時刻',
@@ -90,6 +94,7 @@ class ApplicationDetailScreen extends StatelessWidget {
   }
 
   String _displayValue(String key, String value) {
+    if (key == 'classroomId') return classroomName ?? value;
     if (key != 'startMinute' && key != 'endMinute') return value;
     final minutes = int.tryParse(value);
     if (minutes == null) return value;

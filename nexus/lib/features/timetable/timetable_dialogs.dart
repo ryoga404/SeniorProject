@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../auth/user.dart';
 import '../subject/subject.dart';
 import '../subject/subject_repository.dart';
 import 'timetable_entry.dart';
@@ -87,9 +88,18 @@ typedef TimetableSavedCallback = Future<void> Function(
   TimetableEntry? previous,
 );
 
+/// 時間割の担当教員に選べる役割。教員（事務）・教員（広報）は授業を持たないので含めない
+const Set<UserRole> kTimetableTeacherRoles = {
+  UserRole.seniorTeacher,
+  UserRole.teacher,
+  UserRole.careerTeacher,
+};
+
 /// 登録・編集用ダイアログ。[initial] があれば編集（削除も可能）、なければ新規登録。
 ///
 /// 科目は、[subjectRepository]（科目機能）に登録済みのものから選ぶ。自由入力はできない。
+/// 担当教員も、[loadTeachers]（DBのユーザー）の教員（[kTimetableTeacherRoles]）から選ぶ。
+/// [loadTeachers] を渡さないときだけ、担当教員は自由入力になる。
 ///
 /// 保存または削除に成功したら `true` を返して閉じる。
 /// 保存（追加・更新）に成功したときだけ [onSaved] を呼ぶ（削除では呼ばない）。
@@ -102,6 +112,7 @@ Future<bool?> showTimetableEditDialog(
   required int period,
   TimetableEntry? initial,
   TimetableSavedCallback? onSaved,
+  Future<List<AppUser>> Function()? loadTeachers,
 }) {
   return showDialog<bool>(
     context: context,
@@ -113,6 +124,7 @@ Future<bool?> showTimetableEditDialog(
       period: period,
       initial: initial,
       onSaved: onSaved,
+      loadTeachers: loadTeachers,
     ),
   );
 }
@@ -229,6 +241,7 @@ class _TimetableEditDialog extends StatefulWidget {
     required this.period,
     this.initial,
     this.onSaved,
+    this.loadTeachers,
   });
 
   final TimetableRepository repository;
@@ -238,6 +251,7 @@ class _TimetableEditDialog extends StatefulWidget {
   final int period;
   final TimetableEntry? initial;
   final TimetableSavedCallback? onSaved;
+  final Future<List<AppUser>> Function()? loadTeachers;
 
   @override
   State<_TimetableEditDialog> createState() => _TimetableEditDialogState();
@@ -256,6 +270,13 @@ class _TimetableEditDialogState extends State<_TimetableEditDialog> {
   /// 選択中の科目ID。未選択なら null
   String? _subjectId;
 
+  /// 選択できる担当教員（DBの教員のうち事務・広報以外）。読み込み中は null。
+  /// 教員の取得元が無いときは使わない（自由入力）
+  List<AppUser>? _teachers;
+
+  /// 選択中の担当教員のユーザーID。未選択なら null
+  String? _teacherId;
+
   bool _busy = false;
   String? _error;
 
@@ -270,6 +291,88 @@ class _TimetableEditDialogState extends State<_TimetableEditDialog> {
     _noticeController = TextEditingController(text: initial?.notice ?? '');
     _isExam = initial?.isExam ?? false;
     _loadSubjects();
+    if (widget.loadTeachers != null) _loadTeachers();
+  }
+
+  Future<void> _loadTeachers() async {
+    List<AppUser> users;
+    try {
+      users = await widget.loadTeachers!();
+    } catch (_) {
+      users = const [];
+    }
+    if (!mounted) return;
+    final teachers = [
+      for (final u in users)
+        if (kTimetableTeacherRoles.contains(u.role)) u,
+    ];
+    setState(() {
+      _teachers = teachers;
+      // 編集時、登録されている教員名が今の教員の中に無ければ未選択に戻して選び直させる
+      final name = widget.initial?.teacher;
+      _teacherId = teachers
+          .where((t) => t.displayName == name)
+          .map((t) => t.id)
+          .firstOrNull;
+    });
+  }
+
+  Widget _buildTeacherField(ThemeData theme) {
+    // 教員の取得元が無いときは、従来どおり自由入力
+    if (widget.loadTeachers == null) {
+      return TextFormField(
+        controller: _teacherController,
+        decoration: const InputDecoration(
+          labelText: '担当教員',
+          border: OutlineInputBorder(),
+        ),
+        textInputAction: TextInputAction.next,
+      );
+    }
+    final teachers = _teachers;
+    if (teachers == null) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 16),
+        child: LinearProgressIndicator(),
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        DropdownButtonFormField<String>(
+          key: const ValueKey('teacher_field'),
+          initialValue: _teacherId,
+          isExpanded: true,
+          decoration: const InputDecoration(
+            labelText: '担当教員',
+            border: OutlineInputBorder(),
+          ),
+          items: [
+            for (final t in teachers)
+              DropdownMenuItem<String>(
+                value: t.id,
+                child: Text(
+                  '${t.displayName}  ・${t.role.label}',
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+          ],
+          onChanged: _busy || teachers.isEmpty
+              ? null
+              : (id) => setState(() => _teacherId = id),
+          validator: (v) => v == null ? '担当教員を選択してください' : null,
+        ),
+        if (teachers.isEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(
+              '選べる教員がいません\nユーザー作成で教員を登録すると選べます',
+              style: theme.textTheme.bodySmall
+                  ?.copyWith(color: theme.colorScheme.error),
+            ),
+          ),
+      ],
+    );
   }
 
   Future<void> _loadSubjects() async {
@@ -344,13 +447,23 @@ class _TimetableEditDialogState extends State<_TimetableEditDialog> {
     final subject = _subjects?.where((s) => s.id == _subjectId).firstOrNull;
     if (subject == null) return;
 
+    // 担当教員は、取得元があるときは選んだ教員の名前、無いときは入力した文字
+    final String teacher;
+    if (widget.loadTeachers != null) {
+      final picked = _teachers?.where((t) => t.id == _teacherId).firstOrNull;
+      if (picked == null) return;
+      teacher = picked.displayName;
+    } else {
+      teacher = _teacherController.text.trim();
+    }
+
     final entry = TimetableEntry(
       classId: widget.classId,
       date: widget.date,
       period: widget.period,
       subjectId: subject.id,
       subjectName: subject.name,
-      teacher: _teacherController.text.trim(),
+      teacher: teacher,
       room: _roomController.text.trim(),
       notice: _noticeController.text.trim(),
       isExam: _isExam,
@@ -439,14 +552,7 @@ class _TimetableEditDialogState extends State<_TimetableEditDialog> {
             children: [
               _buildSubjectField(theme),
               const SizedBox(height: 12),
-              TextFormField(
-                controller: _teacherController,
-                decoration: const InputDecoration(
-                  labelText: '担当教員',
-                  border: OutlineInputBorder(),
-                ),
-                textInputAction: TextInputAction.next,
-              ),
+              _buildTeacherField(theme),
               const SizedBox(height: 12),
               TextFormField(
                 controller: _roomController,
