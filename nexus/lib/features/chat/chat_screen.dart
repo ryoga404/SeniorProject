@@ -13,7 +13,6 @@ import 'chat.dart';
 import 'chat_center.dart';
 import 'chat_group_avatar.dart';
 import 'chat_group_dialog.dart';
-import 'chat_markup.dart';
 
 /// テスト用のキー
 const Key kChatNewButtonKey = ValueKey('chat_new_button');
@@ -21,9 +20,6 @@ const Key kChatInputKey = ValueKey('chat_input');
 const Key kChatSendKey = ValueKey('chat_send');
 const Key kChatSearchKey = ValueKey('chat_search');
 const Key kChatBackKey = ValueKey('chat_back');
-const Key kChatBoldKey = ValueKey('chat_format_bold');
-const Key kChatItalicKey = ValueKey('chat_format_italic');
-const Key kChatUnderlineKey = ValueKey('chat_format_underline');
 const Key kChatImageButtonKey = ValueKey('chat_image_button');
 const Key kChatImageRemoveKey = ValueKey('chat_image_remove');
 const Key kChatPendingImageKey = ValueKey('chat_pending_image');
@@ -66,7 +62,7 @@ const double kChatWideBreakpoint = 640;
 /// 会話一覧の幅（横に並べるとき）
 const double _kRoomListWidth = 320;
 
-/// チャット画面（1対1とグループのチャット。文字の装飾・画像の送信・送信後の編集ができる）。
+/// チャット画面（1対1とグループのチャット。画像の送信・送信後の編集ができる）。
 ///
 /// 左に会話一覧、右に選んだ会話のメッセージを出す。幅が狭いときは、一覧と会話を切り替える。
 /// 新しい会話は、右上の「新しい会話」からユーザーを選んで始める。
@@ -598,7 +594,7 @@ class _NewChatDialogState extends State<_NewChatDialog> {
 
 /// 1つの会話のメッセージ画面。上に相手の名前、真ん中にメッセージ、下に入力欄。
 ///
-/// 入力欄の上には、文字の装飾（太字・斜体・下線）と画像の添付のボタンがある。
+/// 入力欄の上には、画像・ファイルの添付のボタンがある。
 /// 自分のメッセージは、横のメニューから編集できる（編集中は入力欄にそのメッセージが入る）。
 ///
 /// 開いている間は、その会話の新着を読むたびに既読にし、その会話の通知（OSの通知を含む）を抑える。
@@ -647,7 +643,7 @@ class _ChatConversation extends StatefulWidget {
 }
 
 class _ChatConversationState extends State<_ChatConversation> {
-  final ChatRichTextController _controller = ChatRichTextController();
+  final TextEditingController _controller = TextEditingController();
   final FocusNode _focusNode = FocusNode();
   final List<ChatMessage> _messages = [];
 
@@ -1063,11 +1059,6 @@ class _ChatConversationState extends State<_ChatConversation> {
     }
   }
 
-  void _toggleFormat(ChatFormat format) {
-    _controller.value = toggleChatFormat(_controller.value, format);
-    _focusNode.requestFocus();
-  }
-
   // ---- 表示 ----
 
   @override
@@ -1285,20 +1276,13 @@ class _ChatConversationState extends State<_ChatConversation> {
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 Expanded(
-                  // 改行は Enter、送信は送信ボタンか Ctrl+Enter（日本語入力の確定の Enter で送信されないように）。
-                  // Ctrl+B / I / U で装飾
+                  // 改行は Enter、送信は送信ボタンか Ctrl+Enter（日本語入力の確定の Enter で送信されないように）
                   child: CallbackShortcuts(
                     bindings: {
                       const SingleActivator(LogicalKeyboardKey.enter, control: true):
                           _send,
                       const SingleActivator(LogicalKeyboardKey.enter, meta: true):
                           _send,
-                      for (final format in ChatFormat.values) ...{
-                        SingleActivator(_formatKey(format), control: true): () =>
-                            _toggleFormat(format),
-                        SingleActivator(_formatKey(format), meta: true): () =>
-                            _toggleFormat(format),
-                      },
                     },
                     child: TextField(
                       key: kChatInputKey,
@@ -1352,45 +1336,9 @@ class _ChatConversationState extends State<_ChatConversation> {
     );
   }
 
-  LogicalKeyboardKey _formatKey(ChatFormat format) => switch (format) {
-    ChatFormat.bold => LogicalKeyboardKey.keyB,
-    ChatFormat.italic => LogicalKeyboardKey.keyI,
-    ChatFormat.underline => LogicalKeyboardKey.keyU,
-  };
-
   Widget _buildToolbar() {
-    Widget formatButton(Key key, String tooltip, IconData icon, ChatFormat f) {
-      return IconButton(
-        key: key,
-        tooltip: tooltip,
-        iconSize: 20,
-        visualDensity: VisualDensity.compact,
-        icon: Icon(icon),
-        onPressed: () => _toggleFormat(f),
-      );
-    }
-
     return Row(
       children: [
-        formatButton(
-          kChatBoldKey,
-          '太字（Ctrl+B）',
-          Icons.format_bold,
-          ChatFormat.bold,
-        ),
-        formatButton(
-          kChatItalicKey,
-          '斜体（Ctrl+I）',
-          Icons.format_italic,
-          ChatFormat.italic,
-        ),
-        formatButton(
-          kChatUnderlineKey,
-          '下線（Ctrl+U）',
-          Icons.format_underlined,
-          ChatFormat.underline,
-        ),
-        const SizedBox(height: 20, child: VerticalDivider(width: 16)),
         IconButton(
           key: kChatImageButtonKey,
           tooltip: '画像を添付',
@@ -1644,8 +1592,10 @@ class _MessageBubble extends StatelessWidget {
               ),
             ),
           if (hasText)
-            SelectableText.rich(
-              chatMessageSpan(message.body, style: theme.textTheme.bodyMedium),
+            // 以前に装飾で送られたメッセージも、記号を取り除いて普通の文字で見せる
+            SelectableText(
+              stripChatMarkup(message.body),
+              style: theme.textTheme.bodyMedium,
             ),
         ],
       ),
