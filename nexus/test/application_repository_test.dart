@@ -149,7 +149,12 @@ void main() {
       applicationId: pending.id,
       applicantUserId: 'student-1',
     );
-    expect(await repository.findById(pending.id), isNull);
+    // 行は消さず、取り下げ済みになる（一覧には出ない）
+    expect(
+      (await repository.findById(pending.id))!.status,
+      ApplicationStatus.withdrawn,
+    );
+    expect(await repository.find(applicantUserId: 'student-1'), isEmpty);
 
     final approved = await repository.submit(
       applicantUserId: 'student-1',

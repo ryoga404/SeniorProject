@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../auth/user.dart';
 import 'subject.dart';
 import 'subject_repository.dart';
 
@@ -14,10 +15,15 @@ class SubjectFormScreen extends StatefulWidget {
     required this.repository,
     this.initial,
     this.loadDepartments,
+    this.loadTeachers,
   });
 
   final SubjectRepository repository;
   final Subject? initial;
+
+  /// 担当教員に選べるユーザー（教員だけを使う）を返す。渡すと、担当教員を最大
+  /// [kMaxSubjectTeachers] 人まで選べる。省略すると担当教員の欄は出さない
+  final Future<List<AppUser>> Function()? loadTeachers;
 
   /// 登録されている学科名を返す。渡すと、学科名は「存在する学科＋共通」から選ぶ。
   /// 省略すると自由入力
@@ -40,6 +46,12 @@ class _SubjectFormScreenState extends State<SubjectFormScreen> {
   List<String>? _departmentOptions;
   String? _department;
 
+  /// 選べる教員（教員番号のある教員）。読み込み前・欄を出さないときは null
+  List<AppUser>? _teachers;
+
+  /// 担当教員の選択（教員番号。未選択は null）。[kMaxSubjectTeachers] 枠
+  late List<String?> _teacherSlots;
+
   bool _saving = false;
   String? _idError;
 
@@ -59,7 +71,53 @@ class _SubjectFormScreenState extends State<SubjectFormScreen> {
     _term = initial?.term ?? Term.firstHalf;
     _grade = initial?.grade ?? 1;
     _department = initial?.department;
+    _teacherSlots = [
+      for (var i = 0; i < kMaxSubjectTeachers; i++)
+        i < (initial?.teacherNumbers.length ?? 0)
+            ? initial!.teacherNumbers[i]
+            : null,
+    ];
     _loadDepartmentOptions();
+    _loadTeacherOptions();
+  }
+
+  Future<void> _loadTeacherOptions() async {
+    final loader = widget.loadTeachers;
+    if (loader == null) return;
+    List<AppUser> users;
+    try {
+      users = await loader();
+    } catch (_) {
+      users = const [];
+    }
+    if (!mounted) return;
+    setState(() {
+      _teachers = [
+        for (final u in users)
+          if (u.role.isTeacher && (u.number ?? '').isNotEmpty) u,
+      ];
+    });
+  }
+
+  /// 担当教員の選択肢（教員番号）。[slot] 以外の枠で選んだ教員は除く（重複させない）。
+  /// 退職などで一覧に無い教員が選ばれているときも、その番号のまま選べるようにする
+  List<DropdownMenuItem<String>> _teacherItems(int slot) {
+    final teachers = _teachers ?? const <AppUser>[];
+    final taken = {
+      for (var i = 0; i < _teacherSlots.length; i++)
+        if (i != slot && _teacherSlots[i] != null) _teacherSlots[i]!,
+    };
+    final current = _teacherSlots[slot];
+    return [
+      for (final t in teachers)
+        if (!taken.contains(t.number))
+          DropdownMenuItem(
+            value: t.number!,
+            child: Text('${t.displayName}（${t.number}）'),
+          ),
+      if (current != null && !teachers.any((t) => t.number == current))
+        DropdownMenuItem(value: current, child: Text(current)),
+    ];
   }
 
   Future<void> _loadDepartmentOptions() async {
@@ -113,6 +171,13 @@ class _SubjectFormScreenState extends State<SubjectFormScreen> {
           : _departmentController.text.trim(),
       // 空欄なら「評価不可にはしない」
       absenceLimit: int.tryParse(_absenceLimitController.text.trim()),
+      // 担当教員の欄を出していないときは、編集前の担当をそのまま残す
+      teacherNumbers: widget.loadTeachers == null
+          ? (widget.initial?.teacherNumbers ?? const [])
+          : [
+              for (final number in _teacherSlots)
+                if (number != null) number,
+            ],
     );
 
     setState(() {
@@ -263,6 +328,39 @@ class _SubjectFormScreenState extends State<SubjectFormScreen> {
                   return null;
                 },
               ),
+              if (widget.loadTeachers != null) ...[
+                const SizedBox(height: 24),
+                Text(
+                  '担当教員（最大$kMaxSubjectTeachers人）',
+                  style: Theme.of(context).textTheme.labelLarge,
+                ),
+                const SizedBox(height: 8),
+                for (var i = 0; i < kMaxSubjectTeachers; i++) ...[
+                  DropdownButtonFormField<String>(
+                    // 「選択を外す」で表示も戻るよう、選択が変わったら作り直す
+                    key: ValueKey('subject_teacher_${i + 1}_${_teacherSlots[i]}'),
+                    value: _teacherSlots[i],
+                    isExpanded: true,
+                    decoration: InputDecoration(
+                      labelText: '担当教員${i + 1}',
+                      border: const OutlineInputBorder(),
+                    ),
+                    items: _teacherItems(i),
+                    onChanged: (value) =>
+                        setState(() => _teacherSlots[i] = value),
+                  ),
+                  if (_teacherSlots[i] != null)
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton(
+                        onPressed: () =>
+                            setState(() => _teacherSlots[i] = null),
+                        child: const Text('選択を外す'),
+                      ),
+                    ),
+                  const SizedBox(height: 12),
+                ],
+              ],
               const SizedBox(height: 32),
               FilledButton(
                 onPressed: _saving ? null : _save,

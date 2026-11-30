@@ -13,6 +13,9 @@ const String kCommonDepartment = '共通';
 /// 科目の「評価不可になる欠席日数」に設定できる上限
 const int kMaxSubjectAbsenceLimit = 99;
 
+/// 1つの科目に登録できる担当教員の人数（ER図の担当教員番号①〜③）
+const int kMaxSubjectTeachers = 3;
+
 /// 開講学期（ER図: Term = 前期/後期）
 enum Term {
   firstHalf('前期'),
@@ -26,7 +29,7 @@ enum Term {
 
 /// 授業科目（ER図: Subject）
 ///
-/// 担当教員との紐づけ（TeachSubject）は別エンティティのため、ここには含めない。
+/// 担当教員は教員番号で最大 [kMaxSubjectTeachers] 人まで複数登録できる（[teacherNumbers]）。
 class Subject {
   const Subject({
     required this.id,
@@ -35,6 +38,7 @@ class Subject {
     required this.grade,
     required this.department,
     this.absenceLimit,
+    this.teacherNumbers = const [],
   });
 
   /// 科目ID（SubjectID）
@@ -57,6 +61,9 @@ class Subject {
   /// 欠席は出席設定の換算（遅刻・早退→欠課→欠席）を含めた日数で、公欠は数えない
   final int? absenceLimit;
 
+  /// 担当教員の教員番号（登録順。最大 [kMaxSubjectTeachers] 人、重複なし）。未登録は空
+  final List<String> teacherNumbers;
+
   bool get isCommon => grade == kCommonGrade;
 
   /// 科目IDは変更できないため、IDを除く項目のみコピー可能。
@@ -68,6 +75,7 @@ class Subject {
     String? department,
     int? absenceLimit,
     bool clearAbsenceLimit = false,
+    List<String>? teacherNumbers,
   }) {
     return Subject(
       id: id,
@@ -76,6 +84,7 @@ class Subject {
       grade: grade ?? this.grade,
       department: department ?? this.department,
       absenceLimit: clearAbsenceLimit ? null : (absenceLimit ?? this.absenceLimit),
+      teacherNumbers: teacherNumbers ?? this.teacherNumbers,
     );
   }
 
@@ -88,16 +97,32 @@ class Subject {
             other.term == term &&
             other.grade == grade &&
             other.department == department &&
-            other.absenceLimit == absenceLimit;
+            other.absenceLimit == absenceLimit &&
+            _sameList(other.teacherNumbers, teacherNumbers);
+  }
+
+  static bool _sameList(List<String> a, List<String> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
   }
 
   @override
-  int get hashCode =>
-      Object.hash(id, name, term, grade, department, absenceLimit);
+  int get hashCode => Object.hash(
+        id,
+        name,
+        term,
+        grade,
+        department,
+        absenceLimit,
+        Object.hashAll(teacherNumbers),
+      );
 
   @override
   String toString() =>
-      'Subject(id: $id, name: $name, term: ${term.label}, grade: ${subjectGradeLabel(grade)}, department: $department, absenceLimit: $absenceLimit)';
+      'Subject(id: $id, name: $name, term: ${term.label}, grade: ${subjectGradeLabel(grade)}, department: $department, absenceLimit: $absenceLimit, teachers: $teacherNumbers)';
 }
 
 /// 授業科目の検索条件。未指定（null / 空文字）の項目は絞り込みに使わない。

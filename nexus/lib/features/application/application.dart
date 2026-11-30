@@ -2,10 +2,19 @@ import 'dart:convert';
 
 import '../auth/user.dart';
 
+/// 申請の状態（ER図の申請(基幹)の状態。7種類）。
+///
+/// 提出すると [pending]。承認は多段で、必要な次数がすべて承認されると [approved]。
+/// 本人が取り下げると [withdrawn]（行は消さず、状態だけ変える）。承認後に発行・受取がある種別は、
+/// 発行で [issued]、受取で [received] になる。
 enum ApplicationStatus {
+  draft('draft', '下書き'),
   pending('pending', '申請中'),
   approved('approved', '承認'),
-  rejected('rejected', '却下');
+  rejected('rejected', '却下'),
+  withdrawn('withdrawn', '取り下げ'),
+  issued('issued', '発行済'),
+  received('received', '受取済');
 
   const ApplicationStatus(this.dbValue, this.label);
 
@@ -74,6 +83,11 @@ class StudentApplication {
     this.reviewerUserId,
     this.reviewedAt,
     this.rejectionReason = '',
+    this.approvedSteps = 0,
+    this.requiredSteps = 1,
+    this.revision = 1,
+    this.nextStepRoleIds,
+    this.approverUserIds = const [],
   });
 
   final String id;
@@ -87,14 +101,82 @@ class StudentApplication {
   final DateTime? reviewedAt;
   final String rejectionReason;
 
+  /// 承認済次数（0=未承認）と必要次数。必要次数は提出時に固定される
+  final int approvedSteps;
+  final int requiredSteps;
+
+  /// 版番号（編集して再提出するごとに +1）
+  final int revision;
+
+  /// 次に承認する次数を担当するロール（`UserRole.dbValue`）。申請中でないとき、または承認ルートを
+  /// 持たない保存先（メモリ上の実装）では null（そのときは [canReviewApplication] で判断する）
+  final Set<String>? nextStepRoleIds;
+
+  /// これまでに承認した人（承認した次数の順）。同じ人が別の次数を続けて承認することはできない
+  final List<String> approverUserIds;
+
+  /// 多段承認か（必要次数が2以上）
+  bool get isMultiStep => requiredSteps > 1;
+
+  /// 承認の進み具合の表示（例: 「承認 1/2次」）。1段階だけの申請は空文字
+  String get approvalProgressLabel =>
+      isMultiStep ? '承認 $approvedSteps/$requiredSteps次' : '';
+
+  /// [userId]・[role] の人が、いま（次の次数を）承認・却下できるか
+  bool canBeReviewedBy(String userId, UserRole role) {
+    if (status != ApplicationStatus.pending) return false;
+    if (approverUserIds.contains(userId)) return false;
+    final roles = nextStepRoleIds;
+    if (roles != null) return roles.contains(role.dbValue);
+    return canReviewApplication(role, type);
+  }
+
   String get typeLabel => ApplicationType.fromValue(type).label;
   String get title => payload['title']?.trim() ?? '';
   bool get canApplicantEdit =>
+      status == ApplicationStatus.draft ||
       status == ApplicationStatus.pending ||
       status == ApplicationStatus.rejected;
 
   String get payloadJson => jsonEncode(payload);
 }
+
+/// 承認ルートの1つの次数。[roleIds] のいずれかのロールの人が承認できる
+class ApprovalRouteStep {
+  const ApprovalRouteStep({required this.step, required this.roleIds});
+
+  /// 次数（1から）
+  final int step;
+
+  /// この次数を承認できるロール（`UserRole.dbValue`）
+  final List<String> roleIds;
+}
+
+/// 申請種別の現在の承認ルート（ER図の承認ルート版・定義）。次数の数が必要次数になる。
+///
+/// ルートを変えると新しい版ができる。すでに提出された申請は、提出時の版のまま進む。
+class ApprovalRoute {
+  const ApprovalRoute({
+    required this.typeId,
+    required this.version,
+    required this.steps,
+  });
+
+  final String typeId;
+  final int version;
+  final List<ApprovalRouteStep> steps;
+
+  int get requiredSteps => steps.length;
+}
+
+/// 承認ルートに設定できるロール（管理者と教員の各職種）
+const List<UserRole> kApprovalRouteRoles = [
+  UserRole.admin,
+  ...UserRole.teacherRoles,
+];
+
+/// 承認ルートに設定できる次数の上限（1次〜この次数まで）
+const int kMaxApprovalSteps = 5;
 
 class ApplicationClassroom {
   const ApplicationClassroom({

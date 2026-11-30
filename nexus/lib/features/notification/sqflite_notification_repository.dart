@@ -16,9 +16,16 @@ class SqfliteNotificationRepository implements NotificationRepository {
   Future<void> addAll(List<NewNotification> notifications) async {
     if (notifications.isEmpty) return;
     final createdAt = _now().toIso8601String();
+    // 通知管理番号: 同じときにまとめて作った通知（受信者ごとに1件）で共通の番号（ER図の通知管理番号）
+    final managementNo = 'nm-${_now().microsecondsSinceEpoch}';
     final batch = _db.batch();
     for (final n in notifications) {
       batch.insert('notifications', {
+        'management_no': managementNo,
+        // 通知イベント（notification_events）は、種類と同じ値
+        'event_id': n.kind.dbValue,
+        'from_user_id': n.fromUserId,
+        'application_id': n.applicationId,
         'user_id': n.userId,
         'class_id': n.classId,
         'ref_id': n.refId,

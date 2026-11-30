@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../records/attendance_rules.dart';
 import '../records/grade_scale.dart';
+import '../application/application_repository.dart';
+import '../application/approval_route_settings_view.dart';
 import 'app_feature.dart';
 import 'attendance_settings.dart';
 import 'feature_settings.dart';
@@ -23,9 +25,10 @@ Key gradeUpKey(GradeLevel level) => ValueKey('grade_up_${level.name}');
 
 /// 設定画面。
 ///
-/// 管理者には上部のタブで「機能追加」「出席設定」を出す。
+/// 管理者には上部のタブで「機能追加」「出席設定」「成績設定」「承認ルート」を出す。
 /// - 機能追加: ホーム画面に出す機能ボタンを、機能ごとに有効／無効にする
 /// - 出席設定: 「◯回の遅刻・早退で1欠課」「◯回の欠課で1欠席」の換算ルール（公欠は数えない）
+/// - 承認ルート: 申請の種類ごとの承認の次数（1次・2次…）と、各次数を承認できるロール
 ///
 /// 管理者以外（[attendanceSettings] を渡さない場合を含む）は、従来どおり機能の切り替えだけを出す。
 class SettingsScreen extends StatelessWidget {
@@ -34,11 +37,19 @@ class SettingsScreen extends StatelessWidget {
     required this.settings,
     this.attendanceSettings,
     this.gradeSettings,
+    this.applicationRepository,
+    this.approvalActorUserId,
     this.isFeatureVisible,
     this.showFeatureToggles = true,
   });
 
   final FeatureSettings settings;
+
+  /// 承認ルートの保存先。[approvalActorUserId] と両方渡したとき（管理者のとき）だけ「承認ルート」タブを出す
+  final ApplicationRepository? applicationRepository;
+
+  /// 承認ルートを保存する人（管理者）のユーザーID
+  final String? approvalActorUserId;
 
   /// 機能の有効／無効の切り替えを出すか。学生は機能の切り替えをしないので false（白紙の設定画面になる）
   final bool showFeatureToggles;
@@ -57,7 +68,10 @@ class SettingsScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final attendance = attendanceSettings;
     final grade = gradeSettings;
-    if (attendance == null && grade == null) {
+    final approvalRepository = applicationRepository;
+    final approvalActor = approvalActorUserId;
+    final showApprovalRoute = approvalRepository != null && approvalActor != null;
+    if (attendance == null && grade == null && !showApprovalRoute) {
       return Scaffold(
         appBar: AppBar(title: const Text('設定')),
         body: showFeatureToggles
@@ -79,6 +93,14 @@ class SettingsScreen extends StatelessWidget {
       if (attendance != null)
         ('出席設定', _AttendanceSettingsView(settings: attendance)),
       if (grade != null) ('成績設定', _GradeSettingsView(settings: grade)),
+      if (showApprovalRoute)
+        (
+          '承認ルート',
+          ApprovalRouteSettingsView(
+            repository: approvalRepository!,
+            actorUserId: approvalActor!,
+          ),
+        ),
     ];
     return DefaultTabController(
       length: tabs.length,

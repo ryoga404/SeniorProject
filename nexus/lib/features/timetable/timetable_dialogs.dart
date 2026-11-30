@@ -274,8 +274,14 @@ class _TimetableEditDialogState extends State<_TimetableEditDialog> {
   /// 教員の取得元が無いときは使わない（自由入力）
   List<AppUser>? _teachers;
 
-  /// 選択中の担当教員のユーザーID。未選択なら null
-  String? _teacherId;
+  /// 選択中の担当教員のユーザーID（選んだ順、最大 [kMaxSubjectTeachers] 人）。未選択なら空
+  List<String> _teacherIds = [];
+
+  /// 担当教員をユーザーが手で変えたか。変えたあとは、科目を選び直しても担当教員を上書きしない
+  bool _teachersTouched = false;
+
+  /// 担当教員を、選んだ科目の担当教員から自動で入れた状態か（案内の表示に使う）
+  bool _teachersAutoFilled = false;
 
   bool _busy = false;
   String? _error;
@@ -308,13 +314,48 @@ class _TimetableEditDialogState extends State<_TimetableEditDialog> {
     ];
     setState(() {
       _teachers = teachers;
-      // 編集時、登録されている教員名が今の教員の中に無ければ未選択に戻して選び直させる
-      final name = widget.initial?.teacher;
-      _teacherId = teachers
-          .where((t) => t.displayName == name)
-          .map((t) => t.id)
-          .firstOrNull;
+      // 編集時、登録されている教員名（「、」などで複数）が今の教員の中に無いものは外し、選び直させる
+      _teacherIds = _idsForNames(teachers, widget.initial?.teacher ?? '');
     });
+  }
+
+  /// 担当教員欄の文字列（「山田太郎、佐藤花子」のように複数名のことがある）から、一致する教員のユーザーIDを順に返す
+  static List<String> _idsForNames(List<AppUser> teachers, String names) {
+    String normalize(String value) => value.replaceAll(RegExp(r'\s+'), '');
+    final ids = <String>[];
+    for (final name in names.split(RegExp(r'[、,，/／・]+'))) {
+      final key = normalize(name);
+      if (key.isEmpty) continue;
+      for (final t in teachers) {
+        if (normalize(t.displayName) == key && !ids.contains(t.id)) {
+          ids.add(t.id);
+          break;
+        }
+      }
+    }
+    return ids.take(kMaxSubjectTeachers).toList();
+  }
+
+  /// 科目を選んだとき、その科目に登録された担当教員を担当教員欄に入れる。
+  /// ユーザーが担当教員を手で変えているときや、教員の取得元が無いとき、
+  /// 科目に担当教員が未登録であるときは何もしない（これまでの担当教員を消さない）。
+  void _applySubjectTeachers(List<Subject> subjects) {
+    final teachers = _teachers;
+    if (teachers == null || _teachersTouched) return;
+    final subject = subjects.where((s) => s.id == _subjectId).firstOrNull;
+    if (subject == null) return;
+    final ids = <String>[];
+    for (final number in subject.teacherNumbers) {
+      for (final t in teachers) {
+        if (t.number == number && !ids.contains(t.id)) {
+          ids.add(t.id);
+          break;
+        }
+      }
+    }
+    if (ids.isEmpty) return;
+    _teacherIds = ids.take(kMaxSubjectTeachers).toList();
+    _teachersAutoFilled = true;
   }
 
   Widget _buildTeacherField(ThemeData theme) {
@@ -336,42 +377,98 @@ class _TimetableEditDialogState extends State<_TimetableEditDialog> {
         child: LinearProgressIndicator(),
       );
     }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        DropdownButtonFormField<String>(
-          key: const ValueKey('teacher_field'),
-          initialValue: _teacherId,
-          isExpanded: true,
-          decoration: const InputDecoration(
-            labelText: '担当教員',
-            border: OutlineInputBorder(),
+    final byId = {for (final t in teachers) t.id: t};
+    final selected = [
+      for (final id in _teacherIds)
+        if (byId[id] != null) byId[id]!,
+    ];
+    final candidates = [
+      for (final t in teachers)
+        if (!_teacherIds.contains(t.id)) t,
+    ];
+    final canAdd =
+        !_busy && selected.length < kMaxSubjectTeachers && candidates.isNotEmpty;
+    return FormField<List<String>>(
+      key: const ValueKey('teacher_field'),
+      validator: (_) => selected.isEmpty ? '担当教員を選択してください' : null,
+      builder: (state) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '担当教員（最大$kMaxSubjectTeachers人）',
+            style: theme.textTheme.labelLarge,
           ),
-          items: [
-            for (final t in teachers)
-              DropdownMenuItem<String>(
-                value: t.id,
-                child: Text(
-                  '${t.displayName}  ・${t.role.label}',
-                  overflow: TextOverflow.ellipsis,
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              for (final t in selected)
+                InputChip(
+                  key: ValueKey('teacher_chip_${t.id}'),
+                  label: Text(t.displayName),
+                  deleteButtonTooltipMessage: '${t.displayName}を外す',
+                  onDeleted: _busy
+                      ? null
+                      : () => setState(() {
+                            _teacherIds.remove(t.id);
+                            _teachersTouched = true;
+                            _teachersAutoFilled = false;
+                          }),
+                ),
+              PopupMenuButton<String>(
+                key: const ValueKey('teacher_add'),
+                enabled: canAdd,
+                tooltip: '教員を追加',
+                onSelected: (id) => setState(() {
+                  _teacherIds.add(id);
+                  _teachersTouched = true;
+                  _teachersAutoFilled = false;
+                }),
+                itemBuilder: (_) => [
+                  for (final t in candidates)
+                    PopupMenuItem<String>(
+                      value: t.id,
+                      child: Text('${t.displayName}  ・${t.role.label}'),
+                    ),
+                ],
+                child: const Chip(
+                  avatar: Icon(Icons.add, size: 18),
+                  label: Text('教員を追加'),
                 ),
               ),
-          ],
-          onChanged: _busy || teachers.isEmpty
-              ? null
-              : (id) => setState(() => _teacherId = id),
-          validator: (v) => v == null ? '担当教員を選択してください' : null,
-        ),
-        if (teachers.isEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: Text(
-              '選べる教員がいません\nユーザー作成で教員を登録すると選べます',
-              style: theme.textTheme.bodySmall
-                  ?.copyWith(color: theme.colorScheme.error),
-            ),
+            ],
           ),
-      ],
+          if (_teachersAutoFilled)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                '科目に登録された担当教員を入れました。変更もできます',
+                style: theme.textTheme.bodySmall
+                    ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+              ),
+            ),
+          if (state.hasError)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                state.errorText!,
+                style: theme.textTheme.bodySmall
+                    ?.copyWith(color: theme.colorScheme.error),
+              ),
+            ),
+          if (teachers.isEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                '選べる教員がいません\nユーザー作成で教員を登録すると選べます',
+                style: theme.textTheme.bodySmall
+                    ?.copyWith(color: theme.colorScheme.error),
+              ),
+            ),
+        ],
+      ),
     );
   }
 
@@ -417,7 +514,10 @@ class _TimetableEditDialogState extends State<_TimetableEditDialog> {
           ],
           onChanged: _busy || subjects.isEmpty
               ? null
-              : (id) => setState(() => _subjectId = id),
+              : (id) => setState(() {
+                    _subjectId = id;
+                    _applySubjectTeachers(subjects);
+                  }),
           validator: (v) => v == null ? '科目を選択してください' : null,
         ),
         if (subjects.isEmpty)
@@ -450,9 +550,14 @@ class _TimetableEditDialogState extends State<_TimetableEditDialog> {
     // 担当教員は、取得元があるときは選んだ教員の名前、無いときは入力した文字
     final String teacher;
     if (widget.loadTeachers != null) {
-      final picked = _teachers?.where((t) => t.id == _teacherId).firstOrNull;
-      if (picked == null) return;
-      teacher = picked.displayName;
+      final byId = {for (final t in _teachers ?? const <AppUser>[]) t.id: t};
+      final picked = [
+        for (final id in _teacherIds)
+          if (byId[id] != null) byId[id]!,
+      ];
+      if (picked.isEmpty) return;
+      // 複数の場合は「山田太郎、佐藤花子」のように「、」でつなぐ（TimetableViewer が名前を分けて判定する形）
+      teacher = picked.map((t) => t.displayName).join('、');
     } else {
       teacher = _teacherController.text.trim();
     }

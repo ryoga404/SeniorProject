@@ -28,10 +28,11 @@ class SqfliteChatRepository implements ChatRepository {
     String roomId,
     String userId,
   ) async {
+    // 退出している（left_at がある）人は参加者ではない
     final rows = await db.query(
       'chat_room_members',
       columns: ['room_id'],
-      where: 'room_id = ? AND user_id = ?',
+      where: 'room_id = ? AND user_id = ? AND left_at IS NULL',
       whereArgs: [roomId, userId],
       limit: 1,
     );
@@ -61,6 +62,8 @@ class SqfliteChatRepository implements ChatRepository {
         {
           'room_id': roomId,
           'kind': 'direct',
+          // DM識別キー（同じ2人の会話を重複させない）
+          'dm_key': roomId,
           'created_at': _now().toIso8601String(),
         },
         conflictAlgorithm: ConflictAlgorithm.ignore,
@@ -68,7 +71,13 @@ class SqfliteChatRepository implements ChatRepository {
       for (final id in [userId, partnerId]) {
         await txn.insert(
           'chat_room_members',
-          {'room_id': roomId, 'user_id': id, 'last_read_message_id': 0},
+          {
+            'room_id': roomId,
+            'user_id': id,
+            'role': 'member',
+            'joined_at': _now().toIso8601String(),
+            'last_read_message_id': 0,
+          },
           conflictAlgorithm: ConflictAlgorithm.ignore,
         );
       }
@@ -106,11 +115,13 @@ class SqfliteChatRepository implements ChatRepository {
         'created_by': creatorId,
         'created_at': _now().toIso8601String(),
       });
-      // 作った人が先頭になるよう、順番どおりに入れる
+      // 作った人が先頭になるよう、順番どおりに入れる（作った人は管理者）
       for (final id in members) {
         await txn.insert('chat_room_members', {
           'room_id': roomId,
           'user_id': id,
+          'role': id == creatorId ? 'admin' : 'member',
+          'joined_at': _now().toIso8601String(),
           'last_read_message_id': 0,
         });
       }
@@ -131,7 +142,7 @@ class SqfliteChatRepository implements ChatRepository {
     final memberRows = await _db.query(
       'chat_room_members',
       columns: ['user_id'],
-      where: 'room_id = ?',
+      where: 'room_id = ? AND left_at IS NULL',
       whereArgs: [roomId],
       orderBy: 'rowid ASC',
     );
@@ -180,7 +191,7 @@ SELECT r.room_id AS room_id,
            AND c.sender_id <> m.user_id) AS unread
 FROM chat_room_members m
 JOIN chat_rooms r ON r.room_id = m.room_id
-WHERE m.user_id = ?
+WHERE m.user_id = ? AND m.left_at IS NULL
 ORDER BY last_id DESC''', [userId]);
 
     final withMessages = [
@@ -205,7 +216,7 @@ ORDER BY last_id DESC''', [userId]);
     final roomPlaceholders = List.filled(roomIds.length, '?').join(', ');
     final memberRows = await _db.rawQuery(
       'SELECT room_id, user_id FROM chat_room_members '
-      'WHERE room_id IN ($roomPlaceholders) ORDER BY rowid ASC',
+      'WHERE room_id IN ($roomPlaceholders) AND left_at IS NULL ORDER BY rowid ASC',
       roomIds,
     );
     final membersByRoom = <String, List<String>>{};
@@ -301,25 +312,41 @@ ORDER BY last_id DESC''', [userId]);
       final id = await txn.insert('chat_messages', {
         'room_id': roomId,
         'sender_id': senderId,
-        'body': text,
+        // 画像・ファイルだけのメッセージは、本文なし（NULL）
+        'message_type': image != null || file != null ? 'file' : 'text',
+        'body': text.isEmpty ? null : text,
         'sent_at': sentAt.toIso8601String(),
         'has_image': image == null ? 0 : 1,
         'file_name': file?.name,
         'file_size': file?.bytes.length ?? 0,
       });
       if (file != null) {
-        await txn.insert('chat_files', {
+        await txn.insert('chat_attachments', {
           'message_id': id,
-          'file': file.bytes,
+          'file_name': file.name,
+          'mime': 'application/octet-stream',
+          'size': file.bytes.length,
+          'content': file.bytes,
+          'created_at': sentAt.toIso8601String(),
         });
       }
       if (image != null) {
         await txn.insert('chat_attachments', {
           'message_id': id,
+          'file_name': 'image.${_imageExtension(image.mime)}',
           'mime': image.mime,
-          'image': image.bytes,
+          'size': image.bytes.length,
+          'content': image.bytes,
+          'created_at': sentAt.toIso8601String(),
         });
       }
+      // 会話の最後のメッセージ（一覧表示用）
+      await txn.update(
+        'chat_rooms',
+        {'last_message_id': id, 'last_message_at': sentAt.toIso8601String()},
+        where: 'room_id = ?',
+        whereArgs: [roomId],
+      );
       // 送った本人は、その会話をいちばん新しいところまで読んだ扱いにする
       await txn.update(
         'chat_room_members',
@@ -404,12 +431,12 @@ ORDER BY last_id DESC''', [userId]);
     await _requireMember(_db, owner.first['room_id']! as String, userId);
     final rows = await _db.query(
       'chat_attachments',
-      where: 'message_id = ?',
+      where: "message_id = ? AND mime LIKE 'image/%'",
       whereArgs: [messageId],
       limit: 1,
     );
     if (rows.isEmpty) return null;
-    final value = rows.first['image'];
+    final value = rows.first['content'];
     final bytes = value is Uint8List
         ? value
         : Uint8List.fromList((value! as List).cast<int>());
@@ -430,13 +457,13 @@ ORDER BY last_id DESC''', [userId]);
     final name = owner.first['file_name'] as String?;
     if (name == null) return null;
     final rows = await _db.query(
-      'chat_files',
-      where: 'message_id = ?',
+      'chat_attachments',
+      where: "message_id = ? AND mime NOT LIKE 'image/%'",
       whereArgs: [messageId],
       limit: 1,
     );
     if (rows.isEmpty) return null;
-    final value = rows.first['file'];
+    final value = rows.first['content'];
     final bytes = value is Uint8List
         ? value
         : Uint8List.fromList((value! as List).cast<int>());
@@ -467,7 +494,8 @@ WHERE room_id = ? AND user_id = ?
     final rows = await _db.rawQuery(
       '''
 SELECT COUNT(*) FROM chat_messages c
-JOIN chat_room_members m ON m.room_id = c.room_id AND m.user_id = ?
+JOIN chat_room_members m
+  ON m.room_id = c.room_id AND m.user_id = ? AND m.left_at IS NULL
 WHERE c.sender_id <> ? AND c.message_id > m.last_read_message_id''',
       [userId, userId],
     );
@@ -497,12 +525,20 @@ WHERE c.sender_id <> ? AND c.message_id > m.last_read_message_id''',
     final rows = await db.query(
       'chat_room_members',
       columns: ['user_id'],
-      where: 'room_id = ?',
+      where: 'room_id = ? AND left_at IS NULL',
       whereArgs: [roomId],
       orderBy: 'rowid ASC',
     );
     return [for (final row in rows) row['user_id']! as String];
   }
+
+  static String _imageExtension(String mime) => switch (mime) {
+    'image/png' => 'png',
+    'image/jpeg' => 'jpg',
+    'image/gif' => 'gif',
+    'image/webp' => 'webp',
+    _ => 'img',
+  };
 
   @override
   Future<void> addGroupMembers({
@@ -539,12 +575,16 @@ WHERE c.sender_id <> ? AND c.message_id > m.last_read_message_id''',
         [roomId],
       );
       final latest = Sqflite.firstIntValue(rows) ?? 0;
+      // 以前に外れた人が戻るときは、同じ行を参加中に戻す（replace で作り直す）
       for (final id in added) {
         await txn.insert('chat_room_members', {
           'room_id': roomId,
           'user_id': id,
+          'role': 'member',
+          'joined_at': _now().toIso8601String(),
+          'left_at': null,
           'last_read_message_id': latest,
-        });
+        }, conflictAlgorithm: ConflictAlgorithm.replace);
       }
     });
     _signal.changed();
@@ -572,9 +612,11 @@ WHERE c.sender_id <> ? AND c.message_id > m.last_read_message_id''',
           'グループには$kMinChatGroupMembersAfterRemoval人以上が必要です',
         );
       }
-      await txn.delete(
+      // 行は消さず、退出日時を入れる（参加中の判定は left_at IS NULL）
+      await txn.update(
         'chat_room_members',
-        where: 'room_id = ? AND user_id = ?',
+        {'left_at': _now().toIso8601String()},
+        where: 'room_id = ? AND user_id = ? AND left_at IS NULL',
         whereArgs: [roomId, memberId],
       );
     });
@@ -660,7 +702,7 @@ WHERE c.sender_id <> ? AND c.message_id > m.last_read_message_id''',
         id: row['message_id']! as int,
         roomId: row['room_id']! as String,
         senderId: row['sender_id']! as String,
-        body: row['body']! as String,
+        body: (row['body'] as String?) ?? '',
         sentAt: DateTime.parse(row['sent_at']! as String),
         hasImage: (row['has_image']! as int) == 1,
         fileName: row['file_name'] as String?,

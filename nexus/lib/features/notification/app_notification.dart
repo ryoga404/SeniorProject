@@ -95,11 +95,19 @@ class NewNotification {
     required this.body,
     this.classId,
     this.refId,
+    this.fromUserId,
+    this.applicationId,
   });
 
   final String userId;
   final String? classId;
   final String? refId;
+
+  /// 通知を起こした人（ER図のFrom。システムからの通知は null）
+  final String? fromUserId;
+
+  /// 関連する申請番号（申請に関係しない通知は null）
+  final String? applicationId;
   final NotificationKind kind;
   final String title;
   final String body;

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../auth/user.dart';
 import 'subject.dart';
 import 'subject_csv.dart';
 import 'subject_detail_screen.dart';
@@ -14,8 +15,12 @@ class SubjectListScreen extends StatefulWidget {
     required this.repository,
     this.canManage = true,
     this.loadDepartments,
+    this.loadTeachers,
     this.embedded = false,
   });
+
+  /// 担当教員に選べるユーザー（教員だけを使う）を返す。省略すると担当教員の欄は出ない
+  final Future<List<AppUser>> Function()? loadTeachers;
 
   final SubjectRepository repository;
 
@@ -79,6 +84,7 @@ class _SubjectListScreenState extends State<SubjectListScreen> {
         builder: (_) => SubjectFormScreen(
           repository: widget.repository,
           loadDepartments: widget.loadDepartments,
+          loadTeachers: widget.loadTeachers,
         ),
       ),
     );
@@ -94,6 +100,7 @@ class _SubjectListScreenState extends State<SubjectListScreen> {
           subjectId: subject.id,
           canManage: widget.canManage,
           loadDepartments: widget.loadDepartments,
+          loadTeachers: widget.loadTeachers,
         ),
       ),
     );

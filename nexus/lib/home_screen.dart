@@ -410,6 +410,8 @@ class _HomeScreenState extends State<HomeScreen> {
             for (final course in await widget.classRepository.courses())
               course.name,
           ],
+          // 科目の担当教員（最大3人）は、ユーザーの教員から選ぶ
+          loadTeachers: widget.session?.repository.allUsers,
         );
       case AppFeature.schoolClass:
         final user = widget.session?.currentUser;
@@ -526,6 +528,11 @@ class _HomeScreenState extends State<HomeScreen> {
         settings: _settings,
         attendanceSettings: isAdmin ? _attendanceSettings : null,
         gradeSettings: isAdmin ? _gradeSettings : null,
+        // 承認ルート（申請の2次承認以降）は管理者だけが設定できる
+        applicationRepository: isAdmin && user != null
+            ? widget.applicationRepository
+            : null,
+        approvalActorUserId: isAdmin ? user?.id : null,
         // そのロールで使わない機能は、切り替えの項目にも出さない
         isFeatureVisible: (feature) => _featureVisibleTo(feature, user),
         // 学生は機能の切り替えをしない（設定画面は白紙）

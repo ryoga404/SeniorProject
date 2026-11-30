@@ -7,6 +7,7 @@ class ApplicationDetailScreen extends StatelessWidget {
     super.key,
     required this.application,
     this.reviewerName,
+    this.approverNames = const [],
     this.classroomName,
   });
 
@@ -14,6 +15,9 @@ class ApplicationDetailScreen extends StatelessWidget {
 
   /// 確認者（承認・却下した人）の名前。分からないときは null
   final String? reviewerName;
+
+  /// これまでに承認した人の名前（承認した次数の順）。多段承認の申請でだけ表示する
+  final List<String> approverNames;
 
   /// 教室使用届の教室名。分からないときは null（そのときは教室IDをそのまま出す）
   final String? classroomName;
@@ -30,6 +34,20 @@ class ApplicationDetailScreen extends StatelessWidget {
             title: const Text('ステータス'),
             trailing: Text(application.status.label),
           ),
+          if (application.approvalProgressLabel.isNotEmpty)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('承認状況'),
+              trailing: Text(application.approvalProgressLabel),
+            ),
+          if (application.isMultiStep && approverNames.isNotEmpty)
+            _item(
+              '承認者',
+              [
+                for (var i = 0; i < approverNames.length; i++)
+                  '${i + 1}次: ${approverNames[i]}',
+              ].join('\n'),
+            ),
           _item('氏名', application.payload['applicantName']),
           _item('入力日', application.payload['inputDate']),
           for (final entry in application.payload.entries)

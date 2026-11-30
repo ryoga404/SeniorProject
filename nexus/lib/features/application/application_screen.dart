@@ -38,6 +38,8 @@ class _ApplicationScreenState extends State<ApplicationScreen>
   static const List<ApplicationStatus> _statusOrder = [
     ApplicationStatus.pending,
     ApplicationStatus.approved,
+    ApplicationStatus.issued,
+    ApplicationStatus.received,
     ApplicationStatus.rejected,
   ];
 
@@ -47,10 +49,11 @@ class _ApplicationScreenState extends State<ApplicationScreen>
   /// 学生以外（申請を見て審査できる側）。実際に承認できる種類は [_canReview] で絞る
   bool get _isReviewer => widget.session.currentUser?.role.isStaff ?? false;
 
-  /// ログイン中の人が、この申請を承認・却下できるか（職種ごとの担当）
+  /// ログイン中の人が、この申請をいま承認・却下できるか。
+  /// 多段承認では「次の次数」を担当するロールの人だけで、すでに承認した人は除く
   bool _canReview(StudentApplication application) {
-    final role = widget.session.currentUser?.role;
-    return role != null && canReviewApplication(role, application.type);
+    final user = widget.session.currentUser;
+    return user != null && application.canBeReviewedBy(user.id, user.role);
   }
 
   @override
@@ -172,17 +175,24 @@ class _ApplicationScreenState extends State<ApplicationScreen>
   }
 
   Future<void> _openDetail(StudentApplication application) async {
-    // 確認者はIDではなく名前で見せる
+    // 確認者・承認者はIDではなく名前で見せる
     String? reviewerName;
+    var approverNames = const <String>[];
     final reviewerId = application.reviewerUserId;
-    if (reviewerId != null) {
+    if (reviewerId != null || application.approverUserIds.isNotEmpty) {
       try {
-        for (final u in await widget.session.repository.allUsers()) {
-          if (u.id == reviewerId) {
-            reviewerName = u.displayName;
-            break;
+        final users = await widget.session.repository.allUsers();
+        String? nameOf(String id) {
+          for (final u in users) {
+            if (u.id == id) return u.displayName;
           }
+          return null;
         }
+
+        if (reviewerId != null) reviewerName = nameOf(reviewerId);
+        approverNames = [
+          for (final id in application.approverUserIds) nameOf(id) ?? '（不明）',
+        ];
       } catch (_) {
         // 名前を引けなければ「不明」と表示する
       }
@@ -210,6 +220,7 @@ class _ApplicationScreenState extends State<ApplicationScreen>
         builder: (_) => ApplicationDetailScreen(
           application: application,
           reviewerName: reviewerName,
+          approverNames: approverNames,
           classroomName: classroomName,
         ),
       ),
@@ -416,9 +427,13 @@ class _ApplicationTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final statusColor = switch (application.status) {
+      ApplicationStatus.draft => Colors.grey,
       ApplicationStatus.pending => Colors.orange,
-      ApplicationStatus.approved => Colors.green,
+      ApplicationStatus.approved ||
+      ApplicationStatus.issued ||
+      ApplicationStatus.received => Colors.green,
       ApplicationStatus.rejected => Colors.red,
+      ApplicationStatus.withdrawn => Colors.grey,
     };
     return Card(
       child: ListTile(
@@ -430,6 +445,8 @@ class _ApplicationTile extends StatelessWidget {
           [
             application.typeLabel,
             application.status.label,
+            if (application.approvalProgressLabel.isNotEmpty)
+              application.approvalProgressLabel,
             if (application.rejectionReason.isNotEmpty)
               '理由: ${application.rejectionReason}',
           ].join(' / '),

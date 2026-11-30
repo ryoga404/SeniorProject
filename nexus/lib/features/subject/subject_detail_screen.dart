@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../auth/user.dart';
 import 'subject.dart';
 import 'subject_form_screen.dart';
 import 'subject_repository.dart';
@@ -12,10 +13,15 @@ class SubjectDetailScreen extends StatefulWidget {
     required this.subjectId,
     this.canManage = true,
     this.loadDepartments,
+    this.loadTeachers,
   });
 
   final SubjectRepository repository;
   final String subjectId;
+
+  /// 担当教員の名前の表示と、編集フォームの選択肢に使うユーザー一覧。省略すると教員番号だけを表示し、
+  /// 編集フォームに担当教員の欄は出さない
+  final Future<List<AppUser>> Function()? loadTeachers;
 
   /// 編集フォームの学科名の選択肢（存在する学科）を返す。省略すると自由入力
   final Future<List<String>> Function()? loadDepartments;
@@ -29,6 +35,9 @@ class SubjectDetailScreen extends StatefulWidget {
 
 class _SubjectDetailScreenState extends State<SubjectDetailScreen> {
   Subject? _subject;
+
+  /// 教員番号 → 表示名（名前が引けた教員だけ）
+  Map<String, String> _teacherNames = const {};
   bool _loading = true;
 
   @override
@@ -39,9 +48,23 @@ class _SubjectDetailScreenState extends State<SubjectDetailScreen> {
 
   Future<void> _load() async {
     final subject = await widget.repository.findById(widget.subjectId);
+    var names = <String, String>{};
+    final loader = widget.loadTeachers;
+    if (loader != null && subject != null && subject.teacherNumbers.isNotEmpty) {
+      try {
+        for (final u in await loader()) {
+          final number = u.number;
+          if (number != null) names[number] = u.displayName;
+        }
+      } catch (_) {
+        // 名前を引けなければ教員番号だけを表示する
+        names = {};
+      }
+    }
     if (!mounted) return;
     setState(() {
       _subject = subject;
+      _teacherNames = names;
       _loading = false;
     });
   }
@@ -55,6 +78,7 @@ class _SubjectDetailScreenState extends State<SubjectDetailScreen> {
           repository: widget.repository,
           initial: subject,
           loadDepartments: widget.loadDepartments,
+          loadTeachers: widget.loadTeachers,
         ),
       ),
     );
@@ -134,6 +158,16 @@ class _SubjectDetailScreenState extends State<SubjectDetailScreen> {
                     _InfoRow(label: '学期', value: subject.term.label),
                     _InfoRow(
                         label: '学年', value: subjectGradeLabel(subject.grade)),
+                    _InfoRow(
+                      label: '担当教員',
+                      value: subject.teacherNumbers.isEmpty
+                          ? '未登録'
+                          : subject.teacherNumbers
+                              .map((n) => _teacherNames[n] == null
+                                  ? n
+                                  : '${_teacherNames[n]}（$n）')
+                              .join('\n'),
+                    ),
                     _InfoRow(
                       label: '評価不可',
                       value: subject.absenceLimit == null

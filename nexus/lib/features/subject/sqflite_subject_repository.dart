@@ -39,14 +39,58 @@ class SqfliteSubjectRepository implements SubjectRepository {
     if (await findById(subject.id) != null) {
       throw DuplicateSubjectException(subject.id);
     }
-    await _db.insert(_table, _toRow(subject));
+    await _checkTeachers(subject);
+    final row = _toRow(subject);
+    row['course_id'] = await _courseIdFor(subject.department);
+    await _db.insert(_table, row);
+  }
+
+  /// 担当教員が最大人数以内で重複せず、登録済みの教員番号であること
+  Future<void> _checkTeachers(Subject subject) async {
+    final numbers = subject.teacherNumbers;
+    if (numbers.length > kMaxSubjectTeachers) {
+      throw const SubjectRepositoryException(
+        '担当教員は$kMaxSubjectTeachers人までです',
+      );
+    }
+    if (numbers.toSet().length != numbers.length) {
+      throw const SubjectRepositoryException('同じ教員を重複して登録できません');
+    }
+    for (final number in numbers) {
+      final rows = await _db.query(
+        'teachers',
+        columns: ['teacher_number'],
+        where: 'teacher_number = ?',
+        whereArgs: [number],
+        limit: 1,
+      );
+      if (rows.isEmpty) {
+        throw SubjectRepositoryException('教員番号「$number」の教員は登録されていません');
+      }
+    }
+  }
+
+  /// 学科名に対応する学科ID（ER図の科目の「学科ID」）。「共通」など学科に対応しない科目は NULL
+  Future<String?> _courseIdFor(String department) async {
+    if (department.isEmpty) return null;
+    final rows = await _db.query(
+      'courses',
+      columns: ['course_id'],
+      where: 'name = ?',
+      whereArgs: [department],
+      limit: 1,
+    );
+    return rows.isEmpty ? null : rows.first['course_id'] as String?;
   }
 
   @override
   Future<void> update(Subject subject) async {
+    await _checkTeachers(subject);
+    final row = _toRow(subject)..remove('subject_id');
+    row['course_id'] = await _courseIdFor(subject.department);
     final count = await _db.update(
       _table,
-      _toRow(subject)..remove('subject_id'),
+      row,
       where: 'subject_id = ?',
       whereArgs: [subject.id],
     );
@@ -79,6 +123,10 @@ class SqfliteSubjectRepository implements SubjectRepository {
     'grade': s.grade,
     'department': s.department,
     'absence_limit': s.absenceLimit,
+    // 担当教員番号①〜③。足りない分は NULL
+    'teacher_number1': s.teacherNumbers.isNotEmpty ? s.teacherNumbers[0] : null,
+    'teacher_number2': s.teacherNumbers.length > 1 ? s.teacherNumbers[1] : null,
+    'teacher_number3': s.teacherNumbers.length > 2 ? s.teacherNumbers[2] : null,
   };
 
   static Subject _fromRow(Map<String, Object?> row) => Subject(
@@ -91,6 +139,14 @@ class SqfliteSubjectRepository implements SubjectRepository {
     grade: row['grade']! as int,
     department: (row['department'] as String?) ?? '',
     absenceLimit: row['absence_limit'] as int?,
+    teacherNumbers: [
+      for (final key in const [
+        'teacher_number1',
+        'teacher_number2',
+        'teacher_number3',
+      ])
+        if (row[key] != null) row[key]! as String,
+    ],
   );
 
   static int _compare(Subject a, Subject b) {

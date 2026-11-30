@@ -1,10 +1,58 @@
 import 'application.dart';
 import 'application_repository.dart';
 
+/// メモリ上に保持するだけの申請の保存先（アプリ終了でデータは消える）。
+///
+/// 多段承認に対応する。承認ルートは種別ごとに持ち、提出した時点のルートを申請ごとに固定する。
+/// 審査者のロールはこの保存先では分からないので、承認できる人の絞り込みは
+/// 申請の [StudentApplication.nextStepRoleIds]（画面側で判定）に任せる。
+/// 管理者だけがルートを変えられる、という検査もできない（SQLite 版で行う）。
 class InMemoryApplicationRepository implements ApplicationRepository {
   final List<StudentApplication> _items = [];
   final List<ApplicationClassroom> _classrooms = [];
+
+  /// 種別ごとの承認ルート（次数ごとのロールID）。無い種別は既定のルート（1段階）
+  final Map<String, List<List<String>>> _routes = {};
+  final Map<String, int> _routeVersions = {};
+
+  /// 提出時点のルート（申請ID → 次数ごとのロールID）
+  final Map<String, List<List<String>>> _submittedRoutes = {};
   var _nextId = 1;
+
+  /// 既定の承認ルート: 1段階で、その種類を審査できるすべてのロール
+  List<List<String>> _defaultSteps(String type) => [
+    [
+      for (final role in kApprovalRouteRoles)
+        if (canReviewApplication(role, type)) role.dbValue,
+    ],
+  ];
+
+  List<List<String>> _stepsFor(String type) =>
+      _routes[type] ?? _defaultSteps(type);
+
+  @override
+  Future<ApprovalRoute> approvalRoute(String typeId) async {
+    final steps = _stepsFor(typeId);
+    return ApprovalRoute(
+      typeId: typeId,
+      version: _routeVersions[typeId] ?? 1,
+      steps: [
+        for (var i = 0; i < steps.length; i++)
+          ApprovalRouteStep(step: i + 1, roleIds: List.of(steps[i])),
+      ],
+    );
+  }
+
+  @override
+  Future<void> saveApprovalRoute({
+    required String typeId,
+    required List<List<String>> stepRoles,
+    required String actorUserId,
+  }) async {
+    validateApprovalRouteSteps(stepRoles);
+    _routes[typeId] = [for (final roles in stepRoles) roles.toSet().toList()];
+    _routeVersions[typeId] = (_routeVersions[typeId] ?? 1) + 1;
+  }
 
   @override
   Future<List<ApplicationClassroom>> classrooms({
@@ -64,7 +112,20 @@ class InMemoryApplicationRepository implements ApplicationRepository {
     if (!current.canApplicantEdit) {
       throw const ApplicationPermissionException('承認済みの申請は取り下げられません');
     }
-    _items.removeAt(index);
+    // ER図どおり、行は消さずに取り下げ済みにする（一覧には出さない）
+    _items[index] = StudentApplication(
+      id: current.id,
+      applicantUserId: current.applicantUserId,
+      type: current.type,
+      payload: current.payload,
+      status: ApplicationStatus.withdrawn,
+      submittedAt: current.submittedAt,
+      updatedAt: DateTime.now(),
+      approvedSteps: current.approvedSteps,
+      requiredSteps: current.requiredSteps,
+      revision: current.revision,
+      approverUserIds: current.approverUserIds,
+    );
   }
 
   @override
@@ -73,7 +134,8 @@ class InMemoryApplicationRepository implements ApplicationRepository {
     bool pendingOnly = false,
   }) async => [
     for (final item in _items.reversed)
-      if ((applicantUserId == null ||
+      if (item.status != ApplicationStatus.withdrawn &&
+          (applicantUserId == null ||
               item.applicantUserId == applicantUserId) &&
           (!pendingOnly || item.status == ApplicationStatus.pending))
         item,
@@ -96,6 +158,8 @@ class InMemoryApplicationRepository implements ApplicationRepository {
   }) async {
     final now = DateTime.now();
     _ensureClassroomSlotAvailable(payload, applicationId);
+    // 提出（再提出）の時点の承認ルートを、この申請に固定する
+    final steps = _stepsFor(type);
     final index = _items.indexWhere((item) => item.id == applicationId);
     if (index >= 0) {
       final current = _items[index];
@@ -103,6 +167,8 @@ class InMemoryApplicationRepository implements ApplicationRepository {
           !current.canApplicantEdit) {
         throw const ApplicationPermissionException('この申請は編集できません');
       }
+      _submittedRoutes[current.id] = steps;
+      // 編集して再提出すると版が上がり、承認はやり直し
       return _items[index] = StudentApplication(
         id: current.id,
         applicantUserId: applicantUserId,
@@ -111,6 +177,10 @@ class InMemoryApplicationRepository implements ApplicationRepository {
         status: ApplicationStatus.pending,
         submittedAt: current.submittedAt,
         updatedAt: now,
+        approvedSteps: 0,
+        requiredSteps: steps.length,
+        revision: current.revision + 1,
+        nextStepRoleIds: steps.first.toSet(),
       );
     }
     final item = StudentApplication(
@@ -121,7 +191,10 @@ class InMemoryApplicationRepository implements ApplicationRepository {
       status: ApplicationStatus.pending,
       submittedAt: now,
       updatedAt: now,
+      requiredSteps: steps.length,
+      nextStepRoleIds: steps.first.toSet(),
     );
+    _submittedRoutes[item.id] = steps;
     _items.add(item);
     return item;
   }
@@ -180,24 +253,19 @@ class InMemoryApplicationRepository implements ApplicationRepository {
   Future<void> approve({
     required String applicationId,
     required String reviewerUserId,
-  }) => _review(applicationId, reviewerUserId, ApplicationStatus.approved, '');
+  }) => _review(applicationId, reviewerUserId, true, '');
 
   @override
   Future<void> reject({
     required String applicationId,
     required String reviewerUserId,
     String reason = '',
-  }) => _review(
-    applicationId,
-    reviewerUserId,
-    ApplicationStatus.rejected,
-    reason,
-  );
+  }) => _review(applicationId, reviewerUserId, false, reason);
 
   Future<void> _review(
     String id,
     String reviewer,
-    ApplicationStatus status,
+    bool approve,
     String reason,
   ) async {
     final index = _items.indexWhere((item) => item.id == id);
@@ -205,17 +273,52 @@ class InMemoryApplicationRepository implements ApplicationRepository {
       throw const ApplicationPermissionException('申請中の申請だけを審査できます');
     }
     final current = _items[index];
+    if (current.approverUserIds.contains(reviewer)) {
+      throw const ApplicationPermissionException(
+        'この申請はすでにあなたが承認しています。次の次数は別の人が審査してください',
+      );
+    }
+    final now = DateTime.now();
+    if (!approve) {
+      _items[index] = StudentApplication(
+        id: current.id,
+        applicantUserId: current.applicantUserId,
+        type: current.type,
+        payload: current.payload,
+        status: ApplicationStatus.rejected,
+        submittedAt: current.submittedAt,
+        updatedAt: now,
+        reviewerUserId: reviewer,
+        reviewedAt: now,
+        rejectionReason: reason,
+        approvedSteps: current.approvedSteps,
+        requiredSteps: current.requiredSteps,
+        revision: current.revision,
+        approverUserIds: current.approverUserIds,
+      );
+      return;
+    }
+    final steps = current.approvedSteps + 1;
+    final done = steps >= current.requiredSteps;
+    final route = _submittedRoutes[id] ?? _stepsFor(current.type);
     _items[index] = StudentApplication(
       id: current.id,
       applicantUserId: current.applicantUserId,
       type: current.type,
       payload: current.payload,
-      status: status,
+      status: done ? ApplicationStatus.approved : ApplicationStatus.pending,
       submittedAt: current.submittedAt,
-      updatedAt: DateTime.now(),
+      updatedAt: now,
       reviewerUserId: reviewer,
-      reviewedAt: DateTime.now(),
-      rejectionReason: reason,
+      reviewedAt: now,
+      approvedSteps: steps,
+      requiredSteps: current.requiredSteps,
+      revision: current.revision,
+      // 次の次数を担当するロール（承認が出そろったら null）
+      nextStepRoleIds: !done && steps < route.length
+          ? route[steps].toSet()
+          : null,
+      approverUserIds: [...current.approverUserIds, reviewer],
     );
   }
 }
