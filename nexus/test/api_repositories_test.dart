@@ -4,14 +4,35 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:nexus/api/api_application_repository.dart';
 import 'package:nexus/api/api_auth_repository.dart';
+import 'package:nexus/api/api_chat_repository.dart';
 import 'package:nexus/api/api_class_repository.dart';
 import 'package:nexus/api/api_class_room_repository.dart';
 import 'package:nexus/api/api_client.dart';
+import 'package:nexus/api/api_notification_repository.dart';
+import 'package:nexus/api/api_records_repository.dart';
+import 'package:nexus/api/api_subject_repository.dart';
+import 'package:nexus/api/api_timetable_repository.dart';
 import 'package:nexus/features/auth/auth_repository.dart';
 import 'package:nexus/features/auth/user.dart';
+import 'package:nexus/features/chat/chat.dart';
+import 'package:nexus/features/notification/app_notification.dart';
+import 'package:nexus/features/records/records.dart';
+import 'package:nexus/features/records/records_repository.dart';
 import 'package:nexus/features/school_class/class_repository.dart';
 import 'package:nexus/features/school_class/course.dart';
+import 'package:nexus/features/school_class/school_class.dart';
+import 'package:nexus/features/subject/subject.dart';
+import 'package:nexus/features/timetable/timetable_entry.dart';
+import 'package:nexus/features/timetable/timetable_repository.dart';
+
+http.Response _jsonResponse(Object body, [int status = 200]) =>
+    http.Response.bytes(
+      utf8.encode(jsonEncode(body)),
+      status,
+      headers: {'content-type': 'application/json; charset=utf-8'},
+    );
 
 void main() {
   group('ApiClient', () {
@@ -22,13 +43,9 @@ void main() {
         attempts++;
         capturedAuth = request.headers['authorization'];
         if (attempts == 1) {
-          return http.Response('{"code":"RESUMING","message":"booting"}', 503);
+          return _jsonResponse({'code': 'RESUMING', 'message': 'booting'}, 503);
         }
-        return http.Response(
-          jsonEncode({'ok': true}),
-          200,
-          headers: {'content-type': 'application/json'},
-        );
+        return _jsonResponse({'ok': true});
       });
 
       final client = ApiClient(
@@ -42,28 +59,29 @@ void main() {
       expect(capturedAuth, 'Bearer jwt-token-123');
     });
 
-    test('maps structured API errors to ApiException', () async {
-      final mock = MockClient(
-        (_) async => http.Response(
-          jsonEncode({
-            'code': 'DUPLICATE_EMAIL',
-            'message': 'dup',
-            'details': {'email': 'a@example.com'},
-          }),
-          409,
-          headers: {'content-type': 'application/json'},
-        ),
-      );
+    test('throws S3_UPLOAD_FAILED on non-2xx (e.g. 307 redirect)', () async {
+      final mock = MockClient((_) async => http.Response('', 307));
       final client = ApiClient(baseUrl: 'https://example.test', httpClient: mock);
-      final auth = ApiAuthRepository(client);
 
       await expectLater(
-        () => auth.createInitialAdmin(
-          email: 'a@example.com',
-          password: 'password123',
+        () => client.uploadBytesToPresignedUrl(
+          'https://bucket.s3.amazonaws.com/key',
+          Uint8List.fromList([1, 2, 3]),
+          contentType: 'image/png',
         ),
-        throwsA(isA<DuplicateEmailException>()),
+        throwsA(
+          isA<ApiException>()
+              .having((e) => e.statusCode, 'statusCode', 307)
+              .having((e) => e.code, 'code', 'S3_UPLOAD_FAILED'),
+        ),
       );
+    });
+
+    test('formats and parses dates consistently', () {
+      final date = DateTime(2026, 4, 9);
+      expect(formatApiDate(date), '2026-04-09');
+      expect(parseApiDate('2026-04-09'), date);
+      expect(parseApiDateTime('2026-04-09T00:00:00Z').isUtc, isFalse);
     });
   });
 
@@ -73,20 +91,16 @@ void main() {
       final mock = MockClient((request) async {
         expect(request.method, 'POST');
         expect(request.url.path, '/auth/initial-admin');
-        return http.Response(
-          jsonEncode({
-            'token': 'issued-jwt-abc',
-            'user': {
-              'id': 'user-1',
-              'email': 'admin@example.com',
-              'role': 'admin',
-              'displayName': 'admin@example.com',
-              'number': null,
-            },
-          }),
-          201,
-          headers: {'content-type': 'application/json'},
-        );
+        return _jsonResponse({
+          'token': 'issued-jwt-abc',
+          'user': {
+            'id': 'user-1',
+            'email': 'admin@example.com',
+            'role': 'admin',
+            'displayName': 'admin@example.com',
+            'number': null,
+          },
+        }, 201);
       });
       final client = ApiClient(baseUrl: 'https://example.test', httpClient: mock);
       final repo = ApiAuthRepository(
@@ -103,87 +117,229 @@ void main() {
       expect(client.token, 'issued-jwt-abc');
       expect(persistedToken, 'issued-jwt-abc');
     });
+
+    test('maps auth errors and uploads/downloads user icons via S3', () async {
+      final steps = <String>[];
+      final mock = MockClient((request) async {
+        steps.add('${request.method} ${request.url.host}${request.url.path}');
+        if (request.url.path == '/auth/otp/issue') {
+          return _jsonResponse({
+            'code': 'OTP_TOO_SOON',
+            'message': 'wait',
+            'details': {'waitSeconds': 12},
+          }, 429);
+        }
+        if (request.url.path == '/users/u1/icon/presign') {
+          return _jsonResponse({
+            'uploadUrl': 'https://bucket.s3.ap-southeast-2.amazonaws.com/icons/users/u1.png',
+            's3Key': 'icons/users/u1.png',
+          });
+        }
+        if (request.url.host == 'bucket.s3.ap-southeast-2.amazonaws.com' &&
+            request.method == 'PUT') {
+          expect(request.headers['content-type'], 'image/png');
+          return http.Response('', 200);
+        }
+        if (request.url.path == '/users/u1/icon' && request.method == 'PUT') {
+          return _jsonResponse({'ok': true});
+        }
+        if (request.url.path == '/users/u1/icon' && request.method == 'GET') {
+          return _jsonResponse({
+            'downloadUrl': 'https://bucket.s3.ap-southeast-2.amazonaws.com/icons/users/u1.png',
+          });
+        }
+        if (request.url.host == 'bucket.s3.ap-southeast-2.amazonaws.com' &&
+            request.method == 'GET') {
+          return http.Response.bytes([9, 8, 7], 200);
+        }
+        return _jsonResponse({'code': 'DUPLICATE_EMAIL', 'message': 'dup', 'details': {'email': 'a@b.c'}}, 409);
+      });
+
+      final client = ApiClient(baseUrl: 'https://api.example.test', httpClient: mock);
+      final repo = ApiAuthRepository(client);
+
+      await expectLater(
+        () => repo.issueLoginCode(email: 'a@b.c', kind: EmailKind.login),
+        throwsA(isA<OtpTooSoonException>().having((e) => e.message, 'message', contains('12秒後'))),
+      );
+
+      await repo.setUserIcon('u1', Uint8List.fromList([9, 8, 7]));
+      final downloaded = await repo.userIcon('u1');
+      expect(downloaded, [9, 8, 7]);
+      expect(steps, contains('PUT bucket.s3.ap-southeast-2.amazonaws.com/icons/users/u1.png'));
+    });
   });
 
-  group('ApiClassRepository & ApiClassRoomRepository', () {
-    test('parses courses and throws DuplicateCourseException on 409', () async {
+  group('ApiClassRepository', () {
+    test('parses courses, extraGrades, and maps duplicate/conflict errors', () async {
       final mock = MockClient((request) async {
         if (request.method == 'GET' && request.url.path == '/courses') {
-          return http.Response.bytes(
-            utf8.encode(
-              jsonEncode({
-                'courses': [
-                  {'id': 'IS', 'name': '情報システム科', 'years': 2},
-                ],
-              }),
-            ),
-            200,
-            headers: {'content-type': 'application/json; charset=utf-8'},
-          );
+          return _jsonResponse({
+            'courses': [
+              {'id': 'IS', 'name': '情報システム科', 'years': 3},
+            ],
+          });
         }
-        return http.Response.bytes(
-          utf8.encode(
-            jsonEncode({
-              'code': 'DUPLICATE_COURSE',
-              'message': 'dup',
-              'details': {'courseId': 'IS'},
-            }),
-          ),
-          409,
-          headers: {'content-type': 'application/json; charset=utf-8'},
-        );
+        if (request.method == 'POST' && request.url.path == '/courses') {
+          return _jsonResponse({
+            'code': 'DUPLICATE_COURSE',
+            'message': 'dup',
+            'details': {'courseId': 'IS'},
+          }, 409);
+        }
+        if (request.method == 'PUT' && request.url.path == '/classes/C1') {
+          return _jsonResponse({
+            'code': 'DUPLICATE_CLASS_NAME',
+            'message': 'dup name',
+            'details': {
+              'schoolClass': {
+                'id': 'C1',
+                'year': 2026,
+                'courseId': 'IS',
+                'grade': 1,
+                'name': '1B',
+              },
+            },
+          }, 409);
+        }
+        if (request.method == 'GET' && request.url.path == '/classes') {
+          return _jsonResponse({
+            'classes': [
+              {
+                'id': 'C1',
+                'year': 2026,
+                'courseId': 'IS',
+                'grade': 1,
+                'name': '1A',
+                'createdBy': 'u-admin',
+                'extraGrades': [2, 3],
+              },
+            ],
+          });
+        }
+        return _jsonResponse({}, 404);
       });
-      final client = ApiClient(baseUrl: 'https://example.test', httpClient: mock);
+      final client = ApiClient(baseUrl: 'https://api.example.test', httpClient: mock);
       final repo = ApiClassRepository(client);
 
       final courses = await repo.courses();
-      expect(courses.length, 1);
-      expect(courses.first.name, '情報システム科');
+      expect(courses.single.name, '情報システム科');
+
+      final classes = await repo.search(const ClassQuery(grade: 2));
+      expect(classes.single.extraGrades, [2, 3]);
 
       await expectLater(
-        () => repo.addCourse(const Course(id: 'IS', name: '情報システム科', years: 2)),
+        () => repo.addCourse(const Course(id: 'IS', name: '情報システム科', years: 3)),
         throwsA(isA<DuplicateCourseException>()),
       );
+      await expectLater(
+        () => repo.update(
+          const SchoolClass(id: 'C1', year: 2026, courseId: 'IS', grade: 1, name: '1B'),
+        ),
+        throwsA(isA<DuplicateClassNameException>()),
+      );
     });
+  });
 
+  group('ApiSubjectRepository & ApiTimetableRepository', () {
+    test('parses subjects, timetable entries, events, and domain exceptions', () async {
+      final mock = MockClient((request) async {
+        if (request.url.path == '/subjects' && request.method == 'GET') {
+          return _jsonResponse({
+            'subjects': [
+              {
+                'id': 'NW',
+                'name': 'ネットワーク',
+                'term': 'firstHalf',
+                'grade': 1,
+                'department': '情報システム科',
+                'absenceLimit': 5,
+                'teacherNumbers': ['T001'],
+              },
+            ],
+          });
+        }
+        if (request.url.path == '/timetable/entries' && request.method == 'GET') {
+          return _jsonResponse({
+            'entries': [
+              {
+                'classId': 'C1',
+                'date': '2026-10-05',
+                'period': 1,
+                'subjectId': 'NW',
+                'subjectName': 'ネットワーク',
+                'teacher': '山田太郎',
+                'room': 'A101',
+                'notice': '',
+                'isExam': true,
+              },
+            ],
+          });
+        }
+        if (request.url.path == '/timetable/events' && request.method == 'PUT') {
+          return _jsonResponse({
+            'code': 'INVALID_TIMETABLE_EVENT',
+            'message': '行事名が不正です',
+          }, 400);
+        }
+        return _jsonResponse({'code': 'TIMETABLE_ENTRY_NOT_FOUND', 'message': 'not found', 'details': {'date': '2026-10-05', 'period': 1}}, 404);
+      });
+
+      final client = ApiClient(baseUrl: 'https://api.example.test', httpClient: mock);
+      final subjects = ApiSubjectRepository(client);
+      final timetable = ApiTimetableRepository(client);
+
+      final subList = await subjects.search(const SubjectQuery());
+      expect(subList.single.teacherNumbers, ['T001']);
+      expect(subList.single.absenceLimit, 5);
+
+      final entry = await timetable.find('C1', DateTime(2026, 10, 5), 1);
+      expect(entry?.isExam, isTrue);
+      expect(entry?.subjectName, 'ネットワーク');
+
+      await expectLater(
+        () => timetable.saveEvent(
+          TimetableEvent(classId: 'C1', date: DateTime(2026, 10, 5), title: '遠足'),
+        ),
+        throwsA(isA<InvalidTimetableEventException>()),
+      );
+      await expectLater(
+        () => timetable.delete('C1', DateTime(2026, 10, 5), 1),
+        throwsA(isA<TimetableEntryNotFoundException>()),
+      );
+    });
+  });
+
+  group('ApiClassRoomRepository', () {
     test('uploads file via presigned S3 PUT then commits metadata', () async {
       final steps = <String>[];
       final mock = MockClient((request) async {
         steps.add('${request.method} ${request.url.host}${request.url.path}');
         if (request.url.path.endsWith('/files/presign')) {
-          return http.Response(
-            jsonEncode({
-              'uploadUrl': 'https://s3.example.test/classroom/C1/files/abc',
-              's3Key': 'classroom/C1/files/abc',
-            }),
-            200,
-          );
+          return _jsonResponse({
+            'uploadUrl': 'https://s3.ap-southeast-2.amazonaws.com/classroom/C1/files/abc',
+            's3Key': 'classroom/C1/files/abc',
+          });
         }
-        if (request.url.host == 's3.example.test' && request.method == 'PUT') {
+        if (request.url.host == 's3.ap-southeast-2.amazonaws.com' && request.method == 'PUT') {
           expect(request.bodyBytes, [1, 2, 3, 4]);
           return http.Response('', 200);
         }
         if (request.url.path.endsWith('/files') && request.method == 'POST') {
-          return http.Response.bytes(
-            utf8.encode(
-              jsonEncode({
-                'file': {
-                  'id': 42,
-                  'classId': 'C1',
-                  'uploaderId': 'u1',
-                  'uploaderRole': 'teacher',
-                  'name': 'syllabus.pdf',
-                  'size': 4,
-                  'uploader': '山田 太郎',
-                  'uploadedAt': '2026-04-01T00:00:00Z',
-                },
-              }),
-            ),
-            201,
-            headers: {'content-type': 'application/json; charset=utf-8'},
-          );
+          return _jsonResponse({
+            'file': {
+              'id': 42,
+              'classId': 'C1',
+              'uploaderId': 'u1',
+              'uploaderRole': 'teacher',
+              'name': 'syllabus.pdf',
+              'size': 4,
+              'uploader': '山田 太郎',
+              'uploadedAt': '2026-04-01T00:00:00Z',
+            },
+          }, 201);
         }
-        return http.Response('{}', 404);
+        return _jsonResponse({}, 404);
       });
 
       final client = ApiClient(baseUrl: 'https://api.example.test', httpClient: mock);
@@ -201,9 +357,204 @@ void main() {
       expect(file.name, 'syllabus.pdf');
       expect(steps, [
         'POST api.example.test/classroom/classes/C1/files/presign',
-        'PUT s3.example.test/classroom/C1/files/abc',
+        'PUT s3.ap-southeast-2.amazonaws.com/classroom/C1/files/abc',
         'POST api.example.test/classroom/classes/C1/files',
       ]);
+    });
+  });
+
+  group('ApiChatRepository', () {
+    test('uploads chat image via regional S3 URL and URL-encodes direct roomId with colons', () async {
+      final rawPaths = <String>[];
+      final mock = MockClient((request) async {
+        rawPaths.add('${request.method} ${request.url.host}${request.url.path}');
+        if (request.url.path.endsWith('/attachments/presign')) {
+          return _jsonResponse({
+            'uploadUrl': 'https://bucket.s3.ap-southeast-2.amazonaws.com/chat/D%3Au1%3Au2/img-1.png',
+            's3Key': 'chat/D:u1:u2/img-1.png',
+          });
+        }
+        if (request.url.host == 'bucket.s3.ap-southeast-2.amazonaws.com' &&
+            request.method == 'PUT') {
+          expect(request.headers['content-type'], 'image/png');
+          expect(request.bodyBytes, [137, 80, 78, 71]);
+          return http.Response('', 200);
+        }
+        if (request.url.path.endsWith('/messages') && request.method == 'POST') {
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          expect((body['image'] as Map)['s3Key'], 'chat/D:u1:u2/img-1.png');
+          return _jsonResponse({
+            'message': {
+              'id': 7,
+              'roomId': 'D:u1:u2',
+              'senderId': 'u1',
+              'body': '画像です',
+              'sentAt': '2026-10-05T01:02:03Z',
+              'hasImage': true,
+              'fileName': null,
+              'fileSize': 0,
+              'editedAt': null,
+            },
+          }, 201);
+        }
+        if (request.url.path == '/chat/messages/7/image' && request.method == 'GET') {
+          return _jsonResponse({
+            'image': {
+              'mime': 'image/png',
+              'downloadUrl': 'https://bucket.s3.ap-southeast-2.amazonaws.com/chat/D%3Au1%3Au2/img-1.png',
+            },
+          });
+        }
+        if (request.url.host == 'bucket.s3.ap-southeast-2.amazonaws.com' &&
+            request.method == 'GET') {
+          return http.Response.bytes([137, 80, 78, 71], 200);
+        }
+        return _jsonResponse({}, 404);
+      });
+
+      final client = ApiClient(baseUrl: 'https://api.example.test', httpClient: mock);
+      final repo = ApiChatRepository(client);
+
+      final msg = await repo.send(
+        roomId: 'D:u1:u2',
+        senderId: 'u1',
+        body: '画像です',
+        image: ChatImage(bytes: Uint8List.fromList([137, 80, 78, 71]), mime: 'image/png'),
+      );
+      expect(msg.id, 7);
+      expect(msg.hasImage, isTrue);
+
+      final img = await repo.image(7, userId: 'u1');
+      expect(img?.mime, 'image/png');
+      expect(img?.bytes, [137, 80, 78, 71]);
+      expect(rawPaths.first, 'POST api.example.test/chat/rooms/D%3Au1%3Au2/attachments/presign');
+    });
+  });
+
+  group('ApiNotificationRepository, ApiApplicationRepository & ApiAcademicRecordsRepository', () {
+    test('handles notifications, multi-step applications, and records error mapping', () async {
+      final mock = MockClient((request) async {
+        if (request.url.path == '/notifications' && request.method == 'GET') {
+          return _jsonResponse({
+            'notifications': [
+              {
+                'id': 1,
+                'userId': 'u1',
+                'classId': 'C1',
+                'refId': 'D:u1:u2',
+                'kind': 'chat_message',
+                'title': '新着メッセージ',
+                'body': 'こんにちは',
+                'createdAt': '2026-10-05T00:00:00Z',
+                'readAt': null,
+                'deliveredAt': null,
+              },
+            ],
+          });
+        }
+        if (request.url.path == '/applications' && request.method == 'POST') {
+          return _jsonResponse({
+            'application': {
+              'id': 'app-1',
+              'applicantUserId': 'u-stu',
+              'type': 'absence',
+              'payload': {'absenceDate': '2026-10-06', 'reason': '体調不良'},
+              'status': 'pending',
+              'submittedAt': '2026-10-05T00:00:00Z',
+              'updatedAt': '2026-10-05T00:00:00Z',
+              'reviewerUserId': null,
+              'reviewedAt': null,
+              'rejectionReason': '',
+              'approvedSteps': 0,
+              'requiredSteps': 2,
+              'revision': 1,
+              'nextStepRoleIds': ['teacher', 'admin'],
+              'approverUserIds': [],
+            },
+          });
+        }
+        if (request.url.path == '/records/grades' && request.method == 'PUT') {
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          if ((body['score'] as num) > 100) {
+            return _jsonResponse({'code': 'INVALID_INPUT', 'message': '点数範囲外'}, 400);
+          }
+          return _jsonResponse({'code': 'RECORDS_PERMISSION_DENIED', 'message': '権限なし'}, 403);
+        }
+        if (request.url.path == '/records/attendance' && request.method == 'GET') {
+          return _jsonResponse({
+            'records': [
+              {
+                'id': 3,
+                'classId': 'C1',
+                'studentId': 'u-stu',
+                'date': '2026-10-05',
+                'subjectId': 'NW',
+                'period': 1,
+                'status': 'present',
+                'note': '',
+                'recordedBy': 'u-teacher',
+              },
+            ],
+          });
+        }
+        return _jsonResponse({}, 404);
+      });
+
+      final client = ApiClient(baseUrl: 'https://api.example.test', httpClient: mock);
+      final notifications = ApiNotificationRepository(client);
+      final applications = ApiApplicationRepository(client);
+      final records = ApiAcademicRecordsRepository(client);
+
+      final notifList = await notifications.forUser('u1');
+      expect(notifList.single.kind, NotificationKind.chatMessage);
+      expect(notifList.single.isRead, isFalse);
+
+      final app = await applications.submit(
+        applicantUserId: 'u-stu',
+        type: 'absence',
+        payload: {'absenceDate': '2026-10-06', 'reason': '体調不良'},
+      );
+      expect(app.isMultiStep, isTrue);
+      expect(app.nextStepRoleIds, {'teacher', 'admin'});
+
+      final att = await records.attendance(userId: 'u-stu', role: UserRole.student);
+      expect(att.single.status, AttendanceStatus.present);
+
+      // 400 INVALID_INPUT must surface as ApiException (not RecordsPermissionException)
+      await expectLater(
+        () => records.saveGrade(
+          record: const GradeRecord(
+            id: 0,
+            classId: 'C1',
+            studentId: 'u-stu',
+            subjectId: 'NW',
+            term: '前期',
+            score: 120,
+            recordedBy: 'u-teacher',
+          ),
+          actorId: 'u-teacher',
+          actorRole: UserRole.teacher,
+        ),
+        throwsA(isA<ApiException>().having((e) => e.code, 'code', 'INVALID_INPUT')),
+      );
+
+      // 403 must surface as RecordsPermissionException
+      await expectLater(
+        () => records.saveGrade(
+          record: const GradeRecord(
+            id: 0,
+            classId: 'C1',
+            studentId: 'u-stu',
+            subjectId: 'NW',
+            term: '前期',
+            score: 80,
+            recordedBy: 'u-stu',
+          ),
+          actorId: 'u-stu',
+          actorRole: UserRole.student,
+        ),
+        throwsA(isA<RecordsPermissionException>()),
+      );
     });
   });
 }

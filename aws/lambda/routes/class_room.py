@@ -23,6 +23,7 @@ from routes.common import (
     is_admin,
     is_staff,
     is_student,
+    parse_path_int,
 )
 
 
@@ -238,8 +239,10 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
             clauses.append("c.course_id = :cid")
             params["cid"] = query["courseId"]
         if query.get("grade"):
-            clauses.append("c.grade = :g")
-            params["g"] = int(query["grade"])
+            g = int(query["grade"])
+            clauses.append("(c.grade = :g OR (',' || c.extra_grades || ',') LIKE :g_pat)")
+            params["g"] = g
+            params["g_pat"] = f"%,{g},%"
         rows = db.query(
             f"""
             SELECT DISTINCT c.*
@@ -280,7 +283,9 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
     # Reactions toggle
     if path == "/classroom/reactions/toggle" and method == "POST":
         target = str(body.get("target") or "")
-        target_id = int(body.get("targetId") or 0)
+        if target not in ("post", "reply"):
+            raise ApiError(400, "INVALID_CLASSROOM_INPUT", "リアクション対象が不正です")
+        target_id = parse_path_int(str(body.get("targetId") or ""), "targetId")
         emoji = str(body.get("emoji") or "")
         if emoji not in CLASS_REACTION_EMOJIS:
             raise ApiError(400, "INVALID_CLASSROOM_INPUT", "対応していないリアクション絵文字です")
@@ -309,7 +314,10 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
 
     # Post images download
     if path.startswith("/classroom/post-images/") and method == "GET":
-        image_id = int(path.split("/", 3)[3])
+        parts = path.strip("/").split("/")
+        if len(parts) != 3:
+            return None
+        image_id = parse_path_int(parts[2], "imageId")
         row = db.query_one("SELECT mime, s3_key FROM class_post_images WHERE image_id = :id LIMIT 1", {"id": image_id})
         if not row:
             return 200, {"image": None}
@@ -318,7 +326,7 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
     # Post-specific endpoints: /classroom/posts/{postId}[/replies|/read|/reads]
     if path.startswith("/classroom/posts/"):
         parts = path.strip("/").split("/")
-        post_id = int(parts[2])
+        post_id = parse_path_int(parts[2], "postId")
 
         if len(parts) == 5 and parts[3] == "images" and parts[4] == "presign" and method == "POST":
             cur_row = db.query_one("SELECT class_id, author_id FROM class_posts WHERE post_id = :pid LIMIT 1", {"pid": post_id})
@@ -373,6 +381,23 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
                 norm_recipients = [] if is_student(role) else list(dict.fromkeys(str(r) for r in recipient_ids))
                 if norm_recipients:
                     _require_student_members(cur_row["class_id"], norm_recipients)
+
+            existing_recips = [
+                r["user_id"]
+                for r in db.query("SELECT user_id FROM class_post_recipients WHERE post_id = :pid", {"pid": post_id})
+            ]
+            recipients_changed = norm_recipients is not None and set(norm_recipients) != set(existing_recips)
+            changed = (
+                title != (cur_row.get("title") or "")
+                or content != (cur_row.get("body") or "")
+                or bool(removing)
+                or bool(add_images)
+                or new_tags != (cur_row.get("tags") or "")
+                or recipients_changed
+            )
+            if not changed:
+                posts = _load_posts("p.post_id = :pid", {"pid": post_id})
+                return 200, {"post": posts[0]}
 
             now_ts = auth_jwt.now_iso()
             with db.transaction() as tx:
@@ -528,7 +553,10 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
 
     # File-specific endpoints: /classroom/files/{fileId}
     if path.startswith("/classroom/files/"):
-        file_id = int(path.split("/", 3)[3])
+        parts = path.strip("/").split("/")
+        if len(parts) != 3:
+            return None
+        file_id = parse_path_int(parts[2], "fileId")
         if method == "GET":
             row = db.query_one("SELECT s3_key FROM class_files WHERE file_id = :fid LIMIT 1", {"fid": file_id})
             if not row:

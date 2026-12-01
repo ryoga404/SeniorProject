@@ -34,6 +34,8 @@ class ApiTimetableRepository implements TimetableRepository {
         throw TimetableEventNotFoundException(
           dateStr != null ? parseApiDate(dateStr) : DateTime.now(),
         );
+      case 'INVALID_TIMETABLE_EVENT':
+        throw InvalidTimetableEventException(e.message);
       default:
         throw TimetableRepositoryException(e.message);
     }

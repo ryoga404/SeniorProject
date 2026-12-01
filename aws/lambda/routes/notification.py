@@ -8,6 +8,18 @@ from typing import Any
 import auth_jwt
 import db
 from errors import ApiError
+from routes.common import parse_path_int
+
+_VALID_NOTIFICATION_EVENTS = frozenset({
+    "timetable_added",
+    "timetable_updated",
+    "chat_message",
+    "class_post_created",
+    "class_post_edited",
+    "class_post_comment",
+    "class_reply_reply",
+    "class_reaction",
+})
 
 
 def _notif_json(row: dict[str, Any]) -> dict[str, Any]:
@@ -40,7 +52,7 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
         param_sets = [
             {
                 "mgmt": mgmt_no,
-                "event_id": item["kind"],
+                "event_id": item["kind"] if item.get("kind") in _VALID_NOTIFICATION_EVENTS else None,
                 "from_uid": item.get("fromUserId") or uid,
                 "app_id": item.get("applicationId"),
                 "uid": item["userId"],
@@ -141,7 +153,7 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
 
     parts = path.strip("/").split("/")
     if len(parts) == 3 and parts[2] == "read" and method == "POST":
-        nid = int(parts[1])
+        nid = parse_path_int(parts[1], "notificationId")
         db.execute(
             """
             UPDATE notifications

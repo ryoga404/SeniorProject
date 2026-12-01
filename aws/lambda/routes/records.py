@@ -6,7 +6,16 @@ from typing import Any
 
 import db
 from errors import ApiError
-from routes.common import is_student
+from routes.common import is_student, parse_path_int
+
+_VALID_ATTENDANCE_STATUSES = frozenset({
+    "present",
+    "absent",
+    "shortage",
+    "late",
+    "earlyLeave",
+    "excused",
+})
 
 
 def _require_staff(caller: dict[str, Any]) -> None:
@@ -65,6 +74,16 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
 
         if method == "PUT":
             _require_staff(caller)
+            cid = str(body.get("classId") or "").strip()
+            sid = str(body.get("studentId") or "").strip()
+            d = str(body.get("date") or "").strip()
+            sub = str(body.get("subjectId") or "").strip()
+            status = str(body.get("status") or "").strip()
+            period = parse_path_int(str(body.get("period") if body.get("period") is not None else ""), "period")
+            if not cid or not sid or not d or not sub or period < 0:
+                raise ApiError(400, "INVALID_INPUT", "出欠レコードの入力が不正です")
+            if status not in _VALID_ATTENDANCE_STATUSES:
+                raise ApiError(400, "INVALID_INPUT", f"出欠ステータスが不正です: {status}")
             db.execute(
                 """
                 INSERT INTO attendance_records (
@@ -78,12 +97,12 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
                   recorded_by = EXCLUDED.recorded_by
                 """,
                 {
-                    "cid": body["classId"],
-                    "sid": body["studentId"],
-                    "d": body["date"],
-                    "sub": body["subjectId"],
-                    "p": int(body["period"]),
-                    "st": body["status"],
+                    "cid": cid,
+                    "sid": sid,
+                    "d": d,
+                    "sub": sub,
+                    "p": period,
+                    "st": status,
                     "note": str(body.get("note") or ""),
                     "rec": caller["user_id"],
                 },
@@ -92,6 +111,13 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
 
         if method == "DELETE":
             _require_staff(caller)
+            cid = str(query.get("classId") or "").strip()
+            sid = str(query.get("studentId") or "").strip()
+            d = str(query.get("date") or "").strip()
+            sub = str(query.get("subjectId") or "").strip()
+            period = parse_path_int(str(query.get("period") or ""), "period")
+            if not cid or not sid or not d or not sub:
+                raise ApiError(400, "INVALID_INPUT", "削除対象の出欠キーが不足しています")
             db.execute(
                 """
                 DELETE FROM attendance_records
@@ -99,11 +125,11 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
                   AND subject_id = :sub AND period = :p
                 """,
                 {
-                    "cid": query["classId"],
-                    "sid": query["studentId"],
-                    "d": query["date"],
-                    "sub": query["subjectId"],
-                    "p": int(query["period"]),
+                    "cid": cid,
+                    "sid": sid,
+                    "d": d,
+                    "sub": sub,
+                    "p": period,
                 },
             )
             return 200, {"ok": True}
@@ -125,9 +151,15 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
 
         if method == "PUT":
             _require_staff(caller)
-            score = int(body["score"])
+            cid = str(body.get("classId") or "").strip()
+            sid = str(body.get("studentId") or "").strip()
+            sub = str(body.get("subjectId") or "").strip()
+            term = str(body.get("term") or "").strip()
+            score = parse_path_int(str(body.get("score") if body.get("score") is not None else ""), "score")
+            if not cid or not sid or not sub or not term:
+                raise ApiError(400, "INVALID_INPUT", "成績レコードの入力が不正です")
             if score < 0 or score > 100:
-                raise ApiError(400, "RECORDS_PERMISSION_DENIED", "点数は0〜100の範囲で入力してください")
+                raise ApiError(400, "INVALID_INPUT", "点数は0〜100の範囲で入力してください")
             db.execute(
                 """
                 INSERT INTO grade_records (
@@ -141,10 +173,10 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
                   recorded_by = EXCLUDED.recorded_by
                 """,
                 {
-                    "cid": body["classId"],
-                    "sid": body["studentId"],
-                    "sub": body["subjectId"],
-                    "term": body["term"],
+                    "cid": cid,
+                    "sid": sid,
+                    "sub": sub,
+                    "term": term,
                     "score": score,
                     "note": str(body.get("note") or ""),
                     "rec": caller["user_id"],

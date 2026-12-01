@@ -112,8 +112,21 @@ def _rows_to_dicts(conn: pg.Connection, rows: list[list[Any]]) -> list[dict[str,
     ]
 
 
+def _is_transient_error(exc: Exception) -> bool:
+    """Return True only for connection/network/Aurora wake-up errors, not SQL constraint errors."""
+    if isinstance(exc, (OSError, TimeoutError)):
+        return True
+    if isinstance(exc, pg.InterfaceError):
+        return True
+    if isinstance(exc, pg.DatabaseError) and exc.args and isinstance(exc.args[0], dict):
+        sqlstate = str(exc.args[0].get("C") or "")
+        # Class 08 = connection exception; 57P01/57P02/57P03 = admin shutdown / crash / cannot connect now
+        return sqlstate.startswith("08") or sqlstate in ("57P01", "57P02", "57P03")
+    return False
+
+
 def _run_with_retry(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
-    """Execute SQL via pg8000; retry once on stale connection/0-ACU resume outside explicit tx."""
+    """Execute SQL via pg8000; retry transient connection/0-ACU resume errors outside explicit tx."""
     kwargs = params or {}
     attempts = 1 if tx_id is not None else 3
     last_exc: Exception | None = None
@@ -124,7 +137,7 @@ def _run_with_retry(sql: str, params: dict[str, Any] | None = None, tx_id: str |
             return conn, rows
         except Exception as exc:
             last_exc = exc
-            if tx_id is not None or attempt >= attempts:
+            if tx_id is not None or attempt >= attempts or not _is_transient_error(exc):
                 raise
             # Reconnect on broken pipe / Aurora auto-pause wake-up / expired IAM token
             _reset_conn()

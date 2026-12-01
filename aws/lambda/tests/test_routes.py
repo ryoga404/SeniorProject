@@ -1,0 +1,511 @@
+"""Comprehensive unit & contract tests for AWS Lambda handler, db, s3_media, and all 9 routes."""
+
+from __future__ import annotations
+
+import json
+import os
+import pathlib
+import sys
+import types
+import unittest
+from contextlib import contextmanager
+from typing import Any
+from unittest import mock
+
+LAMBDA_DIR = pathlib.Path(__file__).resolve().parent.parent
+VENDOR_DIR = LAMBDA_DIR / "_vendor"
+for p in (str(LAMBDA_DIR), str(VENDOR_DIR)):
+    if p not in sys.path:
+        sys.path.insert(0, p)
+
+os.environ["JWT_SECRET_VALUE"] = "test-secret-key-for-unit-tests-only-1234567890"
+os.environ["MEDIA_BUCKET"] = "test-media-bucket"
+os.environ["AWS_REGION"] = "ap-southeast-2"
+os.environ["ALLOW_DEV_EMAIL_LOGIN"] = "true"
+
+# Provide minimal boto3/botocore shims when running unit tests outside AWS Lambda runtime.
+_captured_boto_clients: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
+if "boto3" not in sys.modules:
+    boto3_mod = types.ModuleType("boto3")
+
+    class _FakeS3Client:
+        def generate_presigned_url(self, op: str, Params: dict[str, Any], ExpiresIn: int = 300) -> str:
+            bucket = Params["Bucket"]
+            key = Params["Key"]
+            return f"https://{bucket}.s3.ap-southeast-2.amazonaws.com/{key}?op={op}&exp={ExpiresIn}"
+
+        def head_object(self, Bucket: str, Key: str) -> dict[str, Any]:
+            return {"ContentLength": 1024}
+
+        def delete_object(self, Bucket: str, Key: str) -> dict[str, Any]:
+            return {}
+
+    def _fake_client(*args: Any, **kwargs: Any) -> Any:
+        _captured_boto_clients.append((args, kwargs))
+        return _FakeS3Client()
+
+    boto3_mod.client = _fake_client  # type: ignore[attr-defined]
+    sys.modules["boto3"] = boto3_mod
+
+if "botocore" not in sys.modules:
+    botocore_mod = types.ModuleType("botocore")
+    config_mod = types.ModuleType("botocore.config")
+    exc_mod = types.ModuleType("botocore.exceptions")
+
+    class _Config:
+        def __init__(self, **kwargs: Any) -> None:
+            self.kwargs = kwargs
+
+    class _ClientError(Exception):
+        def __init__(self, response: dict[str, Any], operation_name: str = "") -> None:
+            super().__init__(str(response))
+            self.response = response
+            self.operation_name = operation_name
+
+    config_mod.Config = _Config  # type: ignore[attr-defined]
+    exc_mod.ClientError = _ClientError  # type: ignore[attr-defined]
+    sys.modules["botocore"] = botocore_mod
+    sys.modules["botocore.config"] = config_mod
+    sys.modules["botocore.exceptions"] = exc_mod
+
+import auth_jwt  # noqa: E402
+import db  # noqa: E402
+import handler  # noqa: E402
+import pg8000.native as pg  # noqa: E402
+import s3_media  # noqa: E402
+from errors import ApiError  # noqa: E402
+from routes import (  # noqa: E402
+    application as application_routes,
+    auth as auth_routes,
+    chat as chat_routes,
+    class_room as class_room_routes,
+    notification as notification_routes,
+    records as records_routes,
+    school_class as school_class_routes,
+    subject as subject_routes,
+    timetable as timetable_routes,
+)
+
+
+@contextmanager
+def _fake_tx():
+    yield "tx-test"
+
+
+def _make_event(
+    method: str,
+    path: str,
+    body: dict[str, Any] | str | None = None,
+    query: dict[str, str] | None = None,
+    token: str | None = None,
+) -> dict[str, Any]:
+    headers: dict[str, str] = {}
+    if token:
+        headers["authorization"] = f"Bearer {token}"
+    raw_body = body if isinstance(body, str) else (json.dumps(body) if body is not None else None)
+    return {
+        "requestContext": {"http": {"method": method}},
+        "rawPath": path,
+        "queryStringParameters": query or {},
+        "headers": headers,
+        "body": raw_body,
+    }
+
+
+class S3MediaTest(unittest.TestCase):
+    def setUp(self) -> None:
+        s3_media._s3_client = None
+        _captured_boto_clients.clear()
+
+    def test_client_uses_regional_virtual_host_endpoint(self) -> None:
+        url = s3_media.presign_put("chat/D:u1:u2/img-1.png", "image/png")
+        self.assertIn("s3.ap-southeast-2.amazonaws.com", url)
+        self.assertEqual(len(_captured_boto_clients), 1)
+        args, kwargs = _captured_boto_clients[0]
+        self.assertEqual(args, ("s3",))
+        self.assertEqual(kwargs["region_name"], "ap-southeast-2")
+        self.assertEqual(kwargs["endpoint_url"], "https://s3.ap-southeast-2.amazonaws.com")
+        cfg = kwargs["config"]
+        self.assertEqual(cfg.kwargs["signature_version"], "s3v4")
+        self.assertEqual(cfg.kwargs["s3"], {"addressing_style": "virtual"})
+
+    def test_validate_s3_key_blocks_traversal_and_prefix_mismatch(self) -> None:
+        self.assertEqual(
+            s3_media.validate_s3_key("chat/D:u1:u2/img-1.png", "chat/D:u1:u2/"),
+            "chat/D:u1:u2/img-1.png",
+        )
+        for bad in ("", "../secret", "/etc/passwd", "chat/other/img.png", "chat/D:u1:u2/../x"):
+            with self.assertRaises(ApiError) as ctx:
+                s3_media.validate_s3_key(bad, "chat/D:u1:u2/")
+            self.assertEqual(ctx.exception.status_code, 400)
+
+
+class DbRetryLogicTest(unittest.TestCase):
+    def test_transient_vs_constraint_errors(self) -> None:
+        self.assertFalse(db._is_transient_error(pg.DatabaseError({"C": "23505", "M": "unique_violation"})))
+        self.assertFalse(db._is_transient_error(pg.DatabaseError({"C": "23503", "M": "fk_violation"})))
+        self.assertFalse(db._is_transient_error(pg.DatabaseError({"C": "42601", "M": "syntax_error"})))
+        self.assertTrue(db._is_transient_error(pg.DatabaseError({"C": "08006", "M": "connection_failure"})))
+        self.assertTrue(db._is_transient_error(pg.DatabaseError({"C": "57P03", "M": "cannot_connect_now"})))
+        self.assertTrue(db._is_transient_error(OSError("broken pipe")))
+        self.assertTrue(db._is_transient_error(TimeoutError("timed out")))
+        self.assertTrue(db._is_transient_error(pg.InterfaceError("closed")))
+
+
+class HandlerRoutingAndAuthTest(unittest.TestCase):
+    def test_options_cors_and_unauthenticated_and_malformed_json(self) -> None:
+        res_opt = handler.lambda_handler(_make_event("OPTIONS", "/users"), None)
+        self.assertEqual(res_opt["statusCode"], 204)
+
+        res_unauth = handler.lambda_handler(_make_event("GET", "/users"), None)
+        self.assertEqual(res_unauth["statusCode"], 401)
+        self.assertEqual(json.loads(res_unauth["body"])["code"], "UNAUTHORIZED")
+
+        token = auth_jwt.encode_jwt("u-admin", "admin")
+        with mock.patch.object(db, "query_one", return_value={"user_id": "u-admin", "role": "admin"}):
+            res_bad_json = handler.lambda_handler(_make_event("POST", "/courses", body="{not-json", token=token), None)
+            self.assertEqual(res_bad_json["statusCode"], 400)
+            self.assertEqual(json.loads(res_bad_json["body"])["code"], "INVALID_JSON")
+
+            res_404 = handler.lambda_handler(_make_event("GET", "/no-such-route", token=token), None)
+            self.assertEqual(res_404["statusCode"], 404)
+
+    def test_url_encoded_direct_room_path_dispatches_to_chat_presign(self) -> None:
+        token = auth_jwt.encode_jwt("u1", "student")
+
+        def fake_query_one(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
+            if "FROM users" in sql:
+                return {"user_id": "u1", "role": "student"}
+            if "FROM chat_room_members" in sql:
+                assert params is not None
+                self.assertEqual(params["rid"], "D:u1:u2")
+                return {"room_id": "D:u1:u2"}
+            return None
+
+        with mock.patch.object(db, "query_one", side_effect=fake_query_one):
+            res = handler.lambda_handler(
+                _make_event(
+                    "POST",
+                    "/chat/rooms/D%3Au1%3Au2/attachments/presign",
+                    body={"kind": "image", "mime": "image/png", "size": 2048},
+                    token=token,
+                ),
+                None,
+            )
+        self.assertEqual(res["statusCode"], 200)
+        payload = json.loads(res["body"])
+        self.assertTrue(payload["s3Key"].startswith("chat/D:u1:u2/img-"))
+        self.assertIn("s3.ap-southeast-2.amazonaws.com", payload["uploadUrl"])
+
+
+class AuthRoutesTest(unittest.TestCase):
+    def test_teacher_cannot_modify_admin_by_downgrading_role(self) -> None:
+        caller = {"user_id": "u-teacher", "role": "teacher"}
+        with mock.patch.object(db, "query_one", return_value={"user_id": "u-admin", "role": "admin"}):
+            with self.assertRaises(ApiError) as ctx:
+                auth_routes.handle(
+                    "PUT",
+                    "/users/u-admin",
+                    {
+                        "role": "student",
+                        "email": "hijack@example.com",
+                        "lastName": "A",
+                        "firstName": "B",
+                        "number": "S999",
+                    },
+                    {},
+                    caller,
+                )
+        self.assertEqual(ctx.exception.status_code, 403)
+        self.assertEqual(ctx.exception.code, "USER_PERMISSION_DENIED")
+
+    def test_update_user_requires_name_and_number_for_student(self) -> None:
+        caller = {"user_id": "u-admin", "role": "admin"}
+        with mock.patch.object(db, "query_one", return_value={"user_id": "u-stu", "role": "student"}):
+            with self.assertRaises(ApiError) as ctx:
+                auth_routes.handle(
+                    "PUT",
+                    "/users/u-stu",
+                    {"role": "student", "email": "stu@example.com", "lastName": "", "firstName": "Taro", "number": "S1"},
+                    {},
+                    caller,
+                )
+        self.assertEqual(ctx.exception.status_code, 400)
+        self.assertEqual(ctx.exception.code, "INVALID_USER_INPUT")
+
+    def test_user_icon_permission_and_presign(self) -> None:
+        caller = {"user_id": "u-stu1", "role": "student"}
+        with self.assertRaises(ApiError) as ctx:
+            auth_routes.handle("POST", "/users/u-stu2/icon/presign", {"size": 100}, {}, caller)
+        self.assertEqual(ctx.exception.status_code, 403)
+
+        status, body = auth_routes.handle("POST", "/users/u-stu1/icon/presign", {"size": 100}, {}, caller)  # type: ignore[misc]
+        self.assertEqual(status, 200)
+        self.assertEqual(body["s3Key"], "icons/users/u-stu1.png")
+        self.assertIn("s3.ap-southeast-2.amazonaws.com", body["uploadUrl"])
+
+
+class SchoolClassRoutesTest(unittest.TestCase):
+    def test_update_course_rejects_invalid_years(self) -> None:
+        caller = {"user_id": "u-admin", "role": "admin"}
+        with self.assertRaises(ApiError) as ctx:
+            school_class_routes.handle("PUT", "/courses/IS", {"name": "情報科", "years": 0}, {}, caller)
+        self.assertEqual(ctx.exception.status_code, 400)
+
+    def test_update_class_duplicate_name_includes_school_class_details(self) -> None:
+        caller = {"user_id": "u-admin", "role": "admin"}
+        responses = [
+            {"class_id": "C1", "school_year": 2026, "course_id": "IS", "grade": 1, "name": "1A", "created_by": "u-admin"},
+            {"course_id": "IS", "name": "情報科", "years": 3},
+            {"class_id": "C2"},  # duplicate name match
+        ]
+        with mock.patch.object(db, "transaction", _fake_tx), mock.patch.object(db, "query_one", side_effect=responses):
+            with self.assertRaises(ApiError) as ctx:
+                school_class_routes.handle(
+                    "PUT",
+                    "/classes/C1",
+                    {"grade": 1, "name": "1B", "extraGrades": []},
+                    {},
+                    caller,
+                )
+        self.assertEqual(ctx.exception.status_code, 409)
+        self.assertEqual(ctx.exception.code, "DUPLICATE_CLASS_NAME")
+        self.assertIn("schoolClass", ctx.exception.details)
+        self.assertEqual(ctx.exception.details["schoolClass"]["name"], "1B")
+
+
+class SubjectAndTimetableRoutesTest(unittest.TestCase):
+    def test_subject_rejects_more_than_three_teachers(self) -> None:
+        caller = {"user_id": "u-admin", "role": "admin"}
+        with mock.patch.object(db, "transaction", _fake_tx), mock.patch.object(db, "query_one", return_value=None):
+            with self.assertRaises(ApiError) as ctx:
+                subject_routes.handle(
+                    "POST",
+                    "/subjects",
+                    {"id": "S1", "name": "数学", "term": "firstHalf", "grade": 1, "teacherNumbers": ["T1", "T2", "T3", "T4"]},
+                    {},
+                    caller,
+                )
+        self.assertEqual(ctx.exception.status_code, 400)
+        self.assertEqual(ctx.exception.code, "SUBJECT_ERROR")
+
+    def test_timetable_event_validation_error_code(self) -> None:
+        caller = {"user_id": "u-teacher", "role": "teacher"}
+        with self.assertRaises(ApiError) as ctx:
+            timetable_routes.handle(
+                "PUT",
+                "/timetable/events",
+                {"classId": "C1", "date": "2026-10-05", "title": "   ", "note": ""},
+                {},
+                caller,
+            )
+        self.assertEqual(ctx.exception.status_code, 400)
+        self.assertEqual(ctx.exception.code, "INVALID_TIMETABLE_EVENT")
+
+    def test_timetable_invalid_period(self) -> None:
+        caller = {"user_id": "u-teacher", "role": "teacher"}
+        with self.assertRaises(ApiError) as ctx:
+            timetable_routes.handle(
+                "PUT",
+                "/timetable/entries",
+                {"classId": "C1", "date": "2026-10-05", "period": 9, "subjectId": "NW", "subjectName": "NW"},
+                {},
+                caller,
+            )
+        self.assertEqual(ctx.exception.status_code, 400)
+        self.assertEqual(ctx.exception.code, "INVALID_TIMETABLE_PERIOD")
+
+
+class ClassRoomRoutesTest(unittest.TestCase):
+    def test_accessible_classes_grade_filter_includes_extra_grades(self) -> None:
+        caller = {"user_id": "u1", "role": "student"}
+        captured_sql: list[str] = []
+        captured_params: list[dict[str, Any]] = []
+
+        def fake_query(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
+            captured_sql.append(sql)
+            captured_params.append(params or {})
+            return []
+
+        with mock.patch.object(db, "query", side_effect=fake_query):
+            status, payload = class_room_routes.handle("GET", "/classroom/accessible-classes", {}, {"grade": "2"}, caller)  # type: ignore[misc]
+        self.assertEqual(status, 200)
+        self.assertEqual(payload, {"classes": []})
+        self.assertIn("extra_grades", captured_sql[0])
+        self.assertEqual(captured_params[0]["g"], 2)
+        self.assertEqual(captured_params[0]["g_pat"], "%,2,%")
+
+    def test_reactions_rejects_invalid_target_and_non_int_paths_return_400(self) -> None:
+        caller = {"user_id": "u1", "role": "student"}
+        with self.assertRaises(ApiError) as ctx1:
+            class_room_routes.handle(
+                "POST",
+                "/classroom/reactions/toggle",
+                {"target": "invalid", "targetId": 1, "emoji": "👍"},
+                {},
+                caller,
+            )
+        self.assertEqual(ctx1.exception.status_code, 400)
+
+        for bad_path in ("/classroom/posts/abc", "/classroom/files/not-an-int", "/classroom/post-images/xyz"):
+            with self.assertRaises(ApiError) as ctx2:
+                class_room_routes.handle("GET", bad_path, {}, {}, caller)
+            self.assertEqual(ctx2.exception.status_code, 400)
+
+    def test_noop_post_edit_does_not_update_edited_at(self) -> None:
+        caller = {"user_id": "u1", "role": "teacher"}
+        cur = {
+            "post_id": 10,
+            "class_id": "C1",
+            "author_id": "u1",
+            "author_role": "teacher",
+            "author": "佐藤",
+            "title": "連絡",
+            "body": "本文",
+            "created_at": "2026-10-01T00:00:00Z",
+            "edited_at": None,
+            "tags": "important",
+        }
+
+        def fake_query(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
+            if "FROM class_posts" in sql:
+                return [cur]
+            return []
+
+        with mock.patch.object(db, "query_one", return_value=cur), \
+             mock.patch.object(db, "query", side_effect=fake_query), \
+             mock.patch.object(db, "execute") as mock_exec:
+            status, payload = class_room_routes.handle(
+                "PUT",
+                "/classroom/posts/10",
+                {"title": "連絡", "body": "本文", "tags": ["important"]},
+                {},
+                caller,
+            )  # type: ignore[misc]
+        self.assertEqual(status, 200)
+        self.assertIsNone(payload["post"]["editedAt"])
+        mock_exec.assert_not_called()
+
+
+class ChatAndNotificationRoutesTest(unittest.TestCase):
+    def test_chat_send_checks_membership_before_s3_head(self) -> None:
+        caller = {"user_id": "outsider", "role": "student"}
+        with mock.patch.object(db, "query_one", return_value=None), \
+             mock.patch.object(s3_media, "head_object") as mock_head:
+            with self.assertRaises(ApiError) as ctx:
+                chat_routes.handle(
+                    "POST",
+                    "/chat/rooms/D:u1:u2/messages",
+                    {"body": "", "image": {"s3Key": "chat/D:u1:u2/img-1.png", "mime": "image/png"}},
+                    {},
+                    caller,
+                )
+        self.assertEqual(ctx.exception.status_code, 403)
+        mock_head.assert_not_called()
+
+    def test_chat_and_notification_non_int_ids_return_400(self) -> None:
+        caller = {"user_id": "u1", "role": "student"}
+        with self.assertRaises(ApiError) as ctx1:
+            chat_routes.handle("GET", "/chat/messages/abc/image", {}, {}, caller)
+        self.assertEqual(ctx1.exception.status_code, 400)
+
+        with self.assertRaises(ApiError) as ctx2:
+            notification_routes.handle("POST", "/notifications/abc/read", {}, {}, caller)
+        self.assertEqual(ctx2.exception.status_code, 400)
+
+    def test_notification_batch_handles_unknown_kind_without_fk_crash(self) -> None:
+        caller = {"user_id": "u1", "role": "teacher"}
+        captured: list[list[dict[str, Any]]] = []
+
+        def fake_batch(sql: str, param_sets: list[dict[str, Any]], tx_id: str | None = None):
+            captured.append(param_sets)
+
+        with mock.patch.object(db, "batch_execute", side_effect=fake_batch):
+            status, _ = notification_routes.handle(
+                "POST",
+                "/notifications/batch",
+                {
+                    "notifications": [
+                        {"userId": "u2", "kind": "chat_message", "title": "新着", "body": "hello"},
+                        {"userId": "u2", "kind": "future_kind", "title": "未知", "body": "future"},
+                    ]
+                },
+                {},
+                caller,
+            )  # type: ignore[misc]
+        self.assertEqual(status, 201)
+        self.assertEqual(captured[0][0]["event_id"], "chat_message")
+        self.assertIsNone(captured[0][1]["event_id"])
+
+
+class ApplicationAndRecordsRoutesTest(unittest.TestCase):
+    def test_approve_rechecks_classroom_slot_conflict(self) -> None:
+        caller = {"user_id": "u-teacher", "role": "teacher"}
+        app_row = {
+            "application_id": "app-2",
+            "type_id": "classroom",
+            "applicant_user_id": "u-stu",
+            "status": "pending",
+            "approved_steps": 0,
+            "required_steps": 1,
+            "route_version": 1,
+            "revision": 1,
+        }
+
+        def fake_query_one(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
+            if "FROM applications WHERE" in sql:
+                return app_row
+            if "FROM approval_route_steps" in sql:
+                return {"role_id": "teacher"}
+            if "FROM application_approvals" in sql:
+                return None
+            if "FROM classroom_requests WHERE application_id" in sql:
+                return {"classroom_id": "rm-1", "usage_date": "2026-10-10", "start_minute": 600, "end_minute": 660}
+            if "FROM application_classrooms" in sql:
+                return {"classroom_id": "rm-1"}
+            if "FROM classroom_requests c" in sql:
+                return {"?column?": 1}  # slot already booked!
+            return None
+
+        with mock.patch.object(db, "transaction", _fake_tx), \
+             mock.patch.object(db, "query_one", side_effect=fake_query_one), \
+             mock.patch.object(db, "query", return_value=[]):
+            with self.assertRaises(ApiError) as ctx:
+                application_routes.handle("POST", "/applications/app-2/approve", {}, {}, caller)
+        self.assertEqual(ctx.exception.status_code, 409)
+        self.assertIn("予約済み", ctx.exception.message)
+
+    def test_records_validation_errors_return_400_invalid_input(self) -> None:
+        staff = {"user_id": "u-teacher", "role": "teacher"}
+        student = {"user_id": "u-stu", "role": "student"}
+
+        with self.assertRaises(ApiError) as ctx_perm:
+            records_routes.handle("PUT", "/records/grades", {"score": 80}, {}, student)
+        self.assertEqual(ctx_perm.exception.status_code, 403)
+        self.assertEqual(ctx_perm.exception.code, "RECORDS_PERMISSION_DENIED")
+
+        with self.assertRaises(ApiError) as ctx_score:
+            records_routes.handle(
+                "PUT",
+                "/records/grades",
+                {"classId": "C1", "studentId": "u-stu", "subjectId": "NW", "term": "前期", "score": 120},
+                {},
+                staff,
+            )
+        self.assertEqual(ctx_score.exception.status_code, 400)
+        self.assertEqual(ctx_score.exception.code, "INVALID_INPUT")
+
+        with self.assertRaises(ApiError) as ctx_status:
+            records_routes.handle(
+                "PUT",
+                "/records/attendance",
+                {"classId": "C1", "studentId": "u-stu", "date": "2026-10-05", "subjectId": "NW", "period": 1, "status": "bogus"},
+                {},
+                staff,
+            )
+        self.assertEqual(ctx_status.exception.status_code, 400)
+        self.assertEqual(ctx_status.exception.code, "INVALID_INPUT")
+
+
+if __name__ == "__main__":
+    unittest.main()

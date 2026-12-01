@@ -170,3 +170,10 @@ def require_str(body: dict[str, Any], key: str, allow_empty: bool = False) -> st
     if not allow_empty and not val.strip():
         raise ApiError(400, "INVALID_INPUT", f"'{key}' is required")
     return val
+
+
+def parse_path_int(raw: str, name: str = "id") -> int:
+    try:
+        return int(raw)
+    except (TypeError, ValueError) as exc:
+        raise ApiError(400, "INVALID_INPUT", f"'{name}' must be an integer") from exc

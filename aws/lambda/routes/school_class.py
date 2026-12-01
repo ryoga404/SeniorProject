@@ -71,6 +71,8 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
                 raise ApiError(403, "CLASS_EDIT_PERMISSION", "学科を更新する権限がありません")
             name = str(body.get("name") or "").strip()
             years = int(body.get("years") or 0)
+            if not name or years < 1:
+                raise ApiError(400, "INVALID_INPUT", "学科の入力が不正です")
             with db.transaction() as tx:
                 if not db.query_one("SELECT course_id FROM courses WHERE course_id = :id LIMIT 1", {"id": cid}, tx_id=tx):
                     raise ApiError(404, "COURSE_NOT_FOUND", f"学科「{cid}」が見つかりません", {"courseId": cid})
@@ -229,7 +231,20 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
                         {"y": int(current["school_year"]), "c": current["course_id"], "g": grade, "n": name, "id": class_id},
                         tx_id=tx,
                     ):
-                        raise ApiError(409, "DUPLICATE_CLASS_NAME", "同じクラス名が既に存在します")
+                        raise ApiError(
+                            409,
+                            "DUPLICATE_CLASS_NAME",
+                            "同じクラス名が既に存在します",
+                            {
+                                "schoolClass": {
+                                    "id": class_id,
+                                    "year": int(current["school_year"]),
+                                    "courseId": current["course_id"],
+                                    "grade": grade,
+                                    "name": name,
+                                }
+                            },
+                        )
 
                     db.execute(
                         "UPDATE classes SET grade = :g, extra_grades = :eg, name = :n WHERE class_id = :id",

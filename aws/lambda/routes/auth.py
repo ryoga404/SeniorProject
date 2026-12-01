@@ -521,7 +521,12 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
                 raise ApiError(404, "INVALID_CREDENTIALS", "ユーザーが見つかりません")
 
             new_role = str(body.get("role") or "")
-            if not is_admin(caller["role"]) and not can_create_role(caller["role"], new_role):
+            if new_role not in ROLE_LEVEL:
+                raise ApiError(400, "INVALID_USER_INPUT", "役割が不正です")
+            if not is_admin(caller["role"]) and (
+                not can_create_role(caller["role"], existing["role"])
+                or not can_create_role(caller["role"], new_role)
+            ):
                 raise ApiError(
                     403,
                     "USER_PERMISSION_DENIED",
@@ -536,6 +541,11 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
             last_name = str(body.get("lastName") or "").strip()
             first_name = str(body.get("firstName") or "").strip()
             password = str(body.get("password") or "")
+            if not is_admin(new_role):
+                if not last_name or not first_name:
+                    raise ApiError(400, "INVALID_USER_INPUT", "氏名を入力してください")
+                if not number:
+                    raise ApiError(400, "INVALID_USER_INPUT", "学籍番号または教員番号を入力してください")
             if password and len(password) < 6:
                 raise ApiError(400, "INVALID_USER_INPUT", "パスワードは6文字以上で入力してください")
 
