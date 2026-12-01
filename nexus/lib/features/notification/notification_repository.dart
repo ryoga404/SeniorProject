@@ -2,7 +2,7 @@ import 'app_notification.dart';
 
 /// 通知の保存先。受信者（ユーザー）ごとに持つ。
 ///
-/// 通常は [SqfliteNotificationRepository]（端末内のSQLite）を使い、
+/// 通常は `ApiNotificationRepository`（AWS バックエンド）を使い、
 /// テストではメモリ上の [InMemoryNotificationRepository] を使う。
 abstract class NotificationRepository {
   /// 通知を作る（受信者ごとに1件）

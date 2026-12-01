@@ -17,14 +17,21 @@ import 'user_avatar.dart';
 class AuthSession extends ChangeNotifier {
   /// [sender] を省略すると、コードをデバッグコンソールに出すだけの開発用になる。
   /// [store] を省略すると、ログイン状態は覚えない
-  AuthSession(this.repository, {OtpSender? sender, this.store})
-    : sender = sender ?? const DebugOtpSender();
+  AuthSession(
+    this.repository, {
+    OtpSender? sender,
+    this.store,
+    this.onLogout,
+  }) : sender = sender ?? const DebugOtpSender();
 
   final AuthRepository repository;
   final OtpSender sender;
 
   /// ログイン中のユーザーIDの保存先。null なら覚えない
   final SessionStore? store;
+
+  /// ログアウトまたはセッション失効時に呼ばれるコールバック（API トークン破棄等）
+  final VoidCallback? onLogout;
 
   /// ユーザーのアイコン画像の入れ物。アイコンを表示する画面と、アイコンを変える画面で共有する
   late final UserIconCache icons = UserIconCache(repository);
@@ -63,8 +70,9 @@ class AuthSession extends ChangeNotifier {
       try {
         return (await repository.profile(id)).user;
       } on AuthException {
-        // 覚えていたユーザーがもういない
+        // 覚えていたユーザーがもういない・トークン失効
         await store.clear();
+        onLogout?.call();
         return null;
       }
     } catch (e, stack) {
@@ -133,6 +141,7 @@ class AuthSession extends ChangeNotifier {
   void logout() {
     if (_currentUser == null) return;
     _currentUser = null;
+    onLogout?.call();
     final cleared = store?.clear();
     cleared?.catchError((Object e) => debugPrint('[ログイン状態] 削除に失敗: $e'));
     notifyListeners();

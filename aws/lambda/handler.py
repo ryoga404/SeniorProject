@@ -1,0 +1,123 @@
+"""AWS Lambda entrypoint for Nexus HTTP API (API Gateway v2.0 payload)."""
+
+from __future__ import annotations
+
+import base64
+import json
+import traceback
+from typing import Any
+from urllib.parse import unquote
+
+import auth_jwt
+import db
+from errors import ApiError
+from routes import (
+    application as application_routes,
+    auth as auth_routes,
+    chat as chat_routes,
+    class_room as class_room_routes,
+    notification as notification_routes,
+    records as records_routes,
+    school_class as class_routes,
+    subject as subject_routes,
+    timetable as timetable_routes,
+)
+
+_PUBLIC_ROUTES = {
+    ("GET", "/health"),
+    ("GET", "/auth/status"),
+    ("POST", "/auth/initial-admin"),
+    ("POST", "/auth/login-destinations"),
+    ("POST", "/auth/dev-login"),
+    ("POST", "/auth/otp/issue"),
+    ("POST", "/auth/otp/discard"),
+    ("POST", "/auth/otp/verify"),
+}
+
+_ROUTERS = (
+    auth_routes.handle,
+    class_routes.handle,
+    subject_routes.handle,
+    timetable_routes.handle,
+    class_room_routes.handle,
+    notification_routes.handle,
+    chat_routes.handle,
+    application_routes.handle,
+    records_routes.handle,
+)
+
+
+def _response(status: int, payload: Any) -> dict[str, Any]:
+    return {
+        "statusCode": status,
+        "headers": {
+            "content-type": "application/json; charset=utf-8",
+            "cache-control": "no-store",
+        },
+        "body": json.dumps(payload, ensure_ascii=False),
+    }
+
+
+def _parse_body(event: dict[str, Any]) -> dict[str, Any]:
+    raw = event.get("body")
+    if not raw:
+        return {}
+    if event.get("isBase64Encoded"):
+        raw = base64.b64decode(raw).decode("utf-8")
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ApiError(400, "INVALID_JSON", "Request body must be valid JSON") from exc
+    if not isinstance(parsed, dict):
+        raise ApiError(400, "INVALID_JSON", "Request body must be a JSON object")
+    return parsed
+
+
+def _authenticate(event: dict[str, Any]) -> dict[str, Any]:
+    headers = {k.lower(): v for k, v in (event.get("headers") or {}).items()}
+    auth_header = headers.get("authorization", "")
+    if not auth_header.startswith("Bearer "):
+        raise ApiError(401, "UNAUTHORIZED", "認証が必要です")
+    token = auth_header[7:].strip()
+    claims = auth_jwt.decode_jwt(token)
+    uid = claims["sub"]
+    # Verify latest role from DB (never trust stale role claim alone)
+    row = db.query_one("SELECT user_id, role FROM users WHERE user_id = :uid LIMIT 1", {"uid": uid})
+    if not row:
+        raise ApiError(401, "INVALID_CREDENTIALS", "ユーザーが存在しません")
+    return {"user_id": row["user_id"], "role": row["role"]}
+
+
+def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
+    http_ctx = (event.get("requestContext") or {}).get("http") or {}
+    method = str(http_ctx.get("method") or event.get("httpMethod") or "GET").upper()
+    raw_path = str(event.get("rawPath") or event.get("path") or "/")
+    path = unquote(raw_path).rstrip("/") or "/"
+    query = {k: str(v) for k, v in (event.get("queryStringParameters") or {}).items()}
+
+    if method == "OPTIONS":
+        return _response(204, {})
+
+    try:
+        if method == "GET" and path == "/health":
+            db.query_one("SELECT 1 AS ok")
+            return _response(200, {"ok": True})
+
+        caller: dict[str, Any] | None = None
+        if (method, path) not in _PUBLIC_ROUTES:
+            caller = _authenticate(event)
+
+        body = _parse_body(event) if method in ("POST", "PUT", "PATCH") else {}
+
+        for router in _ROUTERS:
+            res = router(method, path, body, query, caller)
+            if res is not None:
+                status, payload = res
+                return _response(status, payload)
+
+        raise ApiError(404, "NOT_FOUND", f"Route not found: {method} {path}")
+    except ApiError as err:
+        return _response(err.status_code, err.to_dict())
+    except Exception as exc:
+        traceback.print_exc()
+        return _response(500, {"code": "INTERNAL_ERROR", "message": str(exc)})

@@ -446,7 +446,7 @@ String newUserId() {
 
 /// ユーザーの保存先と認証。
 ///
-/// 通常は [SqfliteAuthRepository]（端末内のSQLite）を使い、
+/// 通常は `ApiAuthRepository`（AWS バックエンド）を使い、
 /// テストではメモリ上の [InMemoryAuthRepository] を使う。
 ///
 /// ログインは「メールアドレス + 認証コード」。パスワードはログインには使わず、

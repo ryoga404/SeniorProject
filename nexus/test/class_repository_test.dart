@@ -1,13 +1,8 @@
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nexus/database/app_database.dart';
 import 'package:nexus/features/auth/user.dart';
 import 'package:nexus/features/school_class/class_repository.dart';
 import 'package:nexus/features/school_class/course.dart';
 import 'package:nexus/features/school_class/school_class.dart';
-import 'package:nexus/features/school_class/sqflite_class_repository.dart';
-import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 const infoSystem = Course(id: 'IS', name: '情報システム科', years: 3);
 const infoProcessing = Course(id: 'IP', name: '情報処理科', years: 2);
@@ -20,7 +15,7 @@ const is1a = SchoolClass(
   name: '1年A組',
 );
 
-/// メモリ版とSQLite版が同じ規則で動くことを、同じテストで確かめる
+/// クラスリポジトリの規則を確かめる
 void classRepositoryContract(
   String label,
   Future<ClassRepository> Function() open,
@@ -232,82 +227,8 @@ void classRepositoryContract(
 }
 
 void main() {
-  setUpAll(sqfliteFfiInit);
-
   classRepositoryContract(
     'InMemoryClassRepository',
     () async => InMemoryClassRepository(),
   );
-
-  group('SqfliteClassRepository', () {
-    final opened = <Database>[];
-
-    Future<Database> openMemory() async {
-      final db = await AppDatabase.open(
-        path: inMemoryDatabasePath,
-        factory: databaseFactoryFfi,
-      );
-      opened.add(db);
-      return db;
-    }
-
-    tearDown(() async {
-      for (final db in opened) {
-        await db.close();
-      }
-      opened.clear();
-    });
-
-    classRepositoryContract(
-      'クラスの規則',
-      () async => SqfliteClassRepository(await openMemory()),
-    );
-
-    test('学科とクラスのテーブルが作られる', () async {
-      final db = await openMemory();
-
-      final rows = await db.rawQuery(
-        "SELECT name FROM sqlite_master WHERE type = 'table' "
-        "AND name IN ('courses', 'classes')",
-      );
-      expect({for (final row in rows) row['name']}, {'courses', 'classes'});
-    });
-
-    test('外部キー制約が有効で、存在しない学科のクラスは直接でも登録できない', () async {
-      final db = await openMemory();
-
-      await expectLater(
-        db.insert('classes', {
-          'class_id': 'X',
-          'school_year': 2026,
-          'course_id': 'NONE',
-          'grade': 1,
-          'name': '1年A組',
-        }),
-        throwsA(isA<DatabaseException>()),
-      );
-    });
-
-    test('データベースを開き直しても、登録した内容が残っている', () async {
-      final dir = Directory.systemTemp.createTempSync('nexus_db_test');
-      addTearDown(() => dir.deleteSync(recursive: true));
-      final path = '${dir.path}/test.db';
-
-      var db = await AppDatabase.open(
-        path: path,
-        factory: databaseFactoryFfi,
-      );
-      final first = SqfliteClassRepository(db);
-      await first.addCourse(infoSystem);
-      await first.create(is1a);
-      await db.close();
-
-      db = await AppDatabase.open(path: path, factory: databaseFactoryFfi);
-      addTearDown(db.close);
-      final second = SqfliteClassRepository(db);
-
-      expect(await second.courses(), [infoSystem]);
-      expect(await second.findById('IS1A-2026'), is1a);
-    });
-  });
 }

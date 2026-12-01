@@ -1,0 +1,183 @@
+"""Timetable routes (TimetableRepository)."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import db
+from errors import ApiError
+from routes.common import is_staff
+
+MAX_PERIOD = 8
+
+
+def _entry_json(row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "classId": row["class_id"],
+        "date": row["date"],
+        "period": int(row["period"]),
+        "subjectId": row["subject_id"],
+        "subjectName": row["subject_name"],
+        "teacher": row.get("teacher") or "",
+        "room": row.get("room") or "",
+        "notice": row.get("notice") or "",
+        "isExam": bool(row.get("is_exam")),
+    }
+
+
+def _event_json(row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "classId": row["class_id"],
+        "date": row["date"],
+        "title": row["title"],
+        "note": row.get("note") or "",
+    }
+
+
+def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], caller: dict[str, Any] | None) -> tuple[int, Any] | None:
+    if path == "/timetable/entries":
+        if method == "GET":
+            clauses: list[str] = []
+            params: dict[str, Any] = {}
+            if query.get("classId"):
+                clauses.append("class_id = :cid")
+                params["cid"] = query["classId"]
+            if query.get("from"):
+                clauses.append("date >= :from_d")
+                params["from_d"] = query["from"]
+            if query.get("to"):
+                clauses.append("date <= :to_d")
+                params["to_d"] = query["to"]
+            if query.get("date"):
+                clauses.append("date = :exact_d")
+                params["exact_d"] = query["date"]
+            if query.get("period"):
+                clauses.append("period = :period")
+                params["period"] = int(query["period"])
+            where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+            rows = db.query(
+                f"SELECT * FROM timetable_entries {where} ORDER BY class_id ASC, date ASC, period ASC",
+                params,
+            )
+            return 200, {"entries": [_entry_json(r) for r in rows]}
+
+        assert caller is not None
+        if not is_staff(caller["role"]):
+            raise ApiError(403, "FORBIDDEN", "時間割を編集する権限がありません")
+
+        if method == "PUT":
+            period = int(body.get("period") or 0)
+            if period < 1 or period > MAX_PERIOD:
+                raise ApiError(400, "INVALID_TIMETABLE_PERIOD", f"時限が不正です: {period}", {"period": period})
+            class_id = str(body.get("classId") or "").strip()
+            date = str(body.get("date") or "").strip()
+            subject_id = str(body.get("subjectId") or "").strip()
+            subject_name = str(body.get("subjectName") or "").strip()
+            teacher = str(body.get("teacher") or "")
+            room = str(body.get("room") or "")
+            notice = str(body.get("notice") or "")
+            is_exam = bool(body.get("isExam", False))
+
+            with db.transaction() as tx:
+                if not db.query_one("SELECT subject_id FROM subjects WHERE subject_id = :sid LIMIT 1", {"sid": subject_id}, tx_id=tx):
+                    raise ApiError(404, "TIMETABLE_SUBJECT_NOT_FOUND", f"科目「{subject_id}」が見つかりません", {"subjectId": subject_id})
+                if not db.query_one("SELECT class_id FROM classes WHERE class_id = :cid LIMIT 1", {"cid": class_id}, tx_id=tx):
+                    raise ApiError(404, "TIMETABLE_CLASS_NOT_FOUND", f"クラス「{class_id}」が見つかりません", {"classId": class_id})
+                db.execute(
+                    """
+                    INSERT INTO timetable_entries (
+                      class_id, date, period, subject_id, subject_name, teacher, room, notice, is_exam
+                    ) VALUES (
+                      :cid, :d, :p, :sid, :sname, :teacher, :room, :notice, :exam
+                    )
+                    ON CONFLICT (class_id, date, period) DO UPDATE SET
+                      subject_id = EXCLUDED.subject_id,
+                      subject_name = EXCLUDED.subject_name,
+                      teacher = EXCLUDED.teacher,
+                      room = EXCLUDED.room,
+                      notice = EXCLUDED.notice,
+                      is_exam = EXCLUDED.is_exam
+                    """,
+                    {
+                        "cid": class_id,
+                        "d": date,
+                        "p": period,
+                        "sid": subject_id,
+                        "sname": subject_name,
+                        "teacher": teacher,
+                        "room": room,
+                        "notice": notice,
+                        "exam": is_exam,
+                    },
+                    tx_id=tx,
+                )
+            return 200, {"ok": True}
+
+        if method == "DELETE":
+            class_id = query.get("classId") or ""
+            date = query.get("date") or ""
+            period = int(query.get("period") or 0)
+            deleted = db.execute(
+                "DELETE FROM timetable_entries WHERE class_id = :cid AND date = :d AND period = :p",
+                {"cid": class_id, "d": date, "p": period},
+            )
+            if deleted == 0:
+                raise ApiError(404, "TIMETABLE_ENTRY_NOT_FOUND", "時間割が見つかりません", {"date": date, "period": period})
+            return 200, {"ok": True}
+
+    if path == "/timetable/events":
+        if method == "GET":
+            clauses = []
+            params = {}
+            if query.get("classId"):
+                clauses.append("class_id = :cid")
+                params["cid"] = query["classId"]
+            if query.get("from"):
+                clauses.append("date >= :from_d")
+                params["from_d"] = query["from"]
+            if query.get("to"):
+                clauses.append("date <= :to_d")
+                params["to_d"] = query["to"]
+            where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+            rows = db.query(f"SELECT * FROM timetable_events {where} ORDER BY class_id ASC, date ASC", params)
+            return 200, {"events": [_event_json(r) for r in rows]}
+
+        assert caller is not None
+        if not is_staff(caller["role"]):
+            raise ApiError(403, "FORBIDDEN", "行事を編集する権限がありません")
+
+        if method == "PUT":
+            class_id = str(body.get("classId") or "").strip()
+            date = str(body.get("date") or "").strip()
+            title = str(body.get("title") or "").strip()
+            note = str(body.get("note") or "").strip()
+            if not title:
+                raise ApiError(400, "INVALID_INPUT", "行事名を入力してください")
+            with db.transaction() as tx:
+                if not db.query_one("SELECT class_id FROM classes WHERE class_id = :cid LIMIT 1", {"cid": class_id}, tx_id=tx):
+                    raise ApiError(404, "TIMETABLE_CLASS_NOT_FOUND", f"クラス「{class_id}」が見つかりません", {"classId": class_id})
+                db.execute(
+                    """
+                    INSERT INTO timetable_events (class_id, date, title, note)
+                    VALUES (:cid, :d, :t, :n)
+                    ON CONFLICT (class_id, date) DO UPDATE SET
+                      title = EXCLUDED.title,
+                      note = EXCLUDED.note
+                    """,
+                    {"cid": class_id, "d": date, "t": title, "n": note},
+                    tx_id=tx,
+                )
+            return 200, {"ok": True}
+
+        if method == "DELETE":
+            class_id = query.get("classId") or ""
+            date = query.get("date") or ""
+            deleted = db.execute(
+                "DELETE FROM timetable_events WHERE class_id = :cid AND date = :d",
+                {"cid": class_id, "d": date},
+            )
+            if deleted == 0:
+                raise ApiError(404, "TIMETABLE_EVENT_NOT_FOUND", "行事が見つかりません", {"date": date})
+            return 200, {"ok": True}
+
+    return None

@@ -1,12 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nexus/database/app_database.dart';
 import 'package:nexus/features/auth/auth_repository.dart';
-import 'package:nexus/features/auth/sqflite_auth_repository.dart';
 import 'package:nexus/features/auth/user.dart';
 import 'package:nexus/features/auth/user_edit_screen.dart';
 import 'package:nexus/features/auth/user_list_screen.dart';
-import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 NewUser _student({
   String email = 'student@example.com',
@@ -51,8 +48,6 @@ NewUser _teacher({
     );
 
 void main() {
-  setUpAll(sqfliteFfiInit);
-
   group('updateUser リポジトリ契約テスト', () {
     void testUpdateUser(String label, Future<AuthRepository> Function() openRepo) {
       group(label, () {
@@ -239,25 +234,6 @@ void main() {
     }
 
     testUpdateUser('InMemoryAuthRepository', () async => InMemoryAuthRepository());
-
-    group('SqfliteAuthRepository', () {
-      final opened = <Database>[];
-      tearDown(() async {
-        for (final db in opened) {
-          if (db.isOpen) await db.close();
-        }
-        opened.clear();
-      });
-
-      testUpdateUser('SQLite', () async {
-        final db = await AppDatabase.open(
-          path: inMemoryDatabasePath,
-          factory: databaseFactoryFfi,
-        );
-        opened.add(db);
-        return SqfliteAuthRepository(db);
-      });
-    });
   });
 
   group('UserEditScreen & UserListScreen 画面連携テスト', () {

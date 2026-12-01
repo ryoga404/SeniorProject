@@ -3,7 +3,6 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nexus/database/app_database.dart';
 import 'package:nexus/features/auth/auth_repository.dart';
 import 'package:nexus/features/auth/user.dart';
 import 'package:nexus/features/auth/user_avatar.dart';
@@ -14,9 +13,7 @@ import 'package:nexus/features/chat/chat_group_avatar.dart';
 import 'package:nexus/features/chat/chat_group_dialog.dart';
 import 'package:nexus/features/chat/chat_repository.dart';
 import 'package:nexus/features/chat/chat_screen.dart';
-import 'package:nexus/features/chat/sqflite_chat_repository.dart';
 import 'package:nexus/features/notification/notification_repository.dart';
-import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 /// 1×1 ピクセルの PNG
 final Uint8List _png = base64Decode(
@@ -83,28 +80,8 @@ NewUser _teacherInput(String email, String number) => NewUser(
 );
 
 void main() {
-  setUpAll(sqfliteFfiInit);
-
-  // メモリ上の実装と、SQLiteの実装が、グループについて同じ振る舞いをすることを確かめる
   final factories = <String, Future<ChatRepository> Function()>{
     'InMemoryChatRepository': () async => InMemoryChatRepository(),
-    'SqfliteChatRepository': () async {
-      final db = await AppDatabase.open(
-        path: inMemoryDatabasePath,
-        factory: databaseFactoryFfi,
-      );
-      addTearDown(db.close);
-      for (final id in ['u1', 'u2', 'u3', 'u4']) {
-        await db.insert('users', {
-          'user_id': id,
-          'email': '$id@example.com',
-          'password_hash': 'hash',
-          'role': 'student',
-          'created_at': DateTime(2026).toIso8601String(),
-        });
-      }
-      return SqfliteChatRepository(db);
-    },
   };
 
   for (final entry in factories.entries) {

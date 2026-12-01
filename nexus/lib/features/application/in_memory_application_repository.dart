@@ -6,7 +6,7 @@ import 'application_repository.dart';
 /// 多段承認に対応する。承認ルートは種別ごとに持ち、提出した時点のルートを申請ごとに固定する。
 /// 審査者のロールはこの保存先では分からないので、承認できる人の絞り込みは
 /// 申請の [StudentApplication.nextStepRoleIds]（画面側で判定）に任せる。
-/// 管理者だけがルートを変えられる、という検査もできない（SQLite 版で行う）。
+/// 管理者だけがルートを変えられる、という検査もできない（AWS API 版で行う）。
 class InMemoryApplicationRepository implements ApplicationRepository {
   final List<StudentApplication> _items = [];
   final List<ApplicationClassroom> _classrooms = [];

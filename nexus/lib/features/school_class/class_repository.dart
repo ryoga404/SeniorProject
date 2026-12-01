@@ -98,7 +98,7 @@ bool canManageClass(
 
 /// クラス・学科の保存先。
 ///
-/// 通常は [SqfliteClassRepository]（端末内のSQLite）を使い、
+/// 通常は `ApiClassRepository`（AWS バックエンド）を使い、
 /// テストではメモリ上の [InMemoryClassRepository] を使う。
 /// どちらも同じ規則で動く:
 /// 作成時は 学科が存在する → 学年が範囲内 → クラスIDが未使用 →
@@ -145,7 +145,7 @@ abstract class ClassRepository {
   /// - クラスが無ければ [ClassNotFoundException]
   /// - [canManageClass] でなければ [ClassEditPermissionException]
   /// - 時間割・連絡事項・ファイル・出席・成績があれば [ClassInUseException]
-  ///   （これを確かめられるのは [SqfliteClassRepository] だけ。メモリ上の実装は他のデータを知らない）
+  ///   （これを確かめられるのは `ApiClassRepository` 側。メモリ上の実装は他のデータを知らない）
   Future<void> delete(
     String id, {
     String? actorId,

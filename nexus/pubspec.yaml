@@ -32,12 +32,6 @@ dependencies:
     sdk: flutter
   crypto: ^3.0.3
   shared_preferences: ^2.5.3
-  sqflite: ^2.4.0
-  # Linux / Windows では sqflite が標準では動かないため、FFI 版を使う
-  sqflite_common_ffi: ^2.3.3
-  # Web（ブラウザ）では sqlite3 の WebAssembly 版を使う。初回は `dart run sqflite_common_ffi_web:setup` が必要
-  sqflite_common_ffi_web: ^1.1.1
-  path: ^1.9.0
   # クラスルームでローカルファイルを選んでアップロード・保存する
   file_picker: ^10.3.0
   # 認証コードのメールを、アプリから SMTP（Gmail）へ直接送る

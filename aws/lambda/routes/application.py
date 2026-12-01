@@ -1,0 +1,603 @@
+"""Student Application & multi-step approval routes (ApplicationRepository)."""
+
+from __future__ import annotations
+
+import time
+from typing import Any
+
+import auth_jwt
+import db
+from errors import ApiError
+from routes.common import ROLE_LEVEL, is_admin, is_student
+
+_DETAIL_SPECS: dict[str, tuple[str, dict[str, str], dict[str, Any]]] = {
+    "absence": (
+        "attendance_notices",
+        {"absenceDate": "target_date", "reason": "reason_detail"},
+        {"notice_kind": "absence"},
+    ),
+    "late": (
+        "attendance_notices",
+        {"lateDate": "target_date", "lateArrival": "notice_time", "reason": "reason_detail"},
+        {"notice_kind": "late"},
+    ),
+    "early_leave": (
+        "attendance_notices",
+        {"earlyLeaveDate": "target_date", "earlyLeaveTime": "notice_time", "reason": "reason_detail"},
+        {"notice_kind": "early_leave"},
+    ),
+    "classroom": (
+        "classroom_requests",
+        {"classroomId": "classroom_id", "usageDate": "usage_date", "purpose": "activity"},
+        {},
+    ),
+    "certificate": (
+        "certificate_requests",
+        {"jobNumber": "job_number", "companyName": "company_name", "requiredDocuments": "notes"},
+        {},
+    ),
+    "commuting_pass": (
+        "student_discount_requests",
+        {
+            "ticketType": "ticket_type",
+            "route": "route",
+            "periodStart": "period_start",
+            "periodEnd": "period_end",
+            "ticketCount": "ticket_count",
+            "purpose": "purpose",
+        },
+        {},
+    ),
+    "company_event": (
+        "company_event_requests",
+        {
+            "jobNumber": "job_number",
+            "companyName": "company_name",
+            "desiredJob": "desired_job",
+            "purpose": "desired_content",
+            "implementationDate": "event_date",
+            "documents": "documents",
+            "notes": "notes",
+        },
+        {},
+    ),
+    "bicycle": ("bicycle_registrations", {}, {}),
+    "name_tag": ("name_tag_reissue_requests", {}, {}),
+}
+
+_DETAIL_TABLES = (
+    "attendance_notices",
+    "classroom_requests",
+    "certificate_requests",
+    "student_discount_requests",
+    "company_event_requests",
+    "bicycle_registrations",
+    "name_tag_reissue_requests",
+    "application_extra_fields",
+)
+
+
+def _minute(payload: dict[str, str], minute_key: str, hour_key: str) -> int | None:
+    raw_min = payload.get(minute_key)
+    if raw_min is not None and str(raw_min).strip().lstrip("-").isdigit():
+        return int(raw_min)
+    raw_hr = payload.get(hour_key)
+    if raw_hr is not None and str(raw_hr).strip().lstrip("-").isdigit():
+        return int(raw_hr) * 60
+    return None
+
+
+def _write_details(tx_id: str, app_id: str, app_type: str, payload: dict[str, str]) -> None:
+    for tbl in _DETAIL_TABLES:
+        db.execute(f"DELETE FROM {tbl} WHERE application_id = :id", {"id": app_id}, tx_id=tx_id)
+
+    used: set[str] = set()
+    spec = _DETAIL_SPECS.get(app_type)
+    if spec is not None:
+        table, columns, fixed = spec
+        row: dict[str, Any] = {"application_id": app_id, **fixed}
+        for key, col in columns.items():
+            if key in payload and payload[key] is not None:
+                row[col] = payload[key]
+                used.add(key)
+        if app_type == "classroom":
+            start = _minute(payload, "startMinute", "startHour")
+            end = _minute(payload, "endMinute", "endHour")
+            if start is not None:
+                row["start_minute"] = start
+            if end is not None:
+                row["end_minute"] = end
+            used.update({"startMinute", "endMinute"})
+
+        cols = list(row.keys())
+        col_sql = ", ".join(cols)
+        val_sql = ", ".join(f":{c}" for c in cols)
+        db.execute(f"INSERT INTO {table} ({col_sql}) VALUES ({val_sql})", row, tx_id=tx_id)
+
+    for k, v in payload.items():
+        if k in used:
+            continue
+        db.execute(
+            """
+            INSERT INTO application_extra_fields (application_id, field_key, field_value)
+            VALUES (:id, :k, :v)
+            """,
+            {"id": app_id, "k": k, "v": str(v)},
+            tx_id=tx_id,
+        )
+
+
+def _read_details(app_id: str, app_type: str, tx_id: str | None = None) -> dict[str, str]:
+    payload: dict[str, str] = {}
+    extras = db.query(
+        "SELECT field_key, field_value FROM application_extra_fields WHERE application_id = :id ORDER BY sort_order ASC",
+        {"id": app_id},
+        tx_id=tx_id,
+    )
+    for r in extras:
+        payload[r["field_key"]] = r["field_value"]
+
+    spec = _DETAIL_SPECS.get(app_type)
+    if not spec:
+        return payload
+    table, columns, _ = spec
+    row = db.query_one(f"SELECT * FROM {table} WHERE application_id = :id LIMIT 1", {"id": app_id}, tx_id=tx_id)
+    if not row:
+        return payload
+    for key, col in columns.items():
+        val = row.get(col)
+        if val is not None:
+            payload[key] = str(val)
+    if app_type == "classroom":
+        if row.get("start_minute") is not None:
+            payload["startMinute"] = str(row["start_minute"])
+        if row.get("end_minute") is not None:
+            payload["endMinute"] = str(row["end_minute"])
+    return payload
+
+
+def _hydrate_application(row: dict[str, Any], tx_id: str | None = None) -> dict[str, Any]:
+    app_id = row["application_id"]
+    app_type = row["type_id"]
+    revision = int(row["revision"])
+    status = row["status"]
+    approved_steps = int(row["approved_steps"])
+
+    payload = _read_details(app_id, app_type, tx_id=tx_id)
+    review = db.query_one(
+        """
+        SELECT actor_user_id, recorded_at, comment
+        FROM application_history
+        WHERE application_id = :id AND revision = :rev AND action IN ('approve', 'reject')
+        ORDER BY history_id DESC LIMIT 1
+        """,
+        {"id": app_id, "rev": revision},
+        tx_id=tx_id,
+    )
+
+    next_roles: list[str] | None = None
+    if status == "pending":
+        role_rows = db.query(
+            """
+            SELECT role_id FROM approval_route_steps
+            WHERE type_id = :t AND route_version = :v AND step = :s
+            """,
+            {"t": app_type, "v": int(row["route_version"]), "s": approved_steps + 1},
+            tx_id=tx_id,
+        )
+        next_roles = [r["role_id"] for r in role_rows]
+
+    approvals = db.query(
+        "SELECT approver_user_id FROM application_approvals WHERE application_id = :id ORDER BY step ASC",
+        {"id": app_id},
+        tx_id=tx_id,
+    )
+
+    return {
+        "id": app_id,
+        "applicantUserId": row["applicant_user_id"],
+        "type": app_type,
+        "payload": payload,
+        "status": status,
+        "submittedAt": row.get("submitted_at") or row["created_at"],
+        "updatedAt": row["updated_at"],
+        "reviewerUserId": review["actor_user_id"] if review else None,
+        "reviewedAt": review["recorded_at"] if review else None,
+        "rejectionReason": (review.get("comment") or "") if (status == "rejected" and review) else "",
+        "approvedSteps": approved_steps,
+        "requiredSteps": int(row["required_steps"]),
+        "revision": revision,
+        "nextStepRoleIds": next_roles,
+        "approverUserIds": [a["approver_user_id"] for a in approvals],
+    }
+
+
+def _ensure_classroom_slot(tx_id: str, payload: dict[str, str], app_id: str) -> None:
+    classroom_id = payload.get("classroomId")
+    if classroom_id is None:
+        return
+    usage_date = payload.get("usageDate")
+    start = _minute(payload, "startMinute", "startHour")
+    end = _minute(payload, "endMinute", "endHour")
+    if not usage_date or start is None or end is None or end <= start:
+        raise ApiError(400, "APPLICATION_PERMISSION", "教室使用日時と時間帯を正しく入力してください")
+    room = db.query_one(
+        "SELECT classroom_id FROM application_classrooms WHERE classroom_id = :cid AND enabled = TRUE LIMIT 1",
+        {"cid": classroom_id},
+        tx_id=tx_id,
+    )
+    if not room:
+        raise ApiError(400, "APPLICATION_PERMISSION", "利用できる教室を選択してください")
+    conflict = db.query_one(
+        """
+        SELECT 1 FROM classroom_requests c
+        JOIN applications a ON a.application_id = c.application_id
+        WHERE a.type_id = 'classroom' AND a.status = 'approved'
+          AND a.application_id <> :aid AND c.classroom_id = :cid AND c.usage_date = :ud
+          AND c.start_minute < :end_m AND c.end_minute > :start_m
+        LIMIT 1
+        """,
+        {"aid": app_id, "cid": classroom_id, "ud": usage_date, "end_m": end, "start_m": start},
+        tx_id=tx_id,
+    )
+    if conflict:
+        raise ApiError(409, "APPLICATION_PERMISSION", "指定した教室の時間帯は予約済みです")
+
+
+def _can_edit(status: str) -> bool:
+    return status in ("draft", "pending", "rejected")
+
+
+def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], caller: dict[str, Any] | None) -> tuple[int, Any] | None:
+    if not path.startswith("/applications"):
+        return None
+    assert caller is not None
+
+    # Classrooms master
+    if path == "/applications/classrooms":
+        if method == "GET":
+            enabled_only = query.get("enabledOnly", "true").lower() != "false"
+            where = "WHERE enabled = TRUE" if enabled_only else ""
+            rows = db.query(f"SELECT classroom_id, name, enabled FROM application_classrooms {where} ORDER BY name ASC")
+            return 200, {
+                "classrooms": [
+                    {"id": r["classroom_id"], "name": r["name"], "enabled": bool(r["enabled"])}
+                    for r in rows
+                ]
+            }
+        if method == "POST":
+            if is_student(caller["role"]):
+                raise ApiError(403, "APPLICATION_PERMISSION", "教師以上の権限が必要です")
+            name = str(body.get("name") or "").strip()
+            if not name:
+                raise ApiError(400, "APPLICATION_PERMISSION", "教室名を入力してください")
+            cid = f"classroom-{int(time.time() * 1_000_000)}"
+            try:
+                db.execute(
+                    """
+                    INSERT INTO application_classrooms (classroom_id, name, enabled, created_at, created_by)
+                    VALUES (:id, :name, TRUE, CAST(:now AS TIMESTAMPTZ), :cb)
+                    """,
+                    {"id": cid, "name": name, "now": auth_jwt.now_iso(), "cb": caller["user_id"]},
+                )
+            except Exception as exc:
+                if db.is_unique_violation(exc):
+                    raise ApiError(409, "APPLICATION_PERMISSION", f"教室「{name}」は既に登録されています") from exc
+                raise
+            return 201, {"classroom": {"id": cid, "name": name, "enabled": True}}
+
+    if path.startswith("/applications/classrooms/") and method == "DELETE":
+        if is_student(caller["role"]):
+            raise ApiError(403, "APPLICATION_PERMISSION", "教師以上の権限が必要です")
+        cid = path.split("/", 3)[3]
+        updated = db.execute("UPDATE application_classrooms SET enabled = FALSE WHERE classroom_id = :id", {"id": cid})
+        if updated == 0:
+            raise ApiError(404, "APPLICATION_PERMISSION", "教室が見つかりません")
+        return 200, {"ok": True}
+
+    # Approval routes
+    if path.startswith("/applications/routes/"):
+        type_id = path.split("/", 3)[3]
+        if method == "GET":
+            t_row = db.query_one(
+                "SELECT current_route_version FROM application_types WHERE type_id = :tid LIMIT 1",
+                {"tid": type_id},
+            )
+            if not t_row:
+                raise ApiError(404, "APPLICATION_PERMISSION", "申請種別が見つかりません")
+            version = int(t_row["current_route_version"])
+            step_rows = db.query(
+                """
+                SELECT step, role_id FROM approval_route_steps
+                WHERE type_id = :tid AND route_version = :v
+                ORDER BY step ASC, role_id ASC
+                """,
+                {"tid": type_id, "v": version},
+            )
+            by_step: dict[int, list[str]] = {}
+            for r in step_rows:
+                by_step.setdefault(int(r["step"]), []).append(r["role_id"])
+            steps = [{"step": s, "roleIds": by_step[s]} for s in sorted(by_step.keys())]
+            return 200, {"route": {"typeId": type_id, "version": version, "steps": steps}}
+
+        if method == "PUT":
+            if not is_admin(caller["role"]):
+                raise ApiError(403, "APPLICATION_PERMISSION", "承認ルートを変更できるのは管理者だけです")
+            step_roles: list[list[str]] = body.get("stepRoles") or []
+            if not step_roles or any(not sr for sr in step_roles):
+                raise ApiError(400, "APPLICATION_PERMISSION", "各承認次数に1つ以上のロールを設定してください")
+            for sr in step_roles:
+                for rid in sr:
+                    if rid not in ROLE_LEVEL or rid == "student":
+                        raise ApiError(400, "APPLICATION_PERMISSION", f"無効な承認ロールです: {rid}")
+            today = auth_jwt.now_iso()[:10]
+            with db.transaction() as tx:
+                if not db.query_one("SELECT type_id FROM application_types WHERE type_id = :tid LIMIT 1", {"tid": type_id}, tx_id=tx):
+                    raise ApiError(404, "APPLICATION_PERMISSION", "申請種別が見つかりません")
+                latest = db.query_one(
+                    "SELECT COALESCE(MAX(route_version), 0) AS ver FROM approval_route_versions WHERE type_id = :tid",
+                    {"tid": type_id},
+                    tx_id=tx,
+                )
+                version = int((latest or {}).get("ver") or 0) + 1
+                db.execute(
+                    """
+                    INSERT INTO approval_route_versions (type_id, route_version, required_steps, effective_from)
+                    VALUES (:tid, :v, :steps, :eff)
+                    """,
+                    {"tid": type_id, "v": version, "steps": len(step_roles), "eff": today},
+                    tx_id=tx,
+                )
+                for idx, roles in enumerate(step_roles, start=1):
+                    for rid in sorted(set(roles)):
+                        db.execute(
+                            """
+                            INSERT INTO approval_route_steps (type_id, route_version, step, role_id, scope)
+                            VALUES (:tid, :v, :step, :rid, 'ALL')
+                            """,
+                            {"tid": type_id, "v": version, "step": idx, "rid": rid},
+                            tx_id=tx,
+                        )
+                db.execute(
+                    "UPDATE application_types SET current_route_version = :v WHERE type_id = :tid",
+                    {"v": version, "tid": type_id},
+                    tx_id=tx,
+                )
+            return 200, {"ok": True}
+
+    # Applications list / submit
+    if path == "/applications":
+        if method == "GET":
+            clauses = ["status <> 'withdrawn'"]
+            params: dict[str, Any] = {}
+            applicant_filter = query.get("applicantUserId")
+            if is_student(caller["role"]):
+                applicant_filter = caller["user_id"]
+            if applicant_filter:
+                clauses.append("applicant_user_id = :uid")
+                params["uid"] = applicant_filter
+            if query.get("pendingOnly", "false").lower() == "true":
+                clauses.append("status = 'pending'")
+            rows = db.query(
+                f"SELECT * FROM applications WHERE {' AND '.join(clauses)} ORDER BY updated_at DESC",
+                params,
+            )
+            return 200, {"applications": [_hydrate_application(r) for r in rows]}
+
+        if method == "POST":
+            applicant_id = caller["user_id"]
+            raw_type = str(body.get("type") or "other")
+            raw_payload = body.get("payload") or {}
+            payload = {str(k): str(v) for k, v in raw_payload.items()}
+            app_id = body.get("applicationId") or f"application-{int(time.time() * 1_000_000)}"
+            now_ts = auth_jwt.now_iso()
+
+            with db.transaction() as tx:
+                t_exists = db.query_one("SELECT type_id FROM application_types WHERE type_id = :t LIMIT 1", {"t": raw_type}, tx_id=tx)
+                type_id = raw_type if t_exists else "other"
+
+                existing = db.query_one("SELECT * FROM applications WHERE application_id = :id LIMIT 1", {"id": app_id}, tx_id=tx)
+                route_row = db.query_one(
+                    """
+                    SELECT t.current_route_version AS ver, COALESCE(v.required_steps, 1) AS req
+                    FROM application_types t
+                    LEFT JOIN approval_route_versions v
+                      ON v.type_id = t.type_id AND v.route_version = t.current_route_version
+                    WHERE t.type_id = :t
+                    """,
+                    {"t": type_id},
+                    tx_id=tx,
+                )
+                route_ver = int(route_row["ver"]) if route_row else 1
+                req_steps = int(route_row["req"]) if route_row else 1
+
+                if not existing:
+                    _ensure_classroom_slot(tx, payload, app_id)
+                    cls_row = db.query_one(
+                        "SELECT class_id FROM class_members WHERE user_id = :uid ORDER BY added_at ASC LIMIT 1",
+                        {"uid": applicant_id},
+                        tx_id=tx,
+                    )
+                    db.execute(
+                        """
+                        INSERT INTO applications (
+                          application_id, type_id, applicant_user_id, class_id, status,
+                          approved_steps, required_steps, route_version, revision,
+                          created_at, submitted_at, updated_at
+                        ) VALUES (
+                          :id, :tid, :uid, :cid, 'pending',
+                          0, :req, :rver, 1,
+                          CAST(:now AS TIMESTAMPTZ), CAST(:now AS TIMESTAMPTZ), CAST(:now AS TIMESTAMPTZ)
+                        )
+                        """,
+                        {
+                            "id": app_id,
+                            "tid": type_id,
+                            "uid": applicant_id,
+                            "cid": cls_row["class_id"] if cls_row else None,
+                            "req": req_steps,
+                            "rver": route_ver,
+                            "now": now_ts,
+                        },
+                        tx_id=tx,
+                    )
+                    _write_details(tx, app_id, type_id, payload)
+                    db.execute(
+                        """
+                        INSERT INTO application_history (
+                          application_id, action, actor_user_id, step, revision, comment, recorded_at
+                        ) VALUES (:id, 'submit', :uid, NULL, 1, '', CAST(:now AS TIMESTAMPTZ))
+                        """,
+                        {"id": app_id, "uid": applicant_id, "now": now_ts},
+                        tx_id=tx,
+                    )
+                else:
+                    if existing["applicant_user_id"] != applicant_id:
+                        raise ApiError(403, "APPLICATION_PERMISSION", "本人の申請だけ編集できます")
+                    if not _can_edit(existing["status"]):
+                        raise ApiError(409, "APPLICATION_PERMISSION", "承認済みの申請は編集できません")
+                    _ensure_classroom_slot(tx, payload, app_id)
+                    revision = int(existing["revision"]) + 1
+                    db.execute("DELETE FROM application_approvals WHERE application_id = :id", {"id": app_id}, tx_id=tx)
+                    db.execute(
+                        """
+                        UPDATE applications SET
+                          type_id = :tid, status = 'pending', approved_steps = 0,
+                          required_steps = :req, route_version = :rver, revision = :rev,
+                          submitted_at = CAST(:now AS TIMESTAMPTZ), updated_at = CAST(:now AS TIMESTAMPTZ)
+                        WHERE application_id = :id
+                        """,
+                        {"tid": type_id, "req": req_steps, "rver": route_ver, "rev": revision, "now": now_ts, "id": app_id},
+                        tx_id=tx,
+                    )
+                    _write_details(tx, app_id, type_id, payload)
+                    db.execute(
+                        """
+                        INSERT INTO application_history (
+                          application_id, action, actor_user_id, step, revision, comment, recorded_at
+                        ) VALUES (:id, 'edit', :uid, NULL, :rev, '', CAST(:now AS TIMESTAMPTZ))
+                        """,
+                        {"id": app_id, "uid": applicant_id, "rev": revision, "now": now_ts},
+                        tx_id=tx,
+                    )
+
+            row = db.query_one("SELECT * FROM applications WHERE application_id = :id LIMIT 1", {"id": app_id})
+            return 200, {"application": _hydrate_application(row)}  # type: ignore[arg-type]
+
+    parts = path.strip("/").split("/")
+    if len(parts) >= 2:
+        app_id = parts[1]
+        if len(parts) == 2 and method == "GET":
+            row = db.query_one("SELECT * FROM applications WHERE application_id = :id LIMIT 1", {"id": app_id})
+            if not row:
+                return 200, {"application": None}
+            if is_student(caller["role"]) and row["applicant_user_id"] != caller["user_id"]:
+                raise ApiError(403, "APPLICATION_PERMISSION", "この申請を参照する権限がありません")
+            return 200, {"application": _hydrate_application(row)}
+
+        if len(parts) == 3 and parts[2] == "withdraw" and method == "POST":
+            now_ts = auth_jwt.now_iso()
+            with db.transaction() as tx:
+                row = db.query_one("SELECT * FROM applications WHERE application_id = :id LIMIT 1", {"id": app_id}, tx_id=tx)
+                if not row:
+                    raise ApiError(404, "APPLICATION_PERMISSION", "申請が見つかりません")
+                if row["applicant_user_id"] != caller["user_id"]:
+                    raise ApiError(403, "APPLICATION_PERMISSION", "本人の申請だけ取り下げられます")
+                if not _can_edit(row["status"]):
+                    raise ApiError(409, "APPLICATION_PERMISSION", "承認済みの申請は取り下げられません")
+                db.execute(
+                    "UPDATE applications SET status = 'withdrawn', updated_at = CAST(:now AS TIMESTAMPTZ) WHERE application_id = :id",
+                    {"now": now_ts, "id": app_id},
+                    tx_id=tx,
+                )
+                db.execute(
+                    """
+                    INSERT INTO application_history (
+                      application_id, action, actor_user_id, step, revision, comment, recorded_at
+                    ) VALUES (:id, 'withdraw', :uid, NULL, :rev, '', CAST(:now AS TIMESTAMPTZ))
+                    """,
+                    {"id": app_id, "uid": caller["user_id"], "rev": int(row["revision"]), "now": now_ts},
+                    tx_id=tx,
+                )
+            return 200, {"ok": True}
+
+        if len(parts) == 3 and parts[2] in ("approve", "reject") and method == "POST":
+            is_approve = parts[2] == "approve"
+            reason = str(body.get("reason") or "").strip()
+            if is_student(caller["role"]):
+                raise ApiError(403, "APPLICATION_PERMISSION", "教師以上の権限が必要です")
+            now_ts = auth_jwt.now_iso()
+            with db.transaction() as tx:
+                row = db.query_one("SELECT * FROM applications WHERE application_id = :id LIMIT 1", {"id": app_id}, tx_id=tx)
+                if not row or row["status"] != "pending":
+                    raise ApiError(409, "APPLICATION_PERMISSION", "申請中の申請だけを審査できます")
+                step = int(row["approved_steps"]) + 1
+                revision = int(row["revision"])
+                allowed = db.query_one(
+                    """
+                    SELECT role_id FROM approval_route_steps
+                    WHERE type_id = :t AND route_version = :v AND step = :s AND role_id = :r
+                    LIMIT 1
+                    """,
+                    {"t": row["type_id"], "v": int(row["route_version"]), "s": step, "r": caller["role"]},
+                    tx_id=tx,
+                )
+                if not allowed:
+                    raise ApiError(403, "APPLICATION_PERMISSION", "この種類の申請を審査する権限がありません")
+                already = db.query_one(
+                    "SELECT step FROM application_approvals WHERE application_id = :id AND approver_user_id = :uid LIMIT 1",
+                    {"id": app_id, "uid": caller["user_id"]},
+                    tx_id=tx,
+                )
+                if already:
+                    raise ApiError(
+                        409,
+                        "APPLICATION_PERMISSION",
+                        "この申請はすでにあなたが承認しています。次の次数は別の人が審査してください",
+                    )
+                if is_approve:
+                    db.execute(
+                        """
+                        INSERT INTO application_approvals (
+                          application_id, step, approver_user_id, approved_revision, approved_at, comment
+                        ) VALUES (:id, :step, :uid, :rev, CAST(:now AS TIMESTAMPTZ), '')
+                        """,
+                        {"id": app_id, "step": step, "uid": caller["user_id"], "rev": revision, "now": now_ts},
+                        tx_id=tx,
+                    )
+                    done = step >= int(row["required_steps"])
+                    db.execute(
+                        """
+                        UPDATE applications
+                        SET approved_steps = :step, status = :st, updated_at = CAST(:now AS TIMESTAMPTZ)
+                        WHERE application_id = :id
+                        """,
+                        {"step": step, "st": "approved" if done else "pending", "now": now_ts, "id": app_id},
+                        tx_id=tx,
+                    )
+                else:
+                    db.execute(
+                        "UPDATE applications SET status = 'rejected', updated_at = CAST(:now AS TIMESTAMPTZ) WHERE application_id = :id",
+                        {"now": now_ts, "id": app_id},
+                        tx_id=tx,
+                    )
+                db.execute(
+                    """
+                    INSERT INTO application_history (
+                      application_id, action, actor_user_id, step, revision, comment, recorded_at
+                    ) VALUES (:id, :act, :uid, :step, :rev, :cmt, CAST(:now AS TIMESTAMPTZ))
+                    """,
+                    {
+                        "id": app_id,
+                        "act": "approve" if is_approve else "reject",
+                        "uid": caller["user_id"],
+                        "step": step,
+                        "rev": revision,
+                        "cmt": "" if is_approve else reason,
+                        "now": now_ts,
+                    },
+                    tx_id=tx,
+                )
+            return 200, {"ok": True}
+
+    return None
