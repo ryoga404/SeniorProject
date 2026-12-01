@@ -556,6 +556,8 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
                         "この申請はすでにあなたが承認しています。次の次数は別の人が審査してください",
                     )
                 if is_approve:
+                    if row["type_id"] == "classroom":
+                        _ensure_classroom_slot(tx, _read_details(app_id, "classroom", tx_id=tx), app_id)
                     db.execute(
                         """
                         INSERT INTO application_approvals (

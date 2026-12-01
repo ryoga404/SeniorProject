@@ -15,6 +15,7 @@ from routes.common import (
     MAX_CHAT_GROUP_MEMBERS,
     MAX_IMAGE_BYTES,
     MIN_CHAT_GROUP_MEMBERS_AFTER_REMOVAL,
+    parse_path_int,
 )
 
 
@@ -239,7 +240,7 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
     # Message-level endpoints: /chat/messages/{id}[/image|/file]
     if path.startswith("/chat/messages/"):
         parts = path.strip("/").split("/")
-        msg_id = int(parts[2])
+        msg_id = parse_path_int(parts[2], "messageId")
 
         if len(parts) == 3 and method == "PATCH":
             new_body = str(body.get("body") or "").strip()
@@ -366,6 +367,7 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
                 return 200, {"messages": [_msg_json(r) for r in rows]}
 
             if method == "POST":
+                _require_member(room_id, uid)
                 text = str(body.get("body") or "").strip()
                 image_meta = body.get("image")  # {"s3Key", "mime", "size"}
                 file_meta = body.get("file")    # {"s3Key", "name", "size"}

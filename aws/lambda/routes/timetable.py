@@ -151,8 +151,8 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
             date = str(body.get("date") or "").strip()
             title = str(body.get("title") or "").strip()
             note = str(body.get("note") or "").strip()
-            if not title:
-                raise ApiError(400, "INVALID_INPUT", "行事名を入力してください")
+            if not title or len(title) > 60 or len(note) > 500:
+                raise ApiError(400, "INVALID_TIMETABLE_EVENT", "行事名またはメモが不正です")
             with db.transaction() as tx:
                 if not db.query_one("SELECT class_id FROM classes WHERE class_id = :cid LIMIT 1", {"cid": class_id}, tx_id=tx):
                     raise ApiError(404, "TIMETABLE_CLASS_NOT_FOUND", f"クラス「{class_id}」が見つかりません", {"classId": class_id})
