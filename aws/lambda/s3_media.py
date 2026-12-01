@@ -14,10 +14,23 @@ from errors import ApiError
 _s3_client = None
 
 
+def _region() -> str:
+    return os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION") or "ap-southeast-2"
+
+
 def _client():
     global _s3_client
     if _s3_client is None:
-        _s3_client = boto3.client("s3", config=Config(signature_version="s3v4"))
+        region = _region()
+        _s3_client = boto3.client(
+            "s3",
+            region_name=region,
+            endpoint_url=f"https://s3.{region}.amazonaws.com",
+            config=Config(
+                signature_version="s3v4",
+                s3={"addressing_style": "virtual"},
+            ),
+        )
     return _s3_client
 
 
