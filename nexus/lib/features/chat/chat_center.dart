@@ -50,6 +50,7 @@ class ChatCenter extends ChangeNotifier {
   String? _userId;
   int _unreadCount = 0;
   bool _disposed = false;
+  bool _pollingPaused = false;
   Timer? _timer;
 
   /// ログイン中のユーザー。ログアウト中は null
@@ -70,11 +71,19 @@ class ChatCenter extends ChangeNotifier {
 
   void _onRepositoryChanged() => unawaited(refresh());
 
+  /// アプリがバックグラウンドの間は定期更新を止め、Aurora Serverless の自動一時停止を妨げないようにする
+  void setPollingPaused(bool paused) {
+    if (_pollingPaused == paused) return;
+    _pollingPaused = paused;
+    _restartTimer();
+    if (!paused && _userId != null) unawaited(refresh());
+  }
+
   void _restartTimer() {
     _timer?.cancel();
     _timer = null;
     final interval = pollInterval;
-    if (interval == null || _userId == null || _disposed) return;
+    if (interval == null || _userId == null || _disposed || _pollingPaused) return;
     _timer = Timer.periodic(interval, (_) => unawaited(refresh()));
   }
 

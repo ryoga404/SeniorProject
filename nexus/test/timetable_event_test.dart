@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nexus/database/app_database.dart';
 import 'package:nexus/features/auth/user.dart';
 import 'package:nexus/features/class_room/class_room_repository.dart';
 import 'package:nexus/features/notification/app_notification.dart';
@@ -9,16 +8,13 @@ import 'package:nexus/features/notification/timetable_change_notifier.dart';
 import 'package:nexus/features/school_class/class_repository.dart';
 import 'package:nexus/features/school_class/course.dart';
 import 'package:nexus/features/school_class/school_class.dart';
-import 'package:nexus/features/school_class/sqflite_class_repository.dart';
 import 'package:nexus/features/subject/subject.dart';
 import 'package:nexus/features/subject/subject_repository.dart';
-import 'package:nexus/features/timetable/sqflite_timetable_repository.dart';
 import 'package:nexus/features/timetable/timetable_entry.dart';
 import 'package:nexus/features/timetable/timetable_repository.dart';
 import 'package:nexus/features/timetable/timetable_screen.dart';
 import 'package:nexus/features/timetable/timetable_viewer.dart';
 import 'package:nexus/main.dart';
-import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 const _course = Course(id: 'IS', name: '情報システム科', years: 3);
 
@@ -81,26 +77,9 @@ Future<TimetableRepository> _memoryRepository() async {
   );
 }
 
-Future<TimetableRepository> _sqliteRepository() async {
-  sqfliteFfiInit();
-  final db = await AppDatabase.open(
-    path: inMemoryDatabasePath,
-    factory: databaseFactoryFfi,
-  );
-  addTearDown(db.close);
-  final classes = SqfliteClassRepository(db);
-  await classes.addCourse(_course);
-  await classes.create(_class);
-  return SqfliteTimetableRepository(
-    db,
-    InMemorySubjectRepository(seed: _subjects),
-  );
-}
-
 void main() {
   for (final (name, create) in <(String, Future<TimetableRepository> Function())>[
     ('メモリ', _memoryRepository),
-    ('SQLite', _sqliteRepository),
   ]) {
     group('行事の保存（$name）', () {
       late TimetableRepository repository;
@@ -219,27 +198,6 @@ void main() {
       });
     });
   }
-
-  test('SQLite: クラスを削除すると、そのクラスの行事も一緒に消える', () async {
-    sqfliteFfiInit();
-    final db = await AppDatabase.open(
-      path: inMemoryDatabasePath,
-      factory: databaseFactoryFfi,
-    );
-    addTearDown(db.close);
-    final classes = SqfliteClassRepository(db);
-    await classes.addCourse(_course);
-    await classes.create(_class);
-    final repository = SqfliteTimetableRepository(
-      db,
-      InMemorySubjectRepository(seed: _subjects),
-    );
-    await repository.saveEvent(_event());
-
-    await classes.delete('A');
-
-    expect(await repository.findEvents(), isEmpty);
-  });
 
   group('TimetableChangeNotifier.notifyEventSaved', () {
     late InMemoryClassRoomRepository rooms;

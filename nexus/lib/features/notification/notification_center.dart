@@ -46,6 +46,7 @@ class NotificationCenter extends ChangeNotifier {
   int _unreadCount = 0;
   bool? _permissionGranted;
   bool _disposed = false;
+  bool _pollingPaused = false;
   Timer? _timer;
 
   /// いま画面で開いているチャットの会話のID。その会話の新着通知は、OSの通知を出さず既読にする
@@ -75,12 +76,20 @@ class NotificationCenter extends ChangeNotifier {
     if (id != null) unawaited(refresh());
   }
 
+  /// アプリがバックグラウンドの間は定期更新を止め、Aurora Serverless の自動一時停止を妨げないようにする
+  void setPollingPaused(bool paused) {
+    if (_pollingPaused == paused) return;
+    _pollingPaused = paused;
+    _restartTimer();
+    if (!paused && _userId != null) unawaited(refresh());
+  }
+
   /// ログインしている間だけ、[pollInterval] ごとに [refresh] する
   void _restartTimer() {
     _timer?.cancel();
     _timer = null;
     final interval = pollInterval;
-    if (interval == null || _userId == null || _disposed) return;
+    if (interval == null || _userId == null || _disposed || _pollingPaused) return;
     _timer = Timer.periodic(interval, (_) => unawaited(refresh()));
   }
 

@@ -1,9 +1,16 @@
-import 'dart:io';
-
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
-import 'database/app_database.dart';
+import 'api/api_application_repository.dart';
+import 'api/api_auth_repository.dart';
+import 'api/api_chat_repository.dart';
+import 'api/api_class_repository.dart';
+import 'api/api_class_room_repository.dart';
+import 'api/api_client.dart';
+import 'api/api_notification_repository.dart';
+import 'api/api_records_repository.dart';
+import 'api/api_subject_repository.dart';
+import 'api/api_timetable_repository.dart';
 import 'features/auth/auth_session.dart';
 import 'features/auth/emailjs_config.dart';
 import 'features/auth/emailjs_otp_sender.dart';
@@ -13,32 +20,24 @@ import 'features/auth/login_screen.dart';
 import 'features/auth/otp.dart';
 import 'features/auth/session_store.dart';
 import 'features/auth/smtp_otp_sender.dart';
-import 'features/auth/sqflite_auth_repository.dart';
 import 'features/auth/web_otp_sender.dart';
-import 'features/application/sqflite_application_repository.dart';
 import 'features/application/application_repository.dart';
 import 'features/application/in_memory_application_repository.dart';
 import 'features/chat/chat_center.dart';
-import 'features/chat/sqflite_chat_repository.dart';
 import 'features/class_room/class_room_repository.dart';
 import 'features/class_room/local_file_service.dart';
-import 'features/class_room/sqflite_class_room_repository.dart';
 import 'features/notification/class_room_notifier.dart';
 import 'features/notification/local_system_notifier.dart';
 import 'features/notification/notification_center.dart';
 import 'features/notification/notification_repository.dart';
-import 'features/notification/sqflite_notification_repository.dart';
 import 'features/notification/system_notifier.dart';
 import 'features/notification/timetable_change_notifier.dart';
 import 'features/school_class/class_repository.dart';
-import 'features/school_class/sqflite_class_repository.dart';
 import 'features/settings/attendance_settings.dart';
 import 'features/settings/feature_settings.dart';
 import 'features/settings/grade_settings.dart';
 import 'features/records/records_repository.dart';
-import 'features/subject/sqflite_subject_repository.dart';
 import 'features/subject/subject_repository.dart';
-import 'features/timetable/sqflite_timetable_repository.dart';
 import 'features/timetable/timetable_repository.dart';
 import 'features/timetable/timetable_viewer.dart';
 import 'home_screen.dart';
@@ -96,13 +95,37 @@ OtpSender _createOtpSender() {
   return SmtpOtpSender();
 }
 
-/// ログイン中に、通知・チャットの新着を読み直す間隔。短いほどリアルタイムに近いが、DBを読む回数が増える。
-/// 端末内のDBなので3秒でも軽い。サーバーのDBに移したら、サーバーからの即時通知（WebSocketなど）に置き換える。
-const Duration _realtimePollInterval = Duration(seconds: 3);
+/// AWS バックエンド API のベース URL。
+/// `--dart-define=API_BASE_URL=https://...` で上書きできる。
+const String _apiBaseUrl = String.fromEnvironment(
+  'API_BASE_URL',
+  defaultValue: 'https://r44m43sy32.execute-api.ap-southeast-2.amazonaws.com',
+);
+
+/// ログイン中に、通知・チャットの新着を読み直す間隔。
+/// Aurora Serverless の 0 ACU 自動一時停止を節約するため 15 秒にする。
+const Duration _pollInterval = Duration(seconds: 15);
+
+/// アプリがバックグラウンドへ移った際にポーリングを一時停止し、
+/// Aurora Serverless の自動一時停止（0 ACU）を妨げないようにする。
+class _PollingLifecycleObserver with WidgetsBindingObserver {
+  _PollingLifecycleObserver(this.notificationCenter, this.chatCenter);
+
+  final NotificationCenter notificationCenter;
+  final ChatCenter chatCenter;
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final paused = state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached;
+    notificationCenter.setPollingPaused(paused);
+    chatCenter.setPollingPaused(paused);
+  }
+}
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  AppDatabase.initializeFactory();
 
   // 機能の有効／無効は端末に保存されているものを復元する
   final featureSettingsFuture = FeatureSettings.load();
@@ -110,58 +133,59 @@ Future<void> main() async {
   final attendanceSettingsFuture = AttendanceSettings.load();
   // 成績設定（秀・優・良・可の基準点）も端末に保存されているものを復元する
   final gradeSettingsFuture = GradeSettings.load();
-  // クラス・学科・時間割は端末内のSQLite（sqflite）に保存する
-  final databaseFuture = AppDatabase.open();
+
+  const sessionStore = SharedPreferencesSessionStore();
+  final apiClient = ApiClient(baseUrl: _apiBaseUrl.trim());
+  final savedToken = await sessionStore.loadToken();
+  apiClient.setToken(savedToken);
+
+  final classRepository = ApiClassRepository(apiClient);
+  final subjectRepository = ApiSubjectRepository(apiClient);
+  final session = AuthSession(
+    ApiAuthRepository(
+      apiClient,
+      onTokenIssued: sessionStore.saveToken,
+    ),
+    sender: _createOtpSender(),
+    store: sessionStore,
+    onLogout: () => apiClient.setToken(null),
+  );
+  final configuredClassRoomRepository = ApiClassRoomRepository(apiClient);
+  final notificationRepository = ApiNotificationRepository(apiClient);
+  final chatRepository = ApiChatRepository(apiClient);
+  final applicationRepository = ApiApplicationRepository(apiClient);
+  final academicRecordsRepository = ApiAcademicRecordsRepository(apiClient);
+  final timetableRepository = ApiTimetableRepository(apiClient);
+
+  await session.initialize();
+
   final featureSettings = await featureSettingsFuture;
   final attendanceSettings = await attendanceSettingsFuture;
   final gradeSettings = await gradeSettingsFuture;
-  final database = await databaseFuture;
-  final classRepository = SqfliteClassRepository(database);
 
-  final filesDirectoryFuture = kIsWeb
-      ? Future<String?>.value(null)
-      : AppDatabase.filesDirectory();
-  // 科目も端末内のDBに保存する（再起動しても消えない）。時間割と同じインスタンスを共有し、
-  // 科目機能で教員が登録した科目だけを時間割に入れられるようにする
-  final subjectRepository = SqfliteSubjectRepository(database);
-  // ユーザー（ログイン・ユーザー作成）も同じDBに保存する。ユーザーがいなければ初期管理者の作成から始める。
-  // ログイン中のユーザーIDは端末に覚えておき、次の起動でもログインしたままにする（ログアウトで忘れる）
-  final session = AuthSession(
-    SqfliteAuthRepository(database),
-    sender: _createOtpSender(),
-    store: const SharedPreferencesSessionStore(),
-  );
-  final sessionInitialization = session.initialize();
-  final filesDirectory = await filesDirectoryFuture;
-  await sessionInitialization;
-
-  final configuredClassRoomRepository = SqfliteClassRoomRepository(
-    database,
-    filesDirectory: filesDirectory == null ? null : Directory(filesDirectory),
-  );
-
-  // 通知は端末内のDBに保存する。ログイン中のユーザーの未読数を数え、まだ表示していないものを
+  // ログイン中のユーザーの未読数を数え、まだ表示していないものを
   // OSの通知として出す（Android / Linux。それ以外の環境ではアプリ内の一覧だけ）。
   // ログイン状態の変化は session を見て自動で追いかける
-  final notificationRepository = SqfliteNotificationRepository(database);
   final notificationCenter = NotificationCenter(
     repository: notificationRepository,
     systemNotifier: isSystemNotificationSupported
         ? LocalSystemNotifier()
         : const NoopSystemNotifier(),
     session: session,
-    // 別の端末・プロセスからのチャットの新着も、数秒以内にOSの通知として出す
-    pollInterval: _realtimePollInterval,
+    pollInterval: _pollInterval,
   );
 
-  // チャット（1対1のテキスト）も同じDBに保存する。送信すると相手への通知を作り、
-  // 相手の通知センターの定期更新でOSの通知が出る
+  // チャット（1対1・グループ）を管理する窓口。送信すると相手への通知を作る
   final chatCenter = ChatCenter(
-    repository: SqfliteChatRepository(database),
+    repository: chatRepository,
     notifications: notificationRepository,
     session: session,
     notificationCenter: notificationCenter,
-    pollInterval: _realtimePollInterval,
+    pollInterval: _pollInterval,
+  );
+
+  WidgetsBinding.instance.addObserver(
+    _PollingLifecycleObserver(notificationCenter, chatCenter),
   );
 
   runApp(
@@ -175,14 +199,10 @@ Future<void> main() async {
       notificationRepository: notificationRepository,
       notificationCenter: notificationCenter,
       chatCenter: chatCenter,
-      applicationRepository: SqfliteApplicationRepository(database),
-      academicRecordsRepository: SqfliteAcademicRecordsRepository(database),
+      applicationRepository: applicationRepository,
+      academicRecordsRepository: academicRecordsRepository,
       subjectRepository: subjectRepository,
-      // 時間割は、クラス機能で登録したクラス・科目機能で登録した科目にしか作れない
-      timetableRepository: SqfliteTimetableRepository(
-        database,
-        subjectRepository,
-      ),
+      timetableRepository: timetableRepository,
       // ログイン・ロールが決まるまでは全クラスを表示する。
       // 絞り込みの動作確認は、例えば次のように差し替える（IDは登録したクラスIDに合わせる）:
       //   学生: const TimetableViewer.student(classIds: {'IS1A-2026'})

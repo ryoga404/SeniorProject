@@ -1,22 +1,16 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nexus/database/app_database.dart';
 import 'package:nexus/features/school_class/class_repository.dart';
 import 'package:nexus/features/school_class/course.dart';
 import 'package:nexus/features/school_class/school_class.dart';
-import 'package:nexus/features/school_class/sqflite_class_repository.dart';
 import 'package:nexus/features/subject/subject.dart';
 import 'package:nexus/features/subject/subject_repository.dart';
-import 'package:nexus/features/timetable/sqflite_timetable_repository.dart';
 import 'package:nexus/features/timetable/timetable_dialogs.dart';
 import 'package:nexus/features/timetable/timetable_entry.dart';
 import 'package:nexus/features/timetable/timetable_repository.dart';
 import 'package:nexus/features/timetable/timetable_screen.dart';
 import 'package:nexus/features/timetable/timetable_viewer.dart';
 import 'package:nexus/main.dart';
-import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 const infoSystem = Course(id: 'IS', name: '情報システム科', years: 3);
 
@@ -136,7 +130,7 @@ Future<ClassRepository> classesWith(
   return repo;
 }
 
-/// メモリ版とSQLite版が同じ規則で動くことを、同じテストで確かめる
+/// 時間割リポジトリの規則を確かめる
 void timetableRepositoryContract(
   String label,
   Future<(ClassRepository, TimetableRepository)> Function() open,
@@ -272,8 +266,6 @@ void timetableRepositoryContract(
 }
 
 void main() {
-  setUpAll(sqfliteFfiInit);
-
   group('日付まわりの関数', () {
     test('timetableDateOf はその週（月曜始まり）の日付を返す', () {
       final friday = DateTime(2026, 10, 9);
@@ -347,101 +339,6 @@ void main() {
       );
     },
   );
-
-  group('SqfliteTimetableRepository', () {
-    final opened = <Database>[];
-
-    Future<Database> openMemory() async {
-      final db = await AppDatabase.open(
-        path: inMemoryDatabasePath,
-        factory: databaseFactoryFfi,
-      );
-      opened.add(db);
-      return db;
-    }
-
-    tearDown(() async {
-      for (final db in opened) {
-        await db.close();
-      }
-      opened.clear();
-    });
-
-    timetableRepositoryContract(
-      '時間割の規則',
-      () async {
-        final db = await openMemory();
-        return (
-          SqfliteClassRepository(db) as ClassRepository,
-          SqfliteTimetableRepository(
-            db,
-            InMemorySubjectRepository(seed: testSubjects),
-          ) as TimetableRepository,
-        );
-      },
-    );
-
-    test('時間割テーブルが作られ、科目試験フラグの列がある', () async {
-      final db = await openMemory();
-      final columns = await db.rawQuery('PRAGMA table_info(timetable_entries)');
-      expect(
-        {for (final c in columns) c['name']},
-        containsAll(<String>['class_id', 'date', 'period', 'subject_id', 'is_exam']),
-      );
-    });
-
-    test('外部キー制約により、存在しないクラスの時間割は直接でも登録できない', () async {
-      final db = await openMemory();
-      await expectLater(
-        db.insert('timetable_entries', {
-          'class_id': 'NONE',
-          'date': '2026-10-05',
-          'period': 1,
-          'subject_name': 'x',
-        }),
-        throwsA(isA<DatabaseException>()),
-      );
-    });
-
-    test('古いバージョンのDBは、開き直すとリセットされて作り直される', () async {
-      final dir = Directory.systemTemp.createTempSync('nexus_db_reset_test');
-      addTearDown(() => dir.deleteSync(recursive: true));
-      final path = '${dir.path}/old.db';
-      // 旧バージョン（1）のDBを作り、データを入れておく
-      final old = await databaseFactoryFfi.openDatabase(
-        path,
-        options: OpenDatabaseOptions(
-          version: 1,
-          onCreate: (db, _) async {
-            await db.execute(
-              'CREATE TABLE courses (course_id TEXT PRIMARY KEY, '
-              'name TEXT NOT NULL, years INTEGER NOT NULL)',
-            );
-            await db.execute(
-              'CREATE TABLE classes (class_id TEXT PRIMARY KEY, '
-              'school_year INTEGER NOT NULL, course_id TEXT NOT NULL, '
-              'grade INTEGER NOT NULL, name TEXT NOT NULL)',
-            );
-            await db.insert(
-              'courses',
-              {'course_id': 'OLD', 'name': '旧データ', 'years': 2},
-            );
-          },
-        ),
-      );
-      await old.close();
-
-      // 最新バージョンで開くと、旧データは消え、時間割テーブルを含めて作られている
-      final db = await AppDatabase.open(path: path, factory: databaseFactoryFfi);
-      addTearDown(db.close);
-      final tables = await db.rawQuery(
-        "SELECT name FROM sqlite_master WHERE type = 'table' "
-        "AND name IN ('courses', 'classes', 'timetable_entries')",
-      );
-      expect(tables, hasLength(3));
-      expect(await SqfliteClassRepository(db).courses(), isEmpty);
-    });
-  });
 
   group('時間割画面', () {
     Future<void> openTimetable(

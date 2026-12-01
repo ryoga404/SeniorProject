@@ -215,7 +215,7 @@ void validateFileInput({
 /// ルームはクラス機能（[ClassRepository]）で登録したクラスだけにあり、
 /// 登録されていないクラスへの投稿・アップロードは [ClassRoomClassNotFoundException]。
 ///
-/// 通常は [SqfliteClassRoomRepository]（端末内のSQLite＋ファイル保存）を使い、
+/// 通常は `ApiClassRoomRepository`（AWS バックエンド＋S3）を使い、
 /// テストではメモリ上の [InMemoryClassRoomRepository] を使う。
 abstract class ClassRoomRepository {
   /// クラスの連絡事項を、新しい順で返す。

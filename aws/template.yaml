@@ -1,0 +1,302 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  Nexus graduation-project backend — API Gateway HTTP API, VPC-free Python 3.13 Lambda
+  connecting to Aurora PostgreSQL Express via TLS + IAM DB auth, Secrets Manager JWT key, and S3 media bucket.
+
+Metadata:
+  AWSToolsMetrics:
+    AWSAgentToolkit: aws-cloudformation@3
+  com.aws.cloudformation.Context:
+    arch: Flutter clients -> API Gateway HTTP API -> Python 3.13 arm64 Lambda -> TLS + IAM DB auth -> Aurora PG Express (0-4 ACU) + S3 presigned media
+    must:
+      - All regional resources stay in project selected Region (no cross-Region features)
+      - Aurora Express cluster provisioned via aws rds create-db-cluster --with-express-configuration (CFN handler returns 500 on Free Plan)
+      - S3 bucket blocks all public access and enforces HTTPS-only access
+
+Parameters:
+  DbEndpoint:
+    Type: String
+    Description: Aurora PostgreSQL Express writer endpoint hostname.
+  DbPort:
+    Type: Number
+    Default: 5432
+    Description: Aurora PostgreSQL port.
+  DbClusterResourceId:
+    Type: String
+    Description: Aurora DBClusterResourceId used to scope rds-db:connect IAM permission.
+  DbName:
+    Type: String
+    Default: postgres
+    Description: PostgreSQL database name.
+  DbUser:
+    Type: String
+    Default: postgres
+    Description: PostgreSQL IAM-authenticated username.
+  AllowDevEmailLogin:
+    Type: String
+    Default: 'true'
+    AllowedValues: ['true', 'false']
+    Description: Allow passwordless/OTP-less email login endpoint (/auth/dev-login) for demo/development.
+  AllowedCorsOrigins:
+    Type: CommaDelimitedList
+    Default: '*'
+    Description: Comma-separated allowed CORS origins for HTTP API and S3 presigned uploads.
+
+Resources:
+  JwtSigningSecret:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: stores random HS256 signing key for Nexus session JWTs so Lambda never relies on hardcoded secrets
+        must:
+          - never expose secret value in env vars or outputs
+    Properties:
+      Description: !Sub 'JWT HS256 signing key for ${AWS::StackName}'
+      GenerateSecretString:
+        SecretStringTemplate: '{}'
+        GenerateStringKey: jwt_secret
+        PasswordLength: 64
+        ExcludePunctuation: true
+
+  MediaBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: 'stores icons, chat attachments (<=20MB), post images (<=5MB), class files (<=50MB) outside Aurora to stay <1GiB Free Plan cap & bypass APIGW/Lambda payload limits; Delete policy avoids orphan bucket on demo teardown'
+        must:
+          - 'BlockPublicAccess all true; clients use short-lived presigned URLs only'
+          - 'CORS allows PUT/GET/HEAD from Flutter Web'
+          - 'BucketEncryption enabled'
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      CorsConfiguration:
+        CorsRules:
+          - AllowedHeaders: ['*']
+            AllowedMethods: [GET, PUT, HEAD]
+            AllowedOrigins: !Ref AllowedCorsOrigins
+            ExposedHeaders: [ETag]
+            MaxAge: 3600
+      LifecycleConfiguration:
+        Rules:
+          - Id: AbortIncompleteMultipartUploads
+            Status: Enabled
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 1
+          - Id: ExpirePendingUploads
+            Status: Enabled
+            Prefix: pending/
+            ExpirationInDays: 1
+
+  MediaBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: denies non-HTTPS S3 access
+        must:
+          - keep aws:SecureTransport=false deny
+    Properties:
+      Bucket: !Ref MediaBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource:
+              - !GetAtt MediaBucket.Arn
+              - !Sub '${MediaBucket.Arn}/*'
+            Condition:
+              Bool:
+                aws:SecureTransport: 'false'
+
+  ApiLambdaLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: caps CloudWatch Logs retention at 14 days to minimize storage cost
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-api'
+      RetentionInDays: 14
+
+  ApiLambdaRole:
+    Type: AWS::IAM::Role
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: least-privilege execution role scoped to exact Aurora Express cluster IAM DB user, JWT secret, and media bucket
+        must:
+          - scope rds-db:connect to DbClusterResourceId / DbUser only
+          - scope secretsmanager:GetSecretValue to JWT secret only
+          - scope s3 to MediaBucket objects only
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: NexusBackendAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: AuroraIamConnect
+                Effect: Allow
+                Action:
+                  - rds-db:connect
+                Resource: !Sub 'arn:${AWS::Partition}:rds-db:${AWS::Region}:${AWS::AccountId}:dbuser:${DbClusterResourceId}/${DbUser}'
+              - Sid: ReadJwtSecret
+                Effect: Allow
+                Action:
+                  - secretsmanager:GetSecretValue
+                Resource:
+                  - !Ref JwtSigningSecret
+              - Sid: MediaBucketObjects
+                Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                  - s3:DeleteObject
+                Resource: !Sub '${MediaBucket.Arn}/*'
+              - Sid: MediaBucketHead
+                Effect: Allow
+                Action:
+                  - s3:ListBucket
+                Resource: !GetAtt MediaBucket.Arn
+
+  ApiLambdaFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: ApiLambdaLogGroup
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: 'VPC-free Python 3.13 arm64 handler connecting to Aurora Express over TLS with IAM DB auth; 29s timeout fits HTTP API 30s max and covers ~15s 0-ACU resume'
+        must:
+          - 'Timeout <= 29s (HTTP API hard max is 30s)'
+          - 'No VPC config (Express Config avoids NAT Gateway cost)'
+        mutable: free-to-tune
+    Properties:
+      FunctionName: !Sub '${AWS::StackName}-api'
+      Runtime: python3.13
+      Architectures: [arm64]
+      Handler: handler.lambda_handler
+      Role: !GetAtt ApiLambdaRole.Arn
+      MemorySize: 512
+      Timeout: 29
+      Environment:
+        Variables:
+          DB_HOST: !Ref DbEndpoint
+          DB_PORT: !Sub '${DbPort}'
+          DB_USER: !Ref DbUser
+          DB_NAME: !Ref DbName
+          JWT_SECRET_ARN: !Ref JwtSigningSecret
+          MEDIA_BUCKET: !Ref MediaBucket
+          ALLOW_DEV_EMAIL_LOGIN: !Ref AllowDevEmailLogin
+      Code:
+        ZipFile: |
+          import json
+          def lambda_handler(event, context):
+              return {
+                  "statusCode": 200,
+                  "headers": {"content-type": "application/json"},
+                  "body": json.dumps({"status": "bootstrap", "message": "Deploy Lambda code via aws/scripts/deploy.sh"}),
+              }
+
+  HttpApi:
+    Type: AWS::ApiGatewayV2::Api
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: HTTP API chosen over REST API (~70% lower per-request cost, native CORS, lower latency); REST-exclusive features (WAF/usage plans/VTL) not needed for demo
+        must:
+          - Keep CORS Authorization & Content-Type headers for Flutter Web
+    Properties:
+      Name: !Sub '${AWS::StackName}-http-api'
+      ProtocolType: HTTP
+      CorsConfiguration:
+        AllowHeaders:
+          - Authorization
+          - Content-Type
+        AllowMethods:
+          - GET
+          - POST
+          - PUT
+          - PATCH
+          - DELETE
+          - OPTIONS
+        AllowOrigins: !Ref AllowedCorsOrigins
+        MaxAge: 86400
+
+  HttpApiIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref HttpApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt ApiLambdaFunction.Arn
+      PayloadFormatVersion: '2.0'
+      TimeoutInMillis: 29500
+
+  HttpApiDefaultRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: '$default'
+      Target: !Sub 'integrations/${HttpApiIntegration}'
+
+  HttpApiStage:
+    Type: AWS::ApiGatewayV2::Stage
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: $default stage with auto-deploy and conservative throttle to prevent accidental polling cost spikes
+        must:
+          - Keep throttling enabled for Free Plan safety
+    Properties:
+      ApiId: !Ref HttpApi
+      StageName: '$default'
+      AutoDeploy: true
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 50
+        ThrottlingRateLimit: 25
+
+  HttpApiInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref ApiLambdaFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${HttpApi}/*'
+
+Outputs:
+  ApiEndpoint:
+    Description: Base HTTPS URL for Flutter --dart-define=API_BASE_URL=...
+    Value: !GetAtt HttpApi.ApiEndpoint
+  DbEndpoint:
+    Description: Aurora PostgreSQL Express writer endpoint hostname
+    Value: !Ref DbEndpoint
+  DbClusterResourceId:
+    Description: Aurora PostgreSQL Cluster Resource ID
+    Value: !Ref DbClusterResourceId
+  JwtSecretArn:
+    Description: Secrets Manager ARN for JWT HS256 signing key
+    Value: !Ref JwtSigningSecret
+  MediaBucketName:
+    Description: S3 bucket name for icons, attachments, and class files
+    Value: !Ref MediaBucket
+  LambdaFunctionName:
+    Description: Lambda function name for code deployments
+    Value: !Ref ApiLambdaFunction

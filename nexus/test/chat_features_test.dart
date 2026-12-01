@@ -3,7 +3,6 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nexus/database/app_database.dart';
 import 'package:nexus/features/auth/auth_repository.dart';
 import 'package:nexus/features/auth/auth_session.dart';
 import 'package:nexus/features/auth/image_picker_service.dart';
@@ -13,11 +12,9 @@ import 'package:nexus/features/chat/chat_center.dart';
 import 'package:nexus/features/chat/chat_markup.dart';
 import 'package:nexus/features/chat/chat_repository.dart';
 import 'package:nexus/features/chat/chat_screen.dart';
-import 'package:nexus/features/chat/sqflite_chat_repository.dart';
 import 'package:nexus/features/class_room/local_file_service.dart';
 import 'package:nexus/features/notification/app_notification.dart';
 import 'package:nexus/features/notification/notification_repository.dart';
-import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 const _me = AppUser(
   id: 'me',
@@ -61,8 +58,6 @@ PickedLocalFile _picked(Uint8List bytes, {String name = 'photo.png'}) =>
     );
 
 void main() {
-  setUpAll(sqfliteFfiInit);
-
   group('文字の装飾の解釈', () {
     test('太字・斜体・下線を解釈する', () {
       expect(_text('a[b]b[/b]c'), const [
@@ -214,26 +209,8 @@ void main() {
     });
   });
 
-  // メモリ上の実装と、SQLiteの実装が同じ振る舞いをすることを確かめる
   final factories = <String, Future<ChatRepository> Function()>{
     'InMemoryChatRepository': () async => InMemoryChatRepository(),
-    'SqfliteChatRepository': () async {
-      final db = await AppDatabase.open(
-        path: inMemoryDatabasePath,
-        factory: databaseFactoryFfi,
-      );
-      addTearDown(db.close);
-      for (final id in ['u1', 'u2', 'u3']) {
-        await db.insert('users', {
-          'user_id': id,
-          'email': '$id@example.com',
-          'password_hash': 'hash',
-          'role': 'student',
-          'created_at': DateTime(2026).toIso8601String(),
-        });
-      }
-      return SqfliteChatRepository(db);
-    },
   };
 
   for (final entry in factories.entries) {

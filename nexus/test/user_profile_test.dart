@@ -1,14 +1,11 @@
-import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nexus/database/app_database.dart';
 import 'package:nexus/features/auth/auth_repository.dart';
 import 'package:nexus/features/auth/icon_image.dart';
 import 'package:nexus/features/auth/image_picker_service.dart';
-import 'package:nexus/features/auth/sqflite_auth_repository.dart';
 import 'package:nexus/features/auth/user.dart';
 import 'package:nexus/features/auth/user_avatar.dart';
 import 'package:nexus/features/auth/user_profile_screen.dart';
@@ -16,7 +13,6 @@ import 'package:nexus/features/class_room/class_room_repository.dart';
 import 'package:nexus/features/class_room/class_room_screen.dart';
 import 'package:nexus/features/class_room/local_file_service.dart';
 import 'package:nexus/features/school_class/school_class.dart';
-import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 NewUser _student({
   String email = 'taro@example.com',
@@ -88,7 +84,7 @@ class _NoFileService implements LocalFileService {
   Future<bool> saveFile(String name, Uint8List bytes) async => false;
 }
 
-/// メモリ版とSQLite版が、プロフィールとアイコンについて同じ規則で動くことを確かめる
+/// プロフィールとアイコンについて規則どおりに動くことを確かめる
 void _contract(String label, Future<AuthRepository> Function() open) {
   group(label, () {
     late AuthRepository repo;
@@ -188,78 +184,7 @@ void _contract(String label, Future<AuthRepository> Function() open) {
 }
 
 void main() {
-  setUpAll(sqfliteFfiInit);
-
   _contract('InMemoryAuthRepository', () async => InMemoryAuthRepository());
-
-  group('SqfliteAuthRepository', () {
-    final opened = <Database>[];
-
-    tearDown(() async {
-      for (final db in opened) {
-        if (db.isOpen) await db.close();
-      }
-      opened.clear();
-    });
-
-    _contract('プロフィールとアイコンの規則', () async {
-      final db = await AppDatabase.open(
-        path: inMemoryDatabasePath,
-        factory: databaseFactoryFfi,
-      );
-      opened.add(db);
-      return SqfliteAuthRepository(db);
-    });
-
-    test('アイコンはアプリを閉じて開き直しても残る', () async {
-      final dir = Directory.systemTemp.createTempSync('nexus_icon_test');
-      addTearDown(() => dir.deleteSync(recursive: true));
-      final path = '${dir.path}/nexus.db';
-
-      var db = await AppDatabase.open(path: path, factory: databaseFactoryFfi);
-      var repo = SqfliteAuthRepository(db);
-      final student = await repo.createUser(
-        creatorRole: UserRole.teacher,
-        user: _student(),
-      );
-      await repo.setUserIcon(student.id, Uint8List.fromList([1, 2, 3, 4]));
-      await db.close();
-
-      db = await AppDatabase.open(path: path, factory: databaseFactoryFfi);
-      opened.add(db);
-      repo = SqfliteAuthRepository(db);
-      expect(await repo.userIcon(student.id), [1, 2, 3, 4]);
-    });
-
-    test('version 15 のDBを開くと、データを残して user_icons が足される', () async {
-      final dir = Directory.systemTemp.createTempSync('nexus_icon_migrate');
-      addTearDown(() => dir.deleteSync(recursive: true));
-      final path = '${dir.path}/nexus.db';
-
-      var db = await AppDatabase.open(path: path, factory: databaseFactoryFfi);
-      final student = await SqfliteAuthRepository(db).createUser(
-        creatorRole: UserRole.teacher,
-        user: _student(),
-      );
-      // version 15（アイコンのテーブルが無い状態）に戻す
-      await db.execute('DROP TABLE user_icons');
-      await db.execute('PRAGMA user_version = 15');
-      await db.close();
-
-      db = await AppDatabase.open(path: path, factory: databaseFactoryFfi);
-      opened.add(db);
-      final tables = await db.rawQuery(
-        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'user_icons'",
-      );
-      expect(tables, hasLength(1));
-
-      final repo = SqfliteAuthRepository(db);
-      expect((await repo.profile(student.id)).fullName, '山田 太郎');
-      expect(await repo.userIcon(student.id), isNull);
-      await repo.setUserIcon(student.id, Uint8List.fromList([5]));
-      expect(await repo.userIcon(student.id), [5]);
-    });
-  });
 
   group('prepareIconImage', () {
     testWidgets('大きな画像も、中央を正方形に切り取った 256×256 の PNG になる', (tester) async {

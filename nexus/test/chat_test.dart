@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nexus/database/app_database.dart';
 import 'package:nexus/features/auth/auth_repository.dart';
 import 'package:nexus/features/auth/auth_session.dart';
 import 'package:nexus/features/auth/user.dart';
@@ -8,12 +7,10 @@ import 'package:nexus/features/chat/chat.dart';
 import 'package:nexus/features/chat/chat_center.dart';
 import 'package:nexus/features/chat/chat_repository.dart';
 import 'package:nexus/features/chat/chat_screen.dart';
-import 'package:nexus/features/chat/sqflite_chat_repository.dart';
 import 'package:nexus/features/notification/app_notification.dart';
 import 'package:nexus/features/notification/notification_center.dart';
 import 'package:nexus/features/notification/notification_repository.dart';
 import 'package:nexus/features/notification/system_notifier.dart';
-import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 const _me = AppUser(
   id: 'me',
@@ -30,8 +27,6 @@ const _partner = AppUser(
 );
 
 void main() {
-  setUpAll(sqfliteFfiInit);
-
   group('チャットの共通関数', () {
     test('1対1の会話IDは、どちらから作っても同じになる', () {
       expect(directRoomId('a', 'b'), directRoomId('b', 'a'));
@@ -59,26 +54,8 @@ void main() {
     });
   });
 
-  // メモリ上の実装と、SQLiteの実装が同じ振る舞いをすることを確かめる
   final factories = <String, Future<ChatRepository> Function()>{
     'InMemoryChatRepository': () async => InMemoryChatRepository(),
-    'SqfliteChatRepository': () async {
-      final db = await AppDatabase.open(
-        path: inMemoryDatabasePath,
-        factory: databaseFactoryFfi,
-      );
-      addTearDown(db.close);
-      for (final id in ['u1', 'u2', 'u3']) {
-        await db.insert('users', {
-          'user_id': id,
-          'email': '$id@example.com',
-          'password_hash': 'hash',
-          'role': 'student',
-          'created_at': DateTime(2026).toIso8601String(),
-        });
-      }
-      return SqfliteChatRepository(db);
-    },
   };
 
   for (final entry in factories.entries) {
@@ -241,14 +218,6 @@ void main() {
       });
     });
   }
-
-  test('SQLite: 登録のないユーザーとは会話を作れない', () async {
-    final repository = await factories['SqfliteChatRepository']!();
-    expect(
-      () => repository.openDirectRoom(userId: 'u1', partnerId: 'nobody'),
-      throwsA(isA<ChatUserNotFoundException>()),
-    );
-  });
 
   group('ChatCenter', () {
     late AuthSession session;

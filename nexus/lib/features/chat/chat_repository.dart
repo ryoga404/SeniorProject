@@ -6,8 +6,8 @@ import 'chat.dart';
 
 /// チャットの保存先。会話（1対1・グループ）・参加者の既読位置・メッセージを持つ。
 ///
-/// 通常は [SqfliteChatRepository]（端末内のSQLite）を使い、テストではメモリ上の
-/// [InMemoryChatRepository] を使う。サーバーのDBに移すときは、同じインターフェースの実装を差し替える。
+/// 通常は `ApiChatRepository`（AWS バックエンド）を使い、テストではメモリ上の
+/// [InMemoryChatRepository] を使う。
 abstract class ChatRepository {
   /// このプロセスの中で、送信・既読などがあったときに通知される。
   ///
