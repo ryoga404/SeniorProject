@@ -28,6 +28,11 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <!-- エミュレータ（x86_64 / OpenGLES）で Impeller が起動直後に落ちて「Lost connection to device」に
+             なるのを避けるため、Android では Skia 描画を使う。実機で問題が無ければ削除してよい -->
+        <meta-data
+            android:name="io.flutter.embedding.android.EnableImpeller"
+            android:value="false" />
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data
