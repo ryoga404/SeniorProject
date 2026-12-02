@@ -83,6 +83,32 @@ void main() {
       expect(parseApiDate('2026-04-09'), date);
       expect(parseApiDateTime('2026-04-09T00:00:00Z').isUtc, isFalse);
     });
+
+    test('triggers onSessionInvalid on 401 SESSION_REPLACED only when authenticated', () async {
+      final events = <String>[];
+      final mock = MockClient(
+        (_) async => _jsonResponse({
+          'code': 'SESSION_REPLACED',
+          'message': '別の端末でログインされたため、ログアウトしました',
+        }, 401),
+      );
+
+      final client = ApiClient(baseUrl: 'https://example.test', httpClient: mock)
+        ..onSessionInvalid = (code, msg) => events.add('$code:$msg');
+
+      // Without token: should NOT fire onSessionInvalid
+      await expectLater(client.getJson('/courses'), throwsA(isA<ApiException>()));
+      expect(events, isEmpty);
+
+      // With token: fires onSessionInvalid and ApiAuthRepository maps to InvalidCredentialsException
+      client.setToken('old-jwt');
+      final auth = ApiAuthRepository(client);
+      await expectLater(
+        () => auth.profile('u1'),
+        throwsA(isA<InvalidCredentialsException>()),
+      );
+      expect(events, ['SESSION_REPLACED:別の端末でログインされたため、ログアウトしました']);
+    });
   });
 
   group('ApiAuthRepository', () {

@@ -38,7 +38,8 @@ class AuthJwtTest(unittest.TestCase):
             auth_jwt.decode_jwt(expired)
         self.assertEqual(ctx.exception.code, "TOKEN_EXPIRED")
 
-        tampered = token[:-1] + ("A" if token[-1] != "A" else "B")
+        # Flip a non-padding character in the signature (last char of 43-char b64url has 2 unused bits)
+        tampered = token[:-2] + ("A" if token[-2] != "A" else "B") + token[-1]
         with self.assertRaises(ApiError) as ctx2:
             auth_jwt.decode_jwt(tampered)
         self.assertEqual(ctx2.exception.code, "UNAUTHORIZED")

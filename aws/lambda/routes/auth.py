@@ -272,6 +272,18 @@ def _create_user_internal(data: dict[str, Any], initial_setup: bool = False) -> 
     }
 
 
+def _issue_session_token(user: dict[str, Any]) -> str:
+    """Issue JWT for login. Non-student accounts allow only one active device at a time."""
+    if not is_student(user["role"]):
+        sid = secrets.token_urlsafe(24)
+        db.execute(
+            "UPDATE users SET active_session_id = :sid WHERE user_id = :uid",
+            {"sid": sid, "uid": user["id"]},
+        )
+        return auth_jwt.encode_jwt(user["id"], user["role"], session_id=sid)
+    return auth_jwt.encode_jwt(user["id"], user["role"])
+
+
 def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], caller: dict[str, Any] | None) -> tuple[int, Any] | None:
     # Public auth endpoints
     if method == "GET" and path == "/auth/status":
@@ -283,7 +295,7 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
             {"role": "admin", "email": body.get("email", ""), "password": body.get("password", "")},
             initial_setup=True,
         )
-        token = auth_jwt.encode_jwt(user["id"], user["role"])
+        token = _issue_session_token(user)
         return 201, {"user": user, "token": token}
 
     if method == "POST" and path == "/auth/login-destinations":
@@ -314,7 +326,7 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
         if not user_row:
             raise ApiError(401, "INVALID_CREDENTIALS", "ログインできません")
         user = _load_app_user(user_row)
-        token = auth_jwt.encode_jwt(user["id"], user["role"])
+        token = _issue_session_token(user)
         return 200, {"user": user, "token": token}
 
     if method == "POST" and path == "/auth/otp/issue":
@@ -424,7 +436,7 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
         if not ok:
             raise ApiError(401, "INVALID_LOGIN_CODE", "認証コードが正しくありません")
         user = _load_app_user(user_row)
-        token = auth_jwt.encode_jwt(user["id"], user["role"])
+        token = _issue_session_token(user)
         return 200, {"user": user, "token": token}
 
     # Authenticated endpoints below
