@@ -1,8 +1,9 @@
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
+
+import '../../util/local_file_io.dart';
 
 /// 端末のファイル選択ダイアログで選ばれたファイル。
 ///
@@ -74,7 +75,7 @@ class FilePickerLocalFileService implements LocalFileService {
           PickedLocalFile(
             name: file.name,
             size: file.size,
-            readBytes: () => File(path).readAsBytes(),
+            readBytes: () => readLocalFileBytes(path),
           ),
         );
       }
@@ -92,10 +93,7 @@ class FilePickerLocalFileService implements LocalFileService {
     // ブラウザは bytes を渡すとダウンロードが始まる（保存先のパスは返らない）
     if (kIsWeb) return true;
     if (path == null) return false;
-    // モバイルは bytes を渡すだけで保存される。デスクトップは保存先のパスだけが返るので自分で書く
-    if (!Platform.isAndroid && !Platform.isIOS) {
-      await File(path).writeAsBytes(bytes, flush: true);
-    }
+    await writeDesktopLocalFileBytes(path, bytes);
     return true;
   }
 }

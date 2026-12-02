@@ -1,3 +1,5 @@
+import 'dart:async' show unawaited;
+
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
@@ -14,12 +16,11 @@ import 'api/api_timetable_repository.dart';
 import 'features/auth/auth_session.dart';
 import 'features/auth/emailjs_config.dart';
 import 'features/auth/emailjs_otp_sender.dart';
-import 'features/auth/http_otp_sender.dart';
 import 'features/auth/image_picker_service.dart';
 import 'features/auth/login_screen.dart';
+import 'features/auth/native_otp_sender_factory.dart';
 import 'features/auth/otp.dart';
 import 'features/auth/session_store.dart';
-import 'features/auth/smtp_otp_sender.dart';
 import 'features/auth/web_otp_sender.dart';
 import 'features/application/application_repository.dart';
 import 'features/application/in_memory_application_repository.dart';
@@ -40,10 +41,10 @@ import 'features/records/records_repository.dart';
 import 'features/subject/subject_repository.dart';
 import 'features/timetable/timetable_repository.dart';
 import 'features/timetable/timetable_viewer.dart';
-import 'home_screen.dart';
+import 'home_screen.dart' deferred as home_screen;
 
 /// 認証コードのメールを送るサーバー（`server/`）の送信URL。省略するとサーバーは使わず、
-/// アプリからGmailへ直接送る（[SmtpOtpSender]）。
+/// アプリからGmailへ直接送る（`SmtpOtpSender`）。
 /// サーバー経由にするときは `--dart-define=OTP_ENDPOINT=http://127.0.0.1:8000/send-otp` のように指定する。
 const String _otpEndpoint = String.fromEnvironment('OTP_ENDPOINT');
 
@@ -89,10 +90,7 @@ OtpSender _createOtpSender() {
       apiKey: _otpApiKey,
     );
   }
-  if (_otpEndpoint.isNotEmpty) {
-    return HttpOtpSender(endpoint: Uri.parse(_otpEndpoint), apiKey: _otpApiKey);
-  }
-  return SmtpOtpSender();
+  return createNativeOtpSender(endpoint: _otpEndpoint, apiKey: _otpApiKey);
 }
 
 /// AWS バックエンド API のベース URL。
@@ -183,7 +181,9 @@ Future<void> main() async {
   final academicRecordsRepository = ApiAcademicRecordsRepository(apiClient);
   final timetableRepository = ApiTimetableRepository(apiClient);
 
-  await session.initialize();
+  // 起動時の認証確認（GET /auth/status）は UI 描画をブロックせずバックグラウンドで開始する。
+  // NotificationCenter / ChatCenter は session の変更通知を購読して自動で追従する。
+  final initFuture = session.initialize();
 
   final featureSettings = await featureSettingsFuture;
   final attendanceSettings = await attendanceSettingsFuture;
@@ -212,6 +212,12 @@ Future<void> main() async {
 
   WidgetsBinding.instance.addObserver(
     _PollingLifecycleObserver(notificationCenter, chatCenter),
+  );
+
+  unawaited(
+    initFuture.catchError((Object e, StackTrace stack) {
+      debugPrint('[起動初期化] セッション初期化に失敗: $e\n$stack');
+    }),
   );
 
   runApp(
@@ -440,25 +446,27 @@ class NexusApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    Widget homeFor() => HomeScreen(
-      subjectRepository: subjectRepository,
-      timetableRepository: timetableRepository,
-      classRepository: classRepository,
-      classRoomRepository: classRoomRepository,
-      applicationRepository: applicationRepository,
-      academicRecordsRepository: academicRecordsRepository,
-      localFileService: localFileService,
-      imagePicker: imagePicker,
-      canEditTimetable: canEditTimetable,
-      timetableViewer: timetableViewer,
-      featureSettings: featureSettings,
-      attendanceSettings: attendanceSettings,
-      gradeSettings: gradeSettings,
-      session: session,
-      notificationCenter: notificationCenter,
-      chatCenter: chatCenter,
-      timetableNotifier: timetableNotifier,
-      classRoomNotifier: classRoomNotifier,
+    Widget homeFor() => _DeferredHomeScreen(
+      builder: () => home_screen.HomeScreen(
+        subjectRepository: subjectRepository,
+        timetableRepository: timetableRepository,
+        classRepository: classRepository,
+        classRoomRepository: classRoomRepository,
+        applicationRepository: applicationRepository,
+        academicRecordsRepository: academicRecordsRepository,
+        localFileService: localFileService,
+        imagePicker: imagePicker,
+        canEditTimetable: canEditTimetable,
+        timetableViewer: timetableViewer,
+        featureSettings: featureSettings,
+        attendanceSettings: attendanceSettings,
+        gradeSettings: gradeSettings,
+        session: session,
+        notificationCenter: notificationCenter,
+        chatCenter: chatCenter,
+        timetableNotifier: timetableNotifier,
+        classRoomNotifier: classRoomNotifier,
+      ),
     );
 
     final auth = session;
@@ -474,7 +482,16 @@ class NexusApp extends StatelessWidget {
               builder: (context, _) {
                 if (!auth.ready) {
                   return const Scaffold(
-                    body: Center(child: CircularProgressIndicator()),
+                    body: Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          CircularProgressIndicator(),
+                          SizedBox(height: 16),
+                          Text('サーバーに接続しています…'),
+                        ],
+                      ),
+                    ),
                   );
                 }
                 // ログインしていない間はログイン画面（ユーザーがいないときは初期管理者の作成）
@@ -484,6 +501,82 @@ class NexusApp extends StatelessWidget {
                 return homeFor();
               },
             ),
+    );
+  }
+}
+
+bool _homeLibraryLoaded = false;
+Future<void>? _homeLibraryFuture;
+
+Future<void> _ensureHomeLibraryLoaded() {
+  if (_homeLibraryLoaded) return Future<void>.value();
+  return _homeLibraryFuture ??= home_screen.loadLibrary().then((_) {
+    _homeLibraryLoaded = true;
+  }, onError: (Object error, StackTrace stack) {
+    _homeLibraryFuture = null;
+    Error.throwWithStackTrace(error, stack);
+  });
+}
+
+/// ログイン画面の表示まで `HomeScreen` および重い機能群（PDF・チャット等）を
+/// 初期バンドルから切り離すための遅延ロードラッパー。
+class _DeferredHomeScreen extends StatefulWidget {
+  const _DeferredHomeScreen({required this.builder});
+
+  final Widget Function() builder;
+
+  @override
+  State<_DeferredHomeScreen> createState() => _DeferredHomeScreenState();
+}
+
+class _DeferredHomeScreenState extends State<_DeferredHomeScreen> {
+  late Future<void> _loadFuture;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadFuture = _ensureHomeLibraryLoaded();
+  }
+
+  void _retry() {
+    setState(() {
+      _loadFuture = _ensureHomeLibraryLoaded();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_homeLibraryLoaded) {
+      return widget.builder();
+    }
+    return FutureBuilder<void>(
+      future: _loadFuture,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.done &&
+            !snapshot.hasError) {
+          return widget.builder();
+        }
+        if (snapshot.hasError) {
+          return Scaffold(
+            body: Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text('画面の読み込みに失敗しました'),
+                  const SizedBox(height: 12),
+                  FilledButton(
+                    onPressed: _retry,
+                    child: const Text('再読み込み'),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }
+        return const Scaffold(
+          body: Center(child: CircularProgressIndicator()),
+        );
+      },
     );
   }
 }

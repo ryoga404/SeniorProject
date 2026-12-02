@@ -1,8 +1,7 @@
-import 'dart:io';
-
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 
+import '../../util/local_file_io.dart';
 import '../class_room/local_file_service.dart' show PickedLocalFile;
 
 /// アイコンにする画像を、端末から選ぶ窓口。
@@ -36,7 +35,7 @@ class FilePickerImagePicker implements ImagePickerService {
     return PickedLocalFile(
       name: file.name,
       size: file.size,
-      readBytes: () async => bytes ?? await File(path!).readAsBytes(),
+      readBytes: () async => bytes ?? await readLocalFileBytes(path!),
     );
   }
 }
