@@ -197,6 +197,75 @@ class HandlerRoutingAndAuthTest(unittest.TestCase):
         self.assertTrue(payload["s3Key"].startswith("chat/D:u1:u2/img-"))
         self.assertIn("s3.ap-southeast-2.amazonaws.com", payload["uploadUrl"])
 
+    def test_single_session_enforcement_for_non_students_only(self) -> None:
+        # 1. Staff token with old sid is rejected with 401 SESSION_REPLACED
+        old_token = auth_jwt.encode_jwt("u-teacher", "teacher", session_id="sid-old")
+        new_token = auth_jwt.encode_jwt("u-teacher", "teacher", session_id="sid-new")
+        with mock.patch.object(
+            db,
+            "query_one",
+            return_value={"user_id": "u-teacher", "role": "teacher", "active_session_id": "sid-new"},
+        ):
+            res_old = handler.lambda_handler(_make_event("GET", "/courses", token=old_token), None)
+            self.assertEqual(res_old["statusCode"], 401)
+            body_old = json.loads(res_old["body"])
+            self.assertEqual(body_old["code"], "SESSION_REPLACED")
+            self.assertIn("別の端末", body_old["message"])
+
+        with mock.patch.object(
+            db,
+            "query_one",
+            return_value={"user_id": "u-teacher", "role": "teacher", "active_session_id": "sid-new"},
+        ), mock.patch.object(db, "query", return_value=[]):
+            res_new = handler.lambda_handler(_make_event("GET", "/courses", token=new_token), None)
+            self.assertEqual(res_new["statusCode"], 200)
+
+        # 2. Student tokens are allowed concurrently (never rejected by active_session_id)
+        stu_token = auth_jwt.encode_jwt("u-stu", "student")
+        with mock.patch.object(
+            db,
+            "query_one",
+            return_value={"user_id": "u-stu", "role": "student", "active_session_id": "other-sid"},
+        ), mock.patch.object(db, "query", return_value=[]):
+            res_stu = handler.lambda_handler(_make_event("GET", "/courses", token=stu_token), None)
+            self.assertEqual(res_stu["statusCode"], 200)
+
+        # 3. dev-login issues sid & updates active_session_id for staff, but not for students
+        exec_calls: list[tuple[str, dict[str, Any]]] = []
+
+        def fake_exec(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None) -> int:
+            exec_calls.append((sql, params or {}))
+            return 1
+
+        with mock.patch.object(
+            db,
+            "query_one",
+            side_effect=[
+                {"user_id": "u-admin", "email": "admin@example.com", "password_hash": "", "role": "admin"},
+            ],
+        ), mock.patch.object(db, "execute", side_effect=fake_exec):
+            status, body = auth_routes.handle("POST", "/auth/dev-login", {"email": "admin@example.com"}, {}, None)  # type: ignore[misc]
+        self.assertEqual(status, 200)
+        claims = auth_jwt.decode_jwt(body["token"])
+        self.assertTrue(claims.get("sid"))
+        self.assertEqual(len(exec_calls), 1)
+        self.assertIn("active_session_id", exec_calls[0][0])
+        self.assertEqual(exec_calls[0][1]["sid"], claims["sid"])
+
+        exec_calls.clear()
+        with mock.patch.object(
+            db,
+            "query_one",
+            side_effect=[
+                {"user_id": "u-stu", "email": "stu@example.com", "password_hash": "", "role": "student"},
+                {"last_name": "山田", "first_name": "太郎", "student_number": "S001"},
+            ],
+        ), mock.patch.object(db, "execute", side_effect=fake_exec):
+            status, body = auth_routes.handle("POST", "/auth/dev-login", {"email": "stu@example.com"}, {}, None)  # type: ignore[misc]
+        self.assertEqual(status, 200)
+        self.assertNotIn("sid", auth_jwt.decode_jwt(body["token"]))
+        self.assertEqual(exec_calls, [])
+
 
 class AuthRoutesTest(unittest.TestCase):
     def test_teacher_cannot_modify_admin_by_downgrading_role(self) -> None:

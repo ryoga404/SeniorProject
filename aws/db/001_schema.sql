@@ -36,15 +36,17 @@ CREATE TABLE IF NOT EXISTS roles (
 );
 
 CREATE TABLE IF NOT EXISTS users (
-  user_id       TEXT PRIMARY KEY,
-  email         CITEXT NOT NULL UNIQUE,
-  password_hash TEXT NOT NULL,
-  role          TEXT NOT NULL CHECK (role IN (
+  user_id           TEXT PRIMARY KEY,
+  email             CITEXT NOT NULL UNIQUE,
+  password_hash     TEXT NOT NULL,
+  role              TEXT NOT NULL CHECK (role IN (
     'admin', 'teacher_senior', 'teacher', 'teacher_career',
     'teacher_clerk', 'teacher_publicity', 'student'
   )),
-  created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  active_session_id TEXT
 );
+ALTER TABLE users ADD COLUMN IF NOT EXISTS active_session_id TEXT;
 
 CREATE TABLE IF NOT EXISTS student_masters (
   user_id         TEXT PRIMARY KEY REFERENCES users (user_id) ON DELETE CASCADE,

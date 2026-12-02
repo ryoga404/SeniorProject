@@ -216,6 +216,7 @@ Future<void> main() async {
 
   runApp(
     NexusApp(
+      scaffoldMessengerKey: _messengerKey,
       session: session,
       featureSettings: featureSettings,
       attendanceSettings: attendanceSettings,
@@ -314,6 +315,7 @@ class NexusApp extends StatelessWidget {
     NotificationRepository? notificationRepository,
     NotificationCenter? notificationCenter,
     ChatCenter? chatCenter,
+    GlobalKey<ScaffoldMessengerState>? scaffoldMessengerKey,
   }) {
     final classes = classRepository ?? InMemoryClassRepository();
     final rooms =
@@ -345,6 +347,7 @@ class NexusApp extends StatelessWidget {
       session: session,
       notificationCenter: notificationCenter,
       chatCenter: chatCenter,
+      scaffoldMessengerKey: scaffoldMessengerKey,
       // 時間割を追加・更新したとき、そのクラスのメンバーへの通知を作る
       timetableNotifier: TimetableChangeNotifier(
         classRoomRepository: rooms,
@@ -379,6 +382,7 @@ class NexusApp extends StatelessWidget {
     required this.session,
     required this.notificationCenter,
     required this.chatCenter,
+    required this.scaffoldMessengerKey,
     required this.timetableNotifier,
     required this.classRoomNotifier,
   });
@@ -425,6 +429,9 @@ class NexusApp extends StatelessWidget {
   /// チャット（1対1のテキスト）。省略するとサイドバーの「チャット」は何も起きない。
   final ChatCenter? chatCenter;
 
+  /// アプリ全体で SnackBar を出すためのキー（別端末ログイン通知など）
+  final GlobalKey<ScaffoldMessengerState>? scaffoldMessengerKey;
+
   /// 時間割を追加・更新したときに、そのクラスのユーザーへの通知を作る。
   final TimetableChangeNotifier timetableNotifier;
 
@@ -456,6 +463,7 @@ class NexusApp extends StatelessWidget {
 
     final auth = session;
     return MaterialApp(
+      scaffoldMessengerKey: scaffoldMessengerKey,
       title: 'NEXUS',
       debugShowCheckedModeBanner: false,
       theme: _buildTheme(),
