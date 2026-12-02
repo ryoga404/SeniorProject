@@ -518,13 +518,67 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
                         INSERT INTO chat_room_members (room_id, user_id, role, joined_at, left_at, last_read_message_id)
                         VALUES (:rid, :uid, 'member', CAST(:now AS TIMESTAMPTZ), NULL, :latest)
                         ON CONFLICT (room_id, user_id) DO UPDATE SET
+                          role = 'member',
                           joined_at = EXCLUDED.joined_at,
                           left_at = NULL,
-                          last_read_message_id = EXCLUDED.last_read_message_id
+                          last_read_message_id = EXCLUDED.last_read_message_id,
+                          sort_order = DEFAULT
                         """,
                         {"rid": room_id, "uid": mid, "now": now_ts, "latest": latest},
                         tx_id=tx,
                     )
+            return 200, {"ok": True}
+
+        if len(parts) == 4 and parts[3] == "leave" and method == "POST":
+            now_ts = auth_jwt.now_iso()
+            s3_keys_to_delete: list[str] = []
+            with db.transaction() as tx:
+                room = _require_group_member(room_id, uid, tx_id=tx)
+                db.execute(
+                    """
+                    UPDATE chat_room_members
+                    SET left_at = CAST(:now AS TIMESTAMPTZ), role = 'member'
+                    WHERE room_id = :rid AND user_id = :uid AND left_at IS NULL
+                    """,
+                    {"now": now_ts, "rid": room_id, "uid": uid},
+                    tx_id=tx,
+                )
+                remaining = _member_ids(room_id, tx_id=tx)
+                if not remaining:
+                    icon_row = db.query_one(
+                        "SELECT s3_key FROM chat_room_icons WHERE room_id = :rid LIMIT 1",
+                        {"rid": room_id},
+                        tx_id=tx,
+                    )
+                    if icon_row and icon_row.get("s3_key"):
+                        s3_keys_to_delete.append(icon_row["s3_key"])
+                    att_rows = db.query(
+                        """
+                        SELECT a.s3_key FROM chat_attachments a
+                        JOIN chat_messages m ON m.message_id = a.message_id
+                        WHERE m.room_id = :rid
+                        """,
+                        {"rid": room_id},
+                        tx_id=tx,
+                    )
+                    for row in att_rows:
+                        if row.get("s3_key"):
+                            s3_keys_to_delete.append(row["s3_key"])
+                    db.execute("DELETE FROM chat_rooms WHERE room_id = :rid", {"rid": room_id}, tx_id=tx)
+                elif room.get("created_by") == uid:
+                    new_owner = remaining[0]
+                    db.execute(
+                        "UPDATE chat_rooms SET created_by = :owner WHERE room_id = :rid",
+                        {"owner": new_owner, "rid": room_id},
+                        tx_id=tx,
+                    )
+                    db.execute(
+                        "UPDATE chat_room_members SET role = 'admin' WHERE room_id = :rid AND user_id = :owner",
+                        {"owner": new_owner, "rid": room_id},
+                        tx_id=tx,
+                    )
+            for key in s3_keys_to_delete:
+                s3_media.delete_object(key)
             return 200, {"ok": True}
 
         if len(parts) == 5 and parts[3] == "members" and method == "DELETE":
