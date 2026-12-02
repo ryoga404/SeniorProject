@@ -429,6 +429,31 @@ void main() {
       expect(img?.bytes, [137, 80, 78, 71]);
       expect(rawPaths.first, 'POST api.example.test/chat/rooms/D%3Au1%3Au2/attachments/presign');
     });
+
+    test('leaveGroup calls POST /chat/rooms/{roomId}/leave and maps access errors', () async {
+      var notified = 0;
+      String? capturedPath;
+      final mock = MockClient((request) async {
+        capturedPath = '${request.method} ${request.url.path}';
+        if (request.url.path == '/chat/rooms/grp%3A1/leave') {
+          return _jsonResponse({'ok': true});
+        }
+        return _jsonResponse({'code': 'CHAT_ROOM_ACCESS', 'message': 'アクセス不可'}, 403);
+      });
+
+      final client = ApiClient(baseUrl: 'https://api.example.test', httpClient: mock);
+      final repo = ApiChatRepository(client);
+      repo.changes.addListener(() => notified++);
+
+      await repo.leaveGroup(roomId: 'grp:1', userId: 'u2');
+      expect(capturedPath, 'POST /chat/rooms/grp%3A1/leave');
+      expect(notified, 1);
+
+      await expectLater(
+        () => repo.leaveGroup(roomId: 'D:u1:u2', userId: 'u1'),
+        throwsA(isA<ChatRoomAccessException>()),
+      );
+    });
   });
 
   group('ApiNotificationRepository, ApiApplicationRepository & ApiAcademicRecordsRepository', () {

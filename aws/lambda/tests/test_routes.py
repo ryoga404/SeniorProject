@@ -413,6 +413,71 @@ class ChatAndNotificationRoutesTest(unittest.TestCase):
             notification_routes.handle("POST", "/notifications/abc/read", {}, {}, caller)
         self.assertEqual(ctx2.exception.status_code, 400)
 
+    def test_chat_leave_group_transfers_owner_or_deletes_empty_room(self) -> None:
+        # 1. Direct room cannot be left
+        direct_caller = {"user_id": "u1", "role": "student"}
+        with mock.patch.object(db, "transaction", _fake_tx), \
+             mock.patch.object(
+                 db,
+                 "query_one",
+                 side_effect=[{"room_id": "D:u1:u2"}, {"room_id": "D:u1:u2", "kind": "direct", "created_by": None}],
+             ):
+            with self.assertRaises(ApiError) as ctx:
+                chat_routes.handle("POST", "/chat/rooms/D:u1:u2/leave", {}, {}, direct_caller)
+        self.assertEqual(ctx.exception.status_code, 403)
+        self.assertEqual(ctx.exception.code, "CHAT_ROOM_ACCESS")
+
+        # 2. Creator leaves -> transfers created_by and admin role to first remaining member
+        executed_calls: list[tuple[str, dict[str, Any]]] = []
+
+        def fake_exec(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None) -> int:
+            executed_calls.append((sql, params or {}))
+            return 1
+
+        with mock.patch.object(db, "transaction", _fake_tx), \
+             mock.patch.object(
+                 db,
+                 "query_one",
+                 side_effect=[{"room_id": "grp:1"}, {"room_id": "grp:1", "kind": "group", "created_by": "u1"}],
+             ), \
+             mock.patch.object(db, "query", return_value=[{"user_id": "u2"}, {"user_id": "u3"}]), \
+             mock.patch.object(db, "execute", side_effect=fake_exec):
+            status, body = chat_routes.handle("POST", "/chat/rooms/grp:1/leave", {}, {}, direct_caller)  # type: ignore[misc]
+        self.assertEqual(status, 200)
+        self.assertEqual(body, {"ok": True})
+        self.assertTrue(any("UPDATE chat_rooms SET created_by = :owner" in s and p["owner"] == "u2" for s, p in executed_calls))
+        self.assertTrue(any("SET role = 'admin'" in s and p["owner"] == "u2" for s, p in executed_calls))
+
+        # 3. Last member leaves -> deletes room and cleans up S3 icon + attachment keys
+        executed_calls.clear()
+        deleted_s3: list[str] = []
+
+        def fake_query(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
+            if "FROM chat_room_members" in sql:
+                return []
+            if "FROM chat_attachments" in sql:
+                return [{"s3_key": "chat/grp:1/img-1.png"}]
+            return []
+
+        with mock.patch.object(db, "transaction", _fake_tx), \
+             mock.patch.object(
+                 db,
+                 "query_one",
+                 side_effect=[
+                     {"room_id": "grp:1"},
+                     {"room_id": "grp:1", "kind": "group", "created_by": "u2"},
+                     {"s3_key": "icons/rooms/grp:1.png"},
+                 ],
+             ), \
+             mock.patch.object(db, "query", side_effect=fake_query), \
+             mock.patch.object(db, "execute", side_effect=fake_exec), \
+             mock.patch.object(s3_media, "delete_object", side_effect=deleted_s3.append):
+            status, body = chat_routes.handle("POST", "/chat/rooms/grp:1/leave", {}, {}, {"user_id": "u2", "role": "student"})  # type: ignore[misc]
+        self.assertEqual(status, 200)
+        self.assertEqual(body, {"ok": True})
+        self.assertTrue(any("DELETE FROM chat_rooms" in s for s, _ in executed_calls))
+        self.assertEqual(deleted_s3, ["icons/rooms/grp:1.png", "chat/grp:1/img-1.png"])
+
     def test_notification_batch_handles_unknown_kind_without_fk_crash(self) -> None:
         caller = {"user_id": "u1", "role": "teacher"}
         captured: list[list[dict[str, Any]]] = []
