@@ -526,6 +526,7 @@ class ChatRoomInfo {
   ChatRoomInfo copyWith({
     List<String>? memberIds,
     String? name,
+    String? createdBy,
     DateTime? iconUpdatedAt,
     bool clearIcon = false,
   }) =>
@@ -534,7 +535,7 @@ class ChatRoomInfo {
         kind: kind,
         memberIds: memberIds ?? this.memberIds,
         name: name ?? this.name,
-        createdBy: createdBy,
+        createdBy: createdBy ?? this.createdBy,
         iconUpdatedAt: clearIcon ? null : (iconUpdatedAt ?? this.iconUpdatedAt),
       );
 

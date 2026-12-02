@@ -108,6 +108,81 @@ void main() {
         expect(info.iconUpdatedAt, isNull);
       });
 
+      test('参加者はグループから退出でき、会話一覧・メッセージに出なくなる', () async {
+        await repository.send(roomId: roomId, senderId: 'u1', body: 'こんにちは');
+
+        await repository.leaveGroup(roomId: roomId, userId: 'u2');
+
+        final info = await repository.roomInfo(roomId, userId: 'u1');
+        expect(info.memberIds, ['u1', 'u3']);
+        // 作成者でない人が抜けても、作成者はそのまま
+        expect(info.createdBy, 'u1');
+        expect(await repository.rooms('u2'), isEmpty);
+        expect(await repository.unreadTotal('u2'), 0);
+        expect(
+          () => repository.roomInfo(roomId, userId: 'u2'),
+          throwsA(isA<ChatRoomAccessException>()),
+        );
+        expect(
+          () => repository.messages(roomId, userId: 'u2'),
+          throwsA(isA<ChatRoomAccessException>()),
+        );
+        expect(
+          () => repository.send(roomId: roomId, senderId: 'u2', body: 'x'),
+          throwsA(isA<ChatRoomAccessException>()),
+        );
+      });
+
+      test('作成者が退出すると、残った先頭の人が作成者になる', () async {
+        await repository.leaveGroup(roomId: roomId, userId: 'u1');
+
+        final info = await repository.roomInfo(roomId, userId: 'u2');
+        expect(info.memberIds, ['u2', 'u3']);
+        expect(info.createdBy, 'u2');
+        // 引き継いだ人は、メンバーを外せる（外したあとも 2 人以上残るように、先に 1 人招待する）
+        await repository.addGroupMembers(
+          roomId: roomId,
+          userId: 'u2',
+          memberIds: ['u4'],
+        );
+        await repository.removeGroupMember(
+          roomId: roomId,
+          userId: 'u2',
+          memberId: 'u3',
+        );
+        expect(
+          (await repository.roomInfo(roomId, userId: 'u2')).memberIds,
+          ['u2', 'u4'],
+        );
+      });
+
+      test('参加者でない人・1対1の会話では退出できない', () async {
+        expect(
+          () => repository.leaveGroup(roomId: roomId, userId: 'stranger'),
+          throwsA(isA<ChatRoomAccessException>()),
+        );
+        final direct = await repository.openDirectRoom(
+          userId: 'u1',
+          partnerId: 'u2',
+        );
+        expect(
+          () => repository.leaveGroup(roomId: direct, userId: 'u1'),
+          throwsA(isA<ChatRoomAccessException>()),
+        );
+      });
+
+      test('退出したあと、招待されると再び参加できる', () async {
+        await repository.leaveGroup(roomId: roomId, userId: 'u3');
+        await repository.addGroupMembers(
+          roomId: roomId,
+          userId: 'u1',
+          memberIds: ['u3'],
+        );
+
+        final info = await repository.roomInfo(roomId, userId: 'u3');
+        expect(info.memberIds, containsAll(['u1', 'u2', 'u3']));
+      });
+
       test('名前が空・人数が足りないグループは作れない', () async {
         expect(
           () => repository.createGroupRoom(

@@ -235,6 +235,11 @@ class _ChatScreenState extends State<ChatScreen> {
                 loadUsers: widget.loadUsers,
                 onBack:
                     wide ? null : () => setState(() => _selectedRoomId = null),
+                // グループから退出したら、会話を閉じて一覧に戻る（広い画面でも選択を解除する）
+                onLeft: () {
+                  setState(() => _selectedRoomId = null);
+                  _loadRooms();
+                },
               );
 
         // 狭い画面で会話を開いているときは、会話側のヘッダーを使うので AppBar は出さない
@@ -614,6 +619,7 @@ class _ChatConversation extends StatefulWidget {
     this.icons,
     this.pollInterval,
     this.onBack,
+    this.onLeft,
   });
 
   final LocalFileService fileService;
@@ -637,6 +643,9 @@ class _ChatConversation extends StatefulWidget {
 
   /// 戻るボタンを押したとき。null なら戻るボタンを出さない（横に並べているとき）
   final VoidCallback? onBack;
+
+  /// グループから退出したとき。呼び出し側はこの会話を閉じて一覧に戻る
+  final VoidCallback? onLeft;
 
   @override
   State<_ChatConversation> createState() => _ChatConversationState();
@@ -1112,9 +1121,10 @@ class _ChatConversationState extends State<_ChatConversation> {
     );
   }
 
-  /// グループの情報ポップアップ（招待・メンバー削除・メンバー情報・アイコン・グループ名）を開く
-  void _openGroupInfo() {
-    showChatGroupDialog(
+  /// グループの情報ポップアップ（招待・メンバー削除・メンバー情報・アイコン・グループ名・退出）を開く。
+  /// 退出して閉じたときは、会話を閉じて一覧に戻る
+  Future<void> _openGroupInfo() async {
+    final left = await showChatGroupDialog(
       context,
       repository: widget.chat.repository,
       user: widget.user,
@@ -1124,6 +1134,7 @@ class _ChatConversationState extends State<_ChatConversation> {
       loadProfile: widget.loadProfile,
       icons: widget.icons,
     );
+    if (left && mounted) widget.onLeft?.call();
   }
 
   Widget _buildHeader() {

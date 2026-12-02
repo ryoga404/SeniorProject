@@ -141,6 +141,13 @@ abstract class ChatRepository {
     required String name,
   });
 
+  /// [userId] 自身がグループから退出する。グループの参加者なら誰でもできる。
+  ///
+  /// 退出すると、会話一覧に出なくなり、メッセージも読めなくなる（以降は [ChatRoomAccessException]）。
+  /// 作成者が退出したときは、残ったメンバーのうち先頭の人が新しい作成者になる
+  /// （メンバーを外す権限が引き継がれる）。1対1の会話・参加者でないときは [ChatRoomAccessException]
+  Future<void> leaveGroup({required String roomId, required String userId});
+
   /// グループのアイコン画像（PNG）。設定していなければ null
   Future<Uint8List?> groupIcon(String roomId, {required String userId});
 
@@ -500,6 +507,32 @@ class InMemoryChatRepository implements ChatRepository {
     final groupName = validateChatGroupName(name);
     if (groupName == info.name) return;
     _rooms[roomId] = info.copyWith(name: groupName);
+    _signal.changed();
+  }
+
+  @override
+  Future<void> leaveGroup({
+    required String roomId,
+    required String userId,
+  }) async {
+    final info = _requireGroupMember(roomId, userId);
+    final remaining = [
+      for (final id in info.memberIds)
+        if (id != userId) id,
+    ];
+    _lastRead.remove(_key(roomId, userId));
+    if (remaining.isEmpty) {
+      // 最後の1人が抜けたら、グループごと無くす
+      _rooms.remove(roomId);
+      _groupIcons.remove(roomId);
+      _messages.removeWhere((m) => m.roomId == roomId);
+    } else {
+      _rooms[roomId] = info.copyWith(
+        memberIds: remaining,
+        // 作成者が抜けたら、残った先頭の人に引き継ぐ
+        createdBy: info.createdBy == userId ? remaining.first : null,
+      );
+    }
     _signal.changed();
   }
 

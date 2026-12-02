@@ -23,6 +23,8 @@ const Key kChatGroupInviteKey = ValueKey('chat_group_invite');
 const Key kChatGroupInviteSubmitKey = ValueKey('chat_group_invite_submit');
 const Key kChatGroupErrorKey = ValueKey('chat_group_error');
 const Key kChatGroupRemoveConfirmKey = ValueKey('chat_group_remove_confirm');
+const Key kChatGroupLeaveKey = ValueKey('chat_group_leave');
+const Key kChatGroupLeaveConfirmKey = ValueKey('chat_group_leave_confirm');
 Key chatGroupMemberKey(String userId) => ValueKey('chat_group_member_$userId');
 Key chatGroupMemberRemoveKey(String userId) =>
     ValueKey('chat_group_member_remove_$userId');
@@ -31,9 +33,12 @@ Key chatGroupInviteCandidateKey(String userId) =>
 
 /// グループの情報ポップアップを開く。
 ///
-/// グループの参加者なら誰でも、グループ名・アイコンの変更とメンバーの招待、メンバー情報（名前・
-/// ふりがな・ロール）の閲覧ができる。メンバーを外せるのは、グループを作った人だけ。
-Future<void> showChatGroupDialog(
+/// グループの参加者なら誰でも、グループ名・アイコンの変更とメンバーの招待、メンバー情報（名前・ふりがな・
+/// ロール）の閲覧、グループからの退出ができる。メンバーを外せるのは、グループを作った人だけ。
+///
+/// グループから退出してポップアップを閉じたときは true を返す（呼び出し側は会話を閉じて一覧に戻る）。
+/// それ以外（「閉じる」で閉じた）は false。
+Future<bool> showChatGroupDialog(
   BuildContext context, {
   required ChatRepository repository,
   required AppUser user,
@@ -42,8 +47,8 @@ Future<void> showChatGroupDialog(
   required ImagePickerService imagePicker,
   UserProfileLoader? loadProfile,
   UserIconCache? icons,
-}) {
-  return showDialog<void>(
+}) async {
+  final left = await showDialog<bool>(
     context: context,
     builder: (_) => _GroupDialog(
       repository: repository,
@@ -55,6 +60,7 @@ Future<void> showChatGroupDialog(
       icons: icons,
     ),
   );
+  return left == true;
 }
 
 class _GroupDialog extends StatefulWidget {
@@ -91,6 +97,9 @@ class _GroupDialogState extends State<_GroupDialog> {
   bool _reloading = false;
   bool _reloadAgain = false;
 
+  /// 退出を実行中・完了した。退出後はグループ情報を読めなくなるので、読み直しでエラー表示にしない
+  bool _leaving = false;
+
   /// 操作に失敗したときのメッセージ
   String? _error;
 
@@ -123,6 +132,7 @@ class _GroupDialogState extends State<_GroupDialog> {
   }
 
   Future<void> _reload() async {
+    if (_leaving) return;
     // 読み込み中に変更があったら、終わってからもう一度読む
     if (_reloading) {
       _reloadAgain = true;
@@ -301,6 +311,68 @@ class _GroupDialogState extends State<_GroupDialog> {
     );
   }
 
+  // ---- 退出 ----
+
+  /// 自分がグループから退出する。確認してから実行し、成功したらポップアップを true で閉じる
+  Future<void> _confirmLeave(ChatRoomInfo info) async {
+    if (_busy) return;
+    final isCreator = info.createdBy == widget.user.id;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('グループから退出'),
+        content: Text(
+          '「${info.name}」から退出しますか？\n'
+          '退出すると、このグループのメッセージは読めなくなり、会話一覧からも消えます。'
+          '再び参加するには、メンバーに招待してもらう必要があります。'
+          '${isCreator ? '\n\nあなたはグループの作成者です。退出すると、残ったメンバーの先頭の人に作成者の権限（メンバーを外す権限）が引き継がれます。' : ''}',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('キャンセル'),
+          ),
+          FilledButton(
+            key: kChatGroupLeaveConfirmKey,
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(context).colorScheme.error,
+              foregroundColor: Theme.of(context).colorScheme.onError,
+            ),
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('退出する'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() {
+      _busy = true;
+      _leaving = true;
+      _error = null;
+    });
+    try {
+      await widget.repository.leaveGroup(
+        roomId: widget.roomId,
+        userId: widget.user.id,
+      );
+      if (mounted) Navigator.of(context).pop(true);
+    } on ChatException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _leaving = false;
+        _busy = false;
+        _error = e.message;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _leaving = false;
+        _busy = false;
+        _error = '退出できませんでした。もう一度お試しください';
+      });
+    }
+  }
+
   // ---- 表示 ----
 
   @override
@@ -367,6 +439,19 @@ class _GroupDialogState extends State<_GroupDialog> {
           ],
         ),
         for (final id in info.memberIds) _buildMember(info, id, isCreator),
+        const Divider(height: 24),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            key: kChatGroupLeaveKey,
+            style: TextButton.styleFrom(
+              foregroundColor: theme.colorScheme.error,
+            ),
+            onPressed: _busy ? null : () => _confirmLeave(info),
+            icon: const Icon(Icons.logout),
+            label: const Text('グループから退出'),
+          ),
+        ),
       ],
     );
   }

@@ -344,6 +344,21 @@ class ApiChatRepository implements ChatRepository {
   }
 
   @override
+  Future<void> leaveGroup({
+    required String roomId,
+    required String userId,
+  }) async {
+    try {
+      await _client.postJson(
+        '/chat/rooms/${Uri.encodeComponent(roomId)}/leave',
+      );
+      _signal.changed();
+    } on ApiException catch (e) {
+      _rethrowChat(e);
+    }
+  }
+
+  @override
   Future<Uint8List?> groupIcon(String roomId, {required String userId}) async {
     try {
       final data = await _client.getJson(
