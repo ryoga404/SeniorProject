@@ -43,6 +43,19 @@ class ApiClient {
 
   String? _token;
 
+  /// ログイン中のトークンがサーバーに拒否されたとき（別の端末でログインされた・期限切れなど）に呼ばれる。
+  /// 引数はエラーコード（`SESSION_REPLACED` など）とサーバーのメッセージ。
+  /// 呼び出し側はここでログアウトし、ログイン画面に戻す。トークンを持っていないとき（ログイン前の
+  /// 失敗など）は呼ばれない。
+  void Function(String code, String message)? onSessionInvalid;
+
+  /// トークンが無効になったことを表すエラーコード
+  static const Set<String> _sessionInvalidCodes = {
+    'SESSION_REPLACED',
+    'TOKEN_EXPIRED',
+    'UNAUTHORIZED',
+  };
+
   String? get token => _token;
 
   void setToken(String? value) {
@@ -156,11 +169,19 @@ class ApiClient {
     }
 
     if (response.statusCode >= 400) {
+      final code =
+          (decoded['code'] as String?) ?? 'HTTP_${response.statusCode}';
+      final message =
+          (decoded['message'] as String?) ?? 'サーバーエラー (${response.statusCode})';
+      if (response.statusCode == 401 &&
+          _token != null &&
+          _sessionInvalidCodes.contains(code)) {
+        onSessionInvalid?.call(code, message);
+      }
       throw ApiException(
         statusCode: response.statusCode,
-        code: (decoded['code'] as String?) ?? 'HTTP_${response.statusCode}',
-        message:
-            (decoded['message'] as String?) ?? 'サーバーエラー (${response.statusCode})',
+        code: code,
+        message: message,
         details: (decoded['details'] is Map<String, dynamic>)
             ? decoded['details'] as Map<String, dynamic>
             : const {},

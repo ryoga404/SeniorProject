@@ -106,6 +106,11 @@ const String _apiBaseUrl = String.fromEnvironment(
 /// Aurora Serverless の 0 ACU 自動一時停止を節約するため 15 秒にする。
 const Duration _pollInterval = Duration(seconds: 15);
 
+/// アプリ全体で SnackBar を出すためのキー。ログイン中に別の端末でログインされたときなど、
+/// 画面の外（API 通信の層）からお知らせを出すのに使う。
+final GlobalKey<ScaffoldMessengerState> _messengerKey =
+    GlobalKey<ScaffoldMessengerState>();
+
 /// アプリがバックグラウンドへ移った際にポーリングを一時停止し、
 /// Aurora Serverless の自動一時停止（0 ACU）を妨げないようにする。
 class _PollingLifecycleObserver with WidgetsBindingObserver {
@@ -151,6 +156,27 @@ Future<void> main() async {
     onLogout: () => apiClient.setToken(null),
   );
   final configuredClassRoomRepository = ApiClassRoomRepository(apiClient);
+
+  // ログイン中にトークンが拒否されたら（別の端末でログインされた・期限切れ）、ログアウトして知らせる。
+  // 学生以外のアカウントは同時に1台でしかログインできず、あとからログインした端末が有効になる。
+  // 通知・チャットの定期更新で、数十秒以内に気づく。複数のAPI呼び出しが同時に失敗しても、
+  // ログアウトは1回だけ（ログイン中のときだけ処理する）
+  apiClient.onSessionInvalid = (code, message) {
+    if (session.currentUser == null) return;
+    session.logout();
+    _messengerKey.currentState
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            code == 'SESSION_REPLACED'
+                ? message
+                : 'ログインの有効期限が切れました。もう一度ログインしてください',
+          ),
+          duration: const Duration(seconds: 10),
+        ),
+      );
+  };
   final notificationRepository = ApiNotificationRepository(apiClient);
   final chatRepository = ApiChatRepository(apiClient);
   final applicationRepository = ApiApplicationRepository(apiClient);

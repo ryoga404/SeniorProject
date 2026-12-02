@@ -19,6 +19,7 @@ class ApiAuthRepository implements AuthRepository {
       case 'INVALID_CREDENTIALS':
       case 'UNAUTHORIZED':
       case 'TOKEN_EXPIRED':
+      case 'SESSION_REPLACED':
         throw const InvalidCredentialsException();
       case 'INVALID_LOGIN_CODE':
         throw const InvalidLoginCodeException();
