@@ -120,6 +120,55 @@ def _validate_emails(emails: list[tuple[str, str]]) -> None:
         seen.add(low)
 
 
+def _normalize_course_ids(raw: Any) -> list[str]:
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise ApiError(400, "INVALID_USER_INPUT", "所属学科の形式が不正です")
+    seen: set[str] = set()
+    out: list[str] = []
+    for item in raw:
+        cid = str(item or "").strip()
+        if cid and cid not in seen:
+            seen.add(cid)
+            out.append(cid)
+    return out
+
+
+def _replace_student_courses(uid: str, course_ids: list[str], tx_id: str) -> None:
+    for cid in course_ids:
+        exists = db.query_one(
+            "SELECT course_id FROM courses WHERE course_id = :cid LIMIT 1",
+            {"cid": cid},
+            tx_id=tx_id,
+        )
+        if not exists:
+            raise ApiError(400, "INVALID_USER_INPUT", f"学科「{cid}」は登録されていません")
+    db.execute("DELETE FROM student_courses WHERE user_id = :uid", {"uid": uid}, tx_id=tx_id)
+    for idx, cid in enumerate(course_ids):
+        db.execute(
+            """
+            INSERT INTO student_courses (user_id, course_id, sort_order)
+            VALUES (:uid, :cid, :so)
+            """,
+            {"uid": uid, "cid": cid, "so": idx},
+            tx_id=tx_id,
+        )
+
+
+def _load_student_course_ids(uid: str, tx_id: str | None = None) -> list[str]:
+    rows = db.query(
+        """
+        SELECT course_id FROM student_courses
+        WHERE user_id = :uid
+        ORDER BY sort_order ASC, course_id ASC
+        """,
+        {"uid": uid},
+        tx_id=tx_id,
+    )
+    return [r["course_id"] for r in rows]
+
+
 def _create_user_internal(data: dict[str, Any], initial_setup: bool = False) -> dict[str, Any]:
     role = str(data.get("role") or "")
     if role not in ROLE_LEVEL:
@@ -143,6 +192,7 @@ def _create_user_internal(data: dict[str, Any], initial_setup: bool = False) -> 
 
     uid = new_id("user")
     password_hash = "" if is_student(role) else auth_jwt.hash_for_storage(password)
+    course_ids = _normalize_course_ids(data.get("courseIds")) if is_student(role) else []
     now_ts = auth_jwt.now_iso()
 
     with db.transaction() as tx:
@@ -225,6 +275,8 @@ def _create_user_internal(data: dict[str, Any], initial_setup: bool = False) -> 
                 {"uid": uid, "ln": last_name, "fn": first_name, "num": number},
                 tx_id=tx,
             )
+            if course_ids:
+                _replace_student_courses(uid, course_ids, tx_id=tx)
         elif is_teacher(role):
             db.execute(
                 """
@@ -636,6 +688,8 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
                         {"uid": target_uid, "ln": last_name, "fn": first_name, "num": number},
                         tx_id=tx,
                     )
+                    if "courseIds" in body and body["courseIds"] is not None:
+                        _replace_student_courses(target_uid, _normalize_course_ids(body["courseIds"]), tx_id=tx)
                 elif is_teacher(new_role):
                     db.execute(
                         """
@@ -694,6 +748,7 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
 
             tbl = "student_masters" if is_student(user["role"]) else "teacher_masters"
             m = db.query_one(f"SELECT * FROM {tbl} WHERE user_id = :uid LIMIT 1", {"uid": target_uid}) or {}
+            course_ids = _load_student_course_ids(target_uid) if is_student(user["role"]) else []
             return 200, {
                 "profile": {
                     "user": user,
@@ -706,6 +761,7 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
                     "birthDate": m.get("birth_date") or "",
                     "phone1": m.get("phone1") or "",
                     "phone2": m.get("phone2") or "",
+                    "courseIds": course_ids,
                     "emails": emails,
                 }
             }

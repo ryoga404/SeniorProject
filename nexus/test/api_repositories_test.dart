@@ -194,6 +194,104 @@ void main() {
       expect(downloaded, [9, 8, 7]);
       expect(steps, contains('PUT bucket.s3.ap-southeast-2.amazonaws.com/icons/users/u1.png'));
     });
+
+    test('sends and parses student courseIds on createUser, updateUser, and profile', () async {
+      final capturedBodies = <Map<String, dynamic>>[];
+      final mock = MockClient((request) async {
+        if (request.method == 'POST' && request.url.path == '/users') {
+          capturedBodies.add(jsonDecode(request.body) as Map<String, dynamic>);
+          return _jsonResponse({
+            'user': {
+              'id': 'u-stu',
+              'email': 's1@example.com',
+              'role': 'student',
+              'displayName': '山田 太郎',
+              'number': 'S001',
+            },
+          }, 201);
+        }
+        if (request.method == 'PUT' && request.url.path == '/users/u-stu') {
+          capturedBodies.add(jsonDecode(request.body) as Map<String, dynamic>);
+          return _jsonResponse({
+            'user': {
+              'id': 'u-stu',
+              'email': 's1@example.com',
+              'role': 'student',
+              'displayName': '山田 太郎',
+              'number': 'S001',
+            },
+          });
+        }
+        if (request.method == 'GET' && request.url.path == '/users/u-stu/profile') {
+          return _jsonResponse({
+            'profile': {
+              'user': {
+                'id': 'u-stu',
+                'email': 's1@example.com',
+                'role': 'student',
+                'displayName': '山田 太郎',
+                'number': 'S001',
+              },
+              'lastName': '山田',
+              'firstName': '太郎',
+              'courseIds': ['AI', 'IS'],
+              'emails': [
+                {'kind': 'login', 'address': 's1@example.com'},
+              ],
+            },
+          });
+        }
+        return _jsonResponse({}, 404);
+      });
+
+      final client = ApiClient(baseUrl: 'https://api.example.test', httpClient: mock);
+      final repo = ApiAuthRepository(client);
+
+      await repo.createUser(
+        creatorRole: UserRole.admin,
+        user: const NewUser(
+          role: UserRole.student,
+          email: 's1@example.com',
+          lastName: '山田',
+          firstName: '太郎',
+          number: 'S001',
+          courseIds: ['AI', 'IS'],
+        ),
+      );
+      expect(capturedBodies[0]['courseIds'], ['AI', 'IS']);
+
+      // updateUser with courseIds == null must omit key so server keeps existing courses
+      await repo.updateUser(
+        userId: 'u-stu',
+        updaterRole: UserRole.admin,
+        data: const UpdateUserData(
+          role: UserRole.student,
+          email: 's1@example.com',
+          lastName: '山田',
+          firstName: '太郎',
+          number: 'S001',
+        ),
+      );
+      expect(capturedBodies[1].containsKey('courseIds'), isFalse);
+
+      // updateUser with courseIds == [] sends empty list to clear
+      await repo.updateUser(
+        userId: 'u-stu',
+        updaterRole: UserRole.admin,
+        data: const UpdateUserData(
+          role: UserRole.student,
+          email: 's1@example.com',
+          lastName: '山田',
+          firstName: '太郎',
+          number: 'S001',
+          courseIds: [],
+        ),
+      );
+      expect(capturedBodies[2]['courseIds'], isEmpty);
+
+      final prof = await repo.profile('u-stu');
+      expect(prof.courseIds, ['AI', 'IS']);
+    });
   });
 
   group('ApiClassRepository', () {

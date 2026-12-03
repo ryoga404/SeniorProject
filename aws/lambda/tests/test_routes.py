@@ -313,6 +313,135 @@ class AuthRoutesTest(unittest.TestCase):
         self.assertEqual(body["s3Key"], "icons/users/u-stu1.png")
         self.assertIn("s3.ap-southeast-2.amazonaws.com", body["uploadUrl"])
 
+    def test_student_course_ids_create_update_and_profile(self) -> None:
+        admin = {"user_id": "u-admin", "role": "admin"}
+
+        # 1. POST /users saves ordered deduplicated courseIds
+        exec_calls: list[tuple[str, dict[str, Any]]] = []
+
+        def fake_exec(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None) -> int:
+            exec_calls.append((sql, params or {}))
+            return 1
+
+        def fake_create_query_one(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
+            if "FROM courses" in sql:
+                assert params is not None
+                return {"course_id": params["cid"]} if params["cid"] in ("IS", "AI") else None
+            return None
+
+        with mock.patch.object(db, "transaction", _fake_tx), \
+             mock.patch.object(db, "query_one", side_effect=fake_create_query_one), \
+             mock.patch.object(db, "execute", side_effect=fake_exec):
+            status, _ = auth_routes.handle(
+                "POST",
+                "/users",
+                {
+                    "role": "student",
+                    "email": "s1@example.com",
+                    "lastName": "山田",
+                    "firstName": "太郎",
+                    "number": "S001",
+                    "courseIds": ["AI", "IS", "AI"],
+                },
+                {},
+                admin,
+            )  # type: ignore[misc]
+        self.assertEqual(status, 201)
+        course_inserts = [(p["cid"], p["so"]) for s, p in exec_calls if "INSERT INTO student_courses" in s]
+        self.assertEqual(course_inserts, [("AI", 0), ("IS", 1)])
+
+        # Unknown courseId returns 400 INVALID_USER_INPUT
+        with mock.patch.object(db, "transaction", _fake_tx), \
+             mock.patch.object(db, "query_one", side_effect=fake_create_query_one), \
+             mock.patch.object(db, "execute", side_effect=fake_exec):
+            with self.assertRaises(ApiError) as ctx_bad:
+                auth_routes.handle(
+                    "POST",
+                    "/users",
+                    {
+                        "role": "student",
+                        "email": "s2@example.com",
+                        "lastName": "佐藤",
+                        "firstName": "花子",
+                        "number": "S002",
+                        "courseIds": ["NO_SUCH_COURSE"],
+                    },
+                    {},
+                    admin,
+                )
+        self.assertEqual(ctx_bad.exception.status_code, 400)
+        self.assertEqual(ctx_bad.exception.code, "INVALID_USER_INPUT")
+
+        # 2. PUT /users/{id} without courseIds preserves existing student_courses
+        exec_calls.clear()
+
+        def fake_update_query_one(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
+            if "FROM users WHERE user_id" in sql:
+                return {"user_id": "u-stu", "role": "student"}
+            if "FROM courses" in sql:
+                assert params is not None
+                return {"course_id": params["cid"]}
+            return None
+
+        with mock.patch.object(db, "transaction", _fake_tx), \
+             mock.patch.object(db, "query_one", side_effect=fake_update_query_one), \
+             mock.patch.object(db, "execute", side_effect=fake_exec):
+            status, _ = auth_routes.handle(
+                "PUT",
+                "/users/u-stu",
+                {"role": "student", "email": "s1@example.com", "lastName": "山田", "firstName": "太郎", "number": "S001"},
+                {},
+                admin,
+            )  # type: ignore[misc]
+        self.assertEqual(status, 200)
+        self.assertFalse(any("student_courses" in s for s, _ in exec_calls))
+
+        # PUT /users/{id} with courseIds=[] clears student_courses
+        exec_calls.clear()
+        with mock.patch.object(db, "transaction", _fake_tx), \
+             mock.patch.object(db, "query_one", side_effect=fake_update_query_one), \
+             mock.patch.object(db, "execute", side_effect=fake_exec):
+            status, _ = auth_routes.handle(
+                "PUT",
+                "/users/u-stu",
+                {
+                    "role": "student",
+                    "email": "s1@example.com",
+                    "lastName": "山田",
+                    "firstName": "太郎",
+                    "number": "S001",
+                    "courseIds": [],
+                },
+                {},
+                admin,
+            )  # type: ignore[misc]
+        self.assertEqual(status, 200)
+        self.assertTrue(any("DELETE FROM student_courses" in s for s, _ in exec_calls))
+        self.assertFalse(any("INSERT INTO student_courses" in s for s, _ in exec_calls))
+
+        # 3. GET /users/{id}/profile returns ordered courseIds for students
+        def fake_profile_query_one(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
+            if "FROM users" in sql:
+                return {"user_id": "u-stu", "email": "s1@example.com", "role": "student"}
+            if "FROM students" in sql:
+                return {"last_name": "山田", "first_name": "太郎", "student_number": "S001"}
+            if "FROM student_masters" in sql:
+                return {"last_name": "山田", "first_name": "太郎"}
+            return None
+
+        def fake_profile_query(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
+            if "FROM user_emails" in sql:
+                return [{"kind": "login", "email": "s1@example.com"}]
+            if "FROM student_courses" in sql:
+                return [{"course_id": "AI"}, {"course_id": "IS"}]
+            return []
+
+        with mock.patch.object(db, "query_one", side_effect=fake_profile_query_one), \
+             mock.patch.object(db, "query", side_effect=fake_profile_query):
+            status, body = auth_routes.handle("GET", "/users/u-stu/profile", {}, {}, admin)  # type: ignore[misc]
+        self.assertEqual(status, 200)
+        self.assertEqual(body["profile"]["courseIds"], ["AI", "IS"])
+
 
 class SchoolClassRoutesTest(unittest.TestCase):
     def test_update_course_rejects_invalid_years(self) -> None:
@@ -639,6 +768,80 @@ class ApplicationAndRecordsRoutesTest(unittest.TestCase):
             )
         self.assertEqual(ctx_status.exception.status_code, 400)
         self.assertEqual(ctx_status.exception.code, "INVALID_INPUT")
+
+
+class PrivateVpcAuthAndAdminInvokeTest(unittest.TestCase):
+    def tearDown(self) -> None:
+        auth_jwt._cached_jwt_secret = None
+        os.environ["JWT_SECRET_VALUE"] = "test-secret-key-for-unit-tests-only-1234567890"
+
+    def test_jwt_secret_reads_from_aurora_app_config(self) -> None:
+        auth_jwt._cached_jwt_secret = None
+        os.environ.pop("JWT_SECRET_VALUE", None)
+        with mock.patch.object(db, "execute") as mock_exec, mock.patch.object(
+            db, "query_one", return_value={"value": "stored-in-aurora-secret"}
+        ):
+            secret = auth_jwt._get_jwt_secret()
+        self.assertEqual(secret, b"stored-in-aurora-secret")
+        self.assertEqual(mock_exec.call_count, 1)
+
+    def test_jwt_secret_generates_and_persists_when_missing(self) -> None:
+        auth_jwt._cached_jwt_secret = None
+        os.environ.pop("JWT_SECRET_VALUE", None)
+        inserted: dict[str, str] = {}
+
+        def fake_exec(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None) -> int:
+            if params and "val" in params:
+                inserted["val"] = params["val"]
+            return 1
+
+        def fake_query_one(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
+            return {"value": inserted["val"]} if "val" in inserted else None
+
+        with mock.patch.object(db, "execute", side_effect=fake_exec), mock.patch.object(
+            db, "query_one", side_effect=fake_query_one
+        ):
+            secret = auth_jwt._get_jwt_secret()
+        self.assertTrue(len(secret) >= 32)
+        self.assertEqual(secret.decode("utf-8"), inserted["val"])
+
+    def test_admin_invoke_only_allowed_without_api_gateway_context(self) -> None:
+        with mock.patch.object(db, "execute") as mock_exec:
+            res = handler.lambda_handler({"_adminAction": "set_jwt_secret", "value": "new-secret"}, None)
+        self.assertEqual(res, {"ok": True})
+        self.assertEqual(mock_exec.call_count, 2)
+
+        with mock.patch.object(s3_media, "head_object", return_value=None):
+            res_s3 = handler.lambda_handler({"_adminAction": "s3_smoke_test"}, None)
+        self.assertEqual(res_s3, {"ok": True, "exists": False})
+
+        # HTTP event carrying _adminAction must NEVER execute admin hook
+        http_event = _make_event("GET", "/users")
+        http_event["_adminAction"] = "s3_smoke_test"
+        res_http = handler.lambda_handler(http_event, None)
+        self.assertEqual(res_http["statusCode"], 401)
+
+    def test_lambda_handler_always_closes_db_conn_after_request(self) -> None:
+        with mock.patch.object(db, "query_one", return_value={"ok": 1}), mock.patch.object(
+            db, "close_conn"
+        ) as mock_close:
+            res = handler.lambda_handler(_make_event("GET", "/health"), None)
+        self.assertEqual(res["statusCode"], 200)
+        mock_close.assert_called_once()
+
+        with mock.patch.object(db, "query_one", side_effect=RuntimeError("boom")), mock.patch.object(
+            db, "close_conn"
+        ) as mock_close:
+            res_err = handler.lambda_handler(_make_event("GET", "/health"), None)
+        self.assertEqual(res_err["statusCode"], 500)
+        mock_close.assert_called_once()
+
+        with mock.patch.object(s3_media, "head_object", return_value=None), mock.patch.object(
+            db, "close_conn"
+        ) as mock_close:
+            res_admin = handler.lambda_handler({"_adminAction": "s3_smoke_test"}, None)
+        self.assertEqual(res_admin, {"ok": True, "exists": False})
+        mock_close.assert_called_once()
 
 
 if __name__ == "__main__":

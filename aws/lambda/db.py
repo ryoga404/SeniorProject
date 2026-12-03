@@ -90,6 +90,11 @@ def _reset_conn() -> None:
     _conn_created_at = 0.0
 
 
+def close_conn() -> None:
+    """Close any cached DB connection immediately so Aurora Serverless v2 can auto-pause."""
+    _reset_conn()
+
+
 def _normalize_value(val: Any) -> Any:
     if isinstance(val, dt.datetime):
         if val.tzinfo is None:

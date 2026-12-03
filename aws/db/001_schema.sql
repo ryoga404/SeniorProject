@@ -4,6 +4,12 @@
 
 CREATE EXTENSION IF NOT EXISTS citext;
 
+CREATE TABLE IF NOT EXISTS app_config (
+  key        TEXT PRIMARY KEY,
+  value      TEXT NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 -- ============================================================================
 -- 1. Courses & Classes
 -- ============================================================================
@@ -70,6 +76,15 @@ CREATE TABLE IF NOT EXISTS students (
   first_name     TEXT NOT NULL,
   student_number TEXT NOT NULL UNIQUE
 );
+
+CREATE TABLE IF NOT EXISTS student_courses (
+  user_id    TEXT NOT NULL REFERENCES students (user_id) ON DELETE CASCADE,
+  course_id  TEXT NOT NULL REFERENCES courses (course_id) ON DELETE CASCADE,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (user_id, course_id)
+);
+CREATE INDEX IF NOT EXISTS idx_student_courses_user
+  ON student_courses (user_id, sort_order);
 
 CREATE TABLE IF NOT EXISTS teacher_masters (
   user_id         TEXT PRIMARY KEY REFERENCES users (user_id) ON DELETE CASCADE,
