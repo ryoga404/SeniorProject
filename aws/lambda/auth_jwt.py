@@ -80,17 +80,34 @@ def _get_jwt_secret() -> bytes:
         _cached_jwt_secret = direct.encode("utf-8")
         return _cached_jwt_secret
 
-    secret_arn = os.environ["JWT_SECRET_ARN"]
-    import boto3
+    # Read JWT signing key from Aurora app_config table (no NAT Gateway / Secrets Manager needed).
+    import db
 
-    sm = boto3.client("secretsmanager")
-    resp = sm.get_secret_value(SecretId=secret_arn)
-    raw = resp["SecretString"]
-    try:
-        parsed = json.loads(raw)
-        secret_str = parsed.get("jwt_secret", raw)
-    except json.JSONDecodeError:
-        secret_str = raw
+    db.execute(
+        """
+        CREATE TABLE IF NOT EXISTS app_config (
+          key TEXT PRIMARY KEY,
+          value TEXT NOT NULL,
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+        """
+    )
+    row = db.query_one("SELECT value FROM app_config WHERE key = 'jwt_secret' LIMIT 1")
+    if row and row.get("value"):
+        _cached_jwt_secret = str(row["value"]).encode("utf-8")
+        return _cached_jwt_secret
+
+    generated = secrets.token_urlsafe(48)
+    db.execute(
+        """
+        INSERT INTO app_config (key, value)
+        VALUES ('jwt_secret', :val)
+        ON CONFLICT (key) DO NOTHING
+        """,
+        {"val": generated},
+    )
+    row = db.query_one("SELECT value FROM app_config WHERE key = 'jwt_secret' LIMIT 1")
+    secret_str = str((row or {}).get("value") or generated)
     _cached_jwt_secret = secret_str.encode("utf-8")
     return _cached_jwt_secret
 

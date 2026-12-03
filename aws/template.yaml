@@ -1,22 +1,24 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: >-
-  Nexus graduation-project backend — API Gateway HTTP API, VPC-free Python 3.13 Lambda
-  connecting to Aurora PostgreSQL Express via TLS + IAM DB auth, Secrets Manager JWT key, and S3 media bucket.
+  Nexus graduation-project backend — API Gateway HTTP API, VPC-attached Python 3.13 Lambda
+  connecting to private Aurora PostgreSQL Serverless v2 via TLS + IAM DB auth,
+  Aurora-stored JWT key, and S3 media bucket via free S3 Gateway VPC Endpoint (no NAT Gateway).
 
 Metadata:
   AWSToolsMetrics:
     AWSAgentToolkit: aws-cloudformation@3
   com.aws.cloudformation.Context:
-    arch: Flutter clients -> API Gateway HTTP API -> Python 3.13 arm64 Lambda -> TLS + IAM DB auth -> Aurora PG Express (0-4 ACU) + S3 presigned media
+    arch: Flutter clients -> API Gateway HTTP API -> Python 3.13 arm64 Lambda (in VPC, no NAT) -> TLS + IAM DB auth -> Private Aurora PG Serverless v2 (0-1 ACU) + S3 Gateway Endpoint
     must:
       - All regional resources stay in project selected Region (no cross-Region features)
-      - Aurora Express cluster provisioned via aws rds create-db-cluster --with-express-configuration (CFN handler returns 500 on Free Plan)
+      - Aurora cluster has VPC networking enabled and Internet Access Gateway disabled to block external port 5432 scans
       - S3 bucket blocks all public access and enforces HTTPS-only access
+      - Zero NAT Gateway cost by using S3 Gateway VPC Endpoint and storing JWT secret in Aurora app_config table
 
 Parameters:
   DbEndpoint:
     Type: String
-    Description: Aurora PostgreSQL Express writer endpoint hostname.
+    Description: Private Aurora PostgreSQL writer endpoint hostname.
   DbPort:
     Type: Number
     Default: 5432
@@ -32,6 +34,12 @@ Parameters:
     Type: String
     Default: postgres
     Description: PostgreSQL IAM-authenticated username.
+  VpcSubnetIds:
+    Type: List<AWS::EC2::Subnet::Id>
+    Description: VPC subnet IDs for Lambda ENIs (route table must include free S3 Gateway VPC Endpoint).
+  LambdaSecurityGroupId:
+    Type: AWS::EC2::SecurityGroup::Id
+    Description: Security group ID attached to Lambda (allowed on TCP 5432 by Aurora security group).
   AllowDevEmailLogin:
     Type: String
     Default: 'true'
@@ -43,23 +51,6 @@ Parameters:
     Description: Comma-separated allowed CORS origins for HTTP API and S3 presigned uploads.
 
 Resources:
-  JwtSigningSecret:
-    Type: AWS::SecretsManager::Secret
-    DeletionPolicy: Delete
-    UpdateReplacePolicy: Delete
-    Metadata:
-      com.aws.cloudformation.Context:
-        why: stores random HS256 signing key for Nexus session JWTs so Lambda never relies on hardcoded secrets
-        must:
-          - never expose secret value in env vars or outputs
-    Properties:
-      Description: !Sub 'JWT HS256 signing key for ${AWS::StackName}'
-      GenerateSecretString:
-        SecretStringTemplate: '{}'
-        GenerateStringKey: jwt_secret
-        PasswordLength: 64
-        ExcludePunctuation: true
-
   MediaBucket:
     Type: AWS::S3::Bucket
     DeletionPolicy: Delete
@@ -137,10 +128,10 @@ Resources:
     Type: AWS::IAM::Role
     Metadata:
       com.aws.cloudformation.Context:
-        why: least-privilege execution role scoped to exact Aurora Express cluster IAM DB user, JWT secret, and media bucket
+        why: least-privilege execution role scoped to exact private Aurora cluster IAM DB user, VPC ENI access, and media bucket
         must:
           - scope rds-db:connect to DbClusterResourceId / DbUser only
-          - scope secretsmanager:GetSecretValue to JWT secret only
+          - include AWSLambdaVPCAccessExecutionRole for VPC ENIs
           - scope s3 to MediaBucket objects only
     Properties:
       AssumeRolePolicyDocument:
@@ -152,6 +143,7 @@ Resources:
             Action: sts:AssumeRole
       ManagedPolicyArns:
         - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole
       Policies:
         - PolicyName: NexusBackendAccess
           PolicyDocument:
@@ -162,12 +154,6 @@ Resources:
                 Action:
                   - rds-db:connect
                 Resource: !Sub 'arn:${AWS::Partition}:rds-db:${AWS::Region}:${AWS::AccountId}:dbuser:${DbClusterResourceId}/${DbUser}'
-              - Sid: ReadJwtSecret
-                Effect: Allow
-                Action:
-                  - secretsmanager:GetSecretValue
-                Resource:
-                  - !Ref JwtSigningSecret
               - Sid: MediaBucketObjects
                 Effect: Allow
                 Action:
@@ -186,10 +172,10 @@ Resources:
     DependsOn: ApiLambdaLogGroup
     Metadata:
       com.aws.cloudformation.Context:
-        why: 'VPC-free Python 3.13 arm64 handler connecting to Aurora Express over TLS with IAM DB auth; 29s timeout fits HTTP API 30s max and covers ~15s 0-ACU resume'
+        why: 'VPC-attached Python 3.13 arm64 handler connecting to private Aurora over TLS with IAM DB auth and S3 via free Gateway VPC Endpoint; 29s timeout fits HTTP API 30s max and covers ~15s 0-ACU resume'
         must:
           - 'Timeout <= 29s (HTTP API hard max is 30s)'
-          - 'No VPC config (Express Config avoids NAT Gateway cost)'
+          - 'VpcConfig keeps Aurora private with zero NAT Gateway cost'
         mutable: free-to-tune
     Properties:
       FunctionName: !Sub '${AWS::StackName}-api'
@@ -199,13 +185,16 @@ Resources:
       Role: !GetAtt ApiLambdaRole.Arn
       MemorySize: 512
       Timeout: 29
+      VpcConfig:
+        SubnetIds: !Ref VpcSubnetIds
+        SecurityGroupIds:
+          - !Ref LambdaSecurityGroupId
       Environment:
         Variables:
           DB_HOST: !Ref DbEndpoint
           DB_PORT: !Sub '${DbPort}'
           DB_USER: !Ref DbUser
           DB_NAME: !Ref DbName
-          JWT_SECRET_ARN: !Ref JwtSigningSecret
           MEDIA_BUCKET: !Ref MediaBucket
           ALLOW_DEV_EMAIL_LOGIN: !Ref AllowDevEmailLogin
       Code:
@@ -286,14 +275,11 @@ Outputs:
     Description: Base HTTPS URL for Flutter --dart-define=API_BASE_URL=...
     Value: !GetAtt HttpApi.ApiEndpoint
   DbEndpoint:
-    Description: Aurora PostgreSQL Express writer endpoint hostname
+    Description: Private Aurora PostgreSQL writer endpoint hostname
     Value: !Ref DbEndpoint
   DbClusterResourceId:
     Description: Aurora PostgreSQL Cluster Resource ID
     Value: !Ref DbClusterResourceId
-  JwtSecretArn:
-    Description: Secrets Manager ARN for JWT HS256 signing key
-    Value: !Ref JwtSigningSecret
   MediaBucketName:
     Description: S3 bucket name for icons, attachments, and class files
     Value: !Ref MediaBucket
