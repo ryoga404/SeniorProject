@@ -109,6 +109,8 @@ class ApiAuthRepository implements AuthRepository {
           'phone1': user.phone1,
           'phone2': user.phone2,
           'contactEmail': user.contactEmail,
+          // 所属学科（学生のみ。登録順で、先頭が主となる学科）
+          if (user.role.isStudent) 'courseIds': user.courseIds,
         },
       );
       return _parseUser(data['user'] as Map<String, dynamic>);
@@ -143,6 +145,9 @@ class ApiAuthRepository implements AuthRepository {
           'phone1': data.phone1,
           'phone2': data.phone2,
           'contactEmail': data.contactEmail,
+          // null のときは送らない（サーバーは現在の登録を変えない）。送ると「この順で置き換える」
+          if (data.role.isStudent && data.courseIds != null)
+            'courseIds': data.courseIds,
         },
       );
       return _parseUser(resp['user'] as Map<String, dynamic>);
@@ -296,6 +301,10 @@ class ApiAuthRepository implements AuthRepository {
         birthDate: (p['birthDate'] as String?) ?? '',
         phone1: (p['phone1'] as String?) ?? '',
         phone2: (p['phone2'] as String?) ?? '',
+        courseIds: [
+          for (final id in (p['courseIds'] as List<dynamic>? ?? const []))
+            id as String,
+        ],
         emails: emails,
       );
     } on ApiException catch (e) {

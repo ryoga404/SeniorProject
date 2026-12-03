@@ -152,6 +152,56 @@ class _HomeScreenState extends State<HomeScreen> {
   GradeSettings get _gradeSettings =>
       widget.gradeSettings ?? (_ownedGradeSettings ??= GradeSettings());
 
+  /// 時間割を見る人。学生は所属クラスだけに絞る（渡された viewer が全員対象でも）。
+  /// 所属クラスが変わることがあるので、ホームに戻るたびに作り直す
+  late Future<TimetableViewer> _viewerFuture = _resolveViewer();
+
+  Future<TimetableViewer> _resolveViewer() async {
+    final user = widget.session?.currentUser;
+    if (user == null || !user.role.isStudent) return widget.timetableViewer;
+    try {
+      final classes = await widget.classRoomRepository.accessibleClasses(
+        query: const ClassQuery(),
+        userId: user.id,
+        role: user.role,
+      );
+      return TimetableViewer.student(classIds: {for (final c in classes) c.id});
+    } catch (_) {
+      // 取得できないときも他クラスは見せない
+      return const TimetableViewer.student(classIds: {});
+    }
+  }
+
+  /// 時間割画面。viewer が決まるまで（学生の所属クラスの取得中）は読み込み表示
+  Widget _timetableScreen({String? initialClassId}) {
+    return FutureBuilder<TimetableViewer>(
+      future: _viewerFuture,
+      builder: (context, snapshot) {
+        final viewer = snapshot.data;
+        if (viewer == null) {
+          return const Scaffold(
+            backgroundColor: Colors.white,
+            body: Center(child: CircularProgressIndicator()),
+          );
+        }
+        return TimetableScreen(
+          repository: widget.timetableRepository,
+          classRepository: widget.classRepository,
+          subjectRepository: widget.subjectRepository,
+          canEdit: _canEditTimetable,
+          viewer: viewer,
+          initialClassId: initialClassId,
+          accountName: _accountLabel,
+          notificationCount: widget.notificationCenter?.unreadCount ?? 0,
+          onEntrySaved: _onTimetableSaved,
+          onEventSaved: _onTimetableEventSaved,
+          embedded: true,
+          loadTeachers: widget.session?.repository.allUsers,
+        );
+      },
+    );
+  }
+
   /// 今日の授業（時限順）。読み込み中は null
   final ValueNotifier<List<TimetableEntry>?> _today = ValueNotifier(null);
 
@@ -201,13 +251,14 @@ class _HomeScreenState extends State<HomeScreen> {
     List<TimetableEntry> mine;
     var events = <TimetableEvent>[];
     try {
+      final viewer = await (_viewerFuture = _resolveViewer());
       final today = timetableDateOnly(DateTime.now());
       final all = await widget.timetableRepository.findAll(
         from: today,
         to: today,
       );
-      mine = all.where(widget.timetableViewer.isMyEntry).toList();
-      if (widget.timetableViewer.isEveryone && mine.isNotEmpty) {
+      mine = all.where(viewer.isMyEntry).toList();
+      if (viewer.isEveryone && mine.isNotEmpty) {
         final classId = mine.first.classId;
         mine = mine.where((e) => e.classId == classId).toList();
       }
@@ -215,7 +266,7 @@ class _HomeScreenState extends State<HomeScreen> {
       // 行事は、今日の授業があるクラスと、学生なら所属するクラスのものを出す
       final classIds = {
         for (final e in mine) e.classId,
-        ...widget.timetableViewer.classIds,
+        ...viewer.classIds,
       };
       final todays = await widget.timetableRepository.findEvents(
         from: today,
@@ -346,20 +397,7 @@ class _HomeScreenState extends State<HomeScreen> {
       notifier: widget.classRoomNotifier,
       // 時間割は、すでにある時間割画面をそのクラスのタブで開く
       onOpenTimetable: () => _push(
-        TimetableScreen(
-          repository: widget.timetableRepository,
-          classRepository: widget.classRepository,
-          subjectRepository: widget.subjectRepository,
-          canEdit: _canEditTimetable,
-          viewer: widget.timetableViewer,
-          initialClassId: schoolClass.id,
-          accountName: _accountLabel,
-          notificationCount: widget.notificationCenter?.unreadCount ?? 0,
-          onEntrySaved: _onTimetableSaved,
-          onEventSaved: _onTimetableEventSaved,
-          embedded: true,
-          loadTeachers: widget.session?.repository.allUsers,
-        ),
+        _timetableScreen(initialClassId: schoolClass.id),
         current: AppFeature.timetable,
       ),
     );
@@ -385,19 +423,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _screenFor(AppFeature feature) {
     switch (feature) {
       case AppFeature.timetable:
-        return TimetableScreen(
-          repository: widget.timetableRepository,
-          classRepository: widget.classRepository,
-          subjectRepository: widget.subjectRepository,
-          canEdit: _canEditTimetable,
-          viewer: widget.timetableViewer,
-          accountName: _accountLabel,
-          notificationCount: widget.notificationCenter?.unreadCount ?? 0,
-          onEntrySaved: _onTimetableSaved,
-          onEventSaved: _onTimetableEventSaved,
-          embedded: true,
-          loadTeachers: widget.session?.repository.allUsers,
-        );
+        return _timetableScreen();
       case AppFeature.subject:
         // 学科と科目はタブで切り替えるひとつの画面。
         // 学科の追加・修正・削除と科目の作成・編集は、学生以外だけができる
@@ -604,6 +630,8 @@ class _HomeScreenState extends State<HomeScreen> {
         creator: creator,
         // CSV一括登録のファイル選択・ひな形保存も、クラスルームと同じ窓口を使う
         fileService: widget.localFileService,
+        // 学生の所属学科（複数可）を選ぶための学科一覧
+        classRepository: widget.classRepository,
       ),
     );
   }
@@ -616,6 +644,7 @@ class _HomeScreenState extends State<HomeScreen> {
         repository: session.repository,
         currentUser: user,
         icons: session.icons,
+        classRepository: widget.classRepository,
       ),
     );
   }

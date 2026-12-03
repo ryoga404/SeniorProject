@@ -163,7 +163,9 @@ class _TimetableScreenState extends State<TimetableScreen>
   bool get _editing => widget.canEdit && _editMode;
 
   /// 「自分に関連のみ」が効いているか
-  bool get _filtering => !widget.viewer.isEveryone && _onlyMine;
+  /// 学生は常に効く（外せない）
+  bool get _filtering =>
+      !widget.viewer.isEveryone && (_onlyMine || widget.viewer.isStudent);
 
   /// 表示中の週の年度。週の月曜日で決める
   int get _weekYear => currentSchoolYear(
@@ -454,7 +456,9 @@ class _TimetableScreenState extends State<TimetableScreen>
       message = '$_weekYear年度のクラスがありません\n'
           'ホームの「クラス」で作成すると、時間割を登録できます';
     } else if (_filtering) {
-      message = '自分に関連する時間割がありません\n「自分に関連のみ」を外すと全クラスを表示します';
+      message = widget.viewer.isStudent
+          ? '所属しているクラスの時間割がありません'
+          : '自分に関連する時間割がありません\n「自分に関連のみ」を外すと全クラスを表示します';
     } else {
       message = '表示できる時間割がありません';
     }
@@ -469,7 +473,8 @@ class _TimetableScreenState extends State<TimetableScreen>
   /// 閲覧／編集の切り替えと「自分に関連のみ」。どちらも不要なら何も出さない
   Widget _buildControls() {
     final theme = Theme.of(context);
-    final showFilter = !widget.viewer.isEveryone;
+    // 学生は所属クラスだけ見られるので、絞り込みの切り替えは出さない
+    final showFilter = !widget.viewer.isEveryone && !widget.viewer.isStudent;
     if (!widget.canEdit && !showFilter) return const SizedBox.shrink();
 
     return Padding(

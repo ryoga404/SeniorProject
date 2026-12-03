@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../school_class/class_repository.dart';
+import '../school_class/course.dart';
 import 'auth_repository.dart';
 import 'icon_image.dart';
 import 'user.dart';
@@ -52,11 +54,15 @@ class UserListScreen extends StatefulWidget {
     required this.repository,
     required this.currentUser,
     this.icons,
+    this.classRepository,
   });
 
   final AuthRepository repository;
   final AppUser currentUser;
   final UserIconCache? icons;
+
+  /// 学生の所属学科の表示・選択に使う学科一覧の取得元。省略すると、所属学科の選択欄は出さない
+  final ClassRepository? classRepository;
 
   @override
   State<UserListScreen> createState() => _UserListScreenState();
@@ -102,6 +108,7 @@ class _UserListScreenState extends State<UserListScreen> {
         builder: (_) => UserCreateScreen(
           repository: widget.repository,
           creator: widget.currentUser,
+          classRepository: widget.classRepository,
         ),
       ),
     );
@@ -115,6 +122,7 @@ class _UserListScreenState extends State<UserListScreen> {
           user: user,
           repository: widget.repository,
           updater: widget.currentUser,
+          classRepository: widget.classRepository,
         ),
       ),
     );
@@ -139,6 +147,7 @@ class _UserListScreenState extends State<UserListScreen> {
         user: user,
         repository: widget.repository,
         icons: widget.icons,
+        classRepository: widget.classRepository,
         onEdit: () {
           Navigator.of(sheetContext).pop();
           _openEditUser(user);
@@ -428,12 +437,14 @@ class _UserDetailSheet extends StatelessWidget {
     required this.user,
     required this.repository,
     this.icons,
+    this.classRepository,
     this.onEdit,
   });
 
   final AppUser user;
   final AuthRepository repository;
   final UserIconCache? icons;
+  final ClassRepository? classRepository;
   final VoidCallback? onEdit;
 
   @override
@@ -558,6 +569,26 @@ class _UserDetailSheet extends StatelessWidget {
                       _buildInfoTile('電話番号（携帯）', profile.phone2),
                     if (profile.phone1.isNotEmpty)
                       _buildInfoTile('電話番号（固定）', profile.phone1),
+                    // 所属学科（学生のみ、登録順。先頭が主となる学科）
+                    if (user.role.isStudent && profile.courseIds.isNotEmpty)
+                      FutureBuilder<List<Course>>(
+                        future: classRepository?.courses() ??
+                            Future.value(const <Course>[]),
+                        builder: (context, courses) {
+                          final names = {
+                            for (final c in courses.data ?? const <Course>[])
+                              c.id: c.name,
+                          };
+                          // 学科名を引けないとき（読み込み中・失敗・削除済み）は学科IDをそのまま出す
+                          return _buildInfoTile(
+                            '所属学科',
+                            [
+                              for (final id in profile.courseIds)
+                                names[id] ?? id,
+                            ].join('、'),
+                          );
+                        },
+                      ),
                   ],
 
                   // 登録メールアドレス

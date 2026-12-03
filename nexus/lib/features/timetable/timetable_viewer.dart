@@ -30,6 +30,9 @@ class TimetableViewer {
   final Set<String> classIds;
   final String? teacherName;
 
+  /// 学生か。学生は所属クラス以外の時間割を見られない（絞り込みを外せない）
+  bool get isStudent => !isEveryone && teacherName == null;
+
   /// [schoolClass] がこの人に関連するか。
   /// [entriesOfClass] はそのクラスの授業（教員の担当判定に使う）。
   bool isRelatedTo(

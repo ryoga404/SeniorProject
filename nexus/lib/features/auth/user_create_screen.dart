@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../class_room/local_file_service.dart';
+import '../school_class/class_repository.dart';
 import 'auth_repository.dart';
 import 'kana_auto_fill.dart';
+import 'student_course_picker.dart';
 import 'user.dart';
 import 'user_csv_import_view.dart';
 
@@ -46,6 +48,7 @@ class UserCreateScreen extends StatefulWidget {
     required this.repository,
     required this.creator,
     this.fileService = const FilePickerLocalFileService(),
+    this.classRepository,
   });
 
   final AuthRepository repository;
@@ -55,6 +58,9 @@ class UserCreateScreen extends StatefulWidget {
 
   /// CSV一括登録で、ファイルを選ぶ・ひな形を保存する窓口（テストでは偽物に差し替える）
   final LocalFileService fileService;
+
+  /// 学生の所属学科を選ぶための学科一覧の取得元。省略すると、所属学科の選択欄は出さない
+  final ClassRepository? classRepository;
 
   @override
   State<UserCreateScreen> createState() => _UserCreateScreenState();
@@ -80,6 +86,9 @@ class _UserCreateScreenState extends State<UserCreateScreen> {
   late UserRole _role;
   String _gender = '';
   String? _genderError;
+
+  /// 選んだ所属学科のID（学生のみ。選んだ順で、先頭が主となる学科）
+  List<String> _courseIds = [];
 
   /// 姓・名の入力に合わせて、ふりがなを自動で入れる（あとから編集できる）
   late final KanaAutoFill _lastKanaFill;
@@ -181,6 +190,7 @@ class _UserCreateScreenState extends State<UserCreateScreen> {
           phone1: _phone1.text,
           phone2: _phone2.text,
           contactEmail: _contactEmail.text,
+          courseIds: _role == UserRole.student ? List.of(_courseIds) : const [],
         ),
       );
       if (!mounted) return;
@@ -191,6 +201,7 @@ class _UserCreateScreenState extends State<UserCreateScreen> {
       setState(() {
         _gender = '';
         _genderError = null;
+        _courseIds = [];
         _saving = false;
       });
       ScaffoldMessenger.of(context)
@@ -408,6 +419,16 @@ class _UserCreateScreenState extends State<UserCreateScreen> {
                 },
                 validator: (v) => _numberError ?? _required(v, _numberLabel),
               ),
+              if (_role == UserRole.student &&
+                  widget.classRepository != null) ...[
+                const SizedBox(height: 20),
+                StudentCoursePicker(
+                  classRepository: widget.classRepository!,
+                  selected: _courseIds,
+                  enabled: !_saving,
+                  onChanged: (ids) => setState(() => _courseIds = ids),
+                ),
+              ],
               const SizedBox(height: 20),
               Text('性別（必須）', style: theme.textTheme.labelLarge),
               const SizedBox(height: 8),

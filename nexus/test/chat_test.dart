@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nexus/features/auth/auth_repository.dart';
 import 'package:nexus/features/auth/auth_session.dart';
@@ -488,6 +489,29 @@ void main() {
         tester.widget<TextField>(find.byKey(kChatInputKey)).controller!.text,
         isEmpty,
       );
+    });
+
+    testWidgets('Shift+Enter で送信でき、Enter だけでは送信されない', (tester) async {
+      final roomId = await repository.openDirectRoom(
+        userId: _me.id,
+        partnerId: _partner.id,
+      );
+
+      await open(tester, initialRoomId: roomId);
+      await tester.enterText(find.byKey(kChatInputKey), 'こんにちは');
+      await tester.pump();
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(await repository.messages(roomId, userId: _me.id), isEmpty);
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.pumpAndSettle();
+
+      final saved = await repository.messages(roomId, userId: _me.id);
+      expect(saved.single.body, 'こんにちは');
     });
 
     testWidgets('空のまま送信しても、何も送られない', (tester) async {

@@ -98,6 +98,7 @@ class NewUser {
     this.phone1 = '',
     this.phone2 = '',
     this.contactEmail = '',
+    this.courseIds = const [],
   });
 
   final UserRole role;
@@ -142,6 +143,9 @@ class NewUser {
 
   /// 連絡用メールアドレス（任意）。個人メールアドレス想定
   final String contactEmail;
+
+  /// 所属学科のID（学生のみ・任意・複数可）。登録順で保存され、先頭が主となる学科。学生以外では使わない
+  final List<String> courseIds;
 
   /// 登録するメールアドレス（入力があったものだけ。大文字小文字だけが違う重複は除く）。
   ///
@@ -239,6 +243,7 @@ class UpdateUserData {
     this.phone1 = '',
     this.phone2 = '',
     this.contactEmail = '',
+    this.courseIds,
   });
 
   final UserRole role;
@@ -262,6 +267,10 @@ class UpdateUserData {
   final String phone1;
   final String phone2;
   final String contactEmail;
+
+  /// 所属学科のID（学生のみ、登録順）。**null なら現在の登録を変えない**
+  /// （学科を選べない画面が、登録済みの学科を消してしまわないようにする）。空リストならすべて外す
+  final List<String>? courseIds;
 
   /// 登録するメールアドレス
   List<UserEmail> get emails {
@@ -646,6 +655,10 @@ class InMemoryAuthRepository implements AuthRepository {
         birthDate: data.birthDate.trim(),
         phone1: normalizePhone(data.phone1),
         phone2: normalizePhone(data.phone2),
+        // null（学科を指定しない更新）なら、これまでの登録を残す
+        courseIds: data.role.isStudent
+            ? (data.courseIds ?? existing.profile.courseIds)
+            : const [],
         emails: emails,
       ),
     );
@@ -693,6 +706,9 @@ class InMemoryAuthRepository implements AuthRepository {
         birthDate: input.birthDate.trim(),
         phone1: normalizePhone(input.phone1),
         phone2: normalizePhone(input.phone2),
+        courseIds: input.role.isStudent
+            ? List.unmodifiable(input.courseIds)
+            : const [],
         emails: emails,
       ),
     );

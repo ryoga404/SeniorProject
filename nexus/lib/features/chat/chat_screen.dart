@@ -1287,12 +1287,10 @@ class _ChatConversationState extends State<_ChatConversation> {
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 Expanded(
-                  // 改行は Enter、送信は送信ボタンか Ctrl+Enter（日本語入力の確定の Enter で送信されないように）
+                  // 改行は Enter、送信は送信ボタンか Shift+Enter（日本語入力の確定の Enter で送信されないように）
                   child: CallbackShortcuts(
                     bindings: {
-                      const SingleActivator(LogicalKeyboardKey.enter, control: true):
-                          _send,
-                      const SingleActivator(LogicalKeyboardKey.enter, meta: true):
+                      const SingleActivator(LogicalKeyboardKey.enter, shift: true):
                           _send,
                     },
                     child: TextField(
@@ -1312,10 +1310,10 @@ class _ChatConversationState extends State<_ChatConversation> {
                       textInputAction: TextInputAction.newline,
                       decoration: InputDecoration(
                         hintText: editing
-                            ? 'メッセージを編集（Ctrl+Enter で保存）'
+                            ? 'メッセージを編集（Shift+Enter で保存）'
                             : hasImage || hasFile
                                 ? '${hasFile ? 'ファイル' : '画像'}に添えるメッセージ（省略できます）'
-                                : 'メッセージを入力（Ctrl+Enter で送信）',
+                                : 'メッセージを入力（Shift+Enter で送信）',
                         border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(20),
                         ),

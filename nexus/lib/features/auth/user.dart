@@ -190,6 +190,7 @@ class UserProfile {
     this.birthDate = '',
     this.phone1 = '',
     this.phone2 = '',
+    this.courseIds = const [],
     this.emails = const [],
   });
 
@@ -207,6 +208,9 @@ class UserProfile {
   final String birthDate;
   final String phone1;
   final String phone2;
+
+  /// 所属学科のID（学生のみ。登録順で、先頭が主となる学科）。学生以外・未登録は空
+  final List<String> courseIds;
 
   /// 登録しているメールアドレス（ログイン用・学校配布①②・連絡用）
   final List<UserEmail> emails;

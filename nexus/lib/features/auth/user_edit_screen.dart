@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../school_class/class_repository.dart';
 import 'auth_repository.dart';
+import 'student_course_picker.dart';
 import 'user.dart';
 
 /// 画面をテストで探すためのキー
@@ -32,11 +34,16 @@ class UserEditScreen extends StatefulWidget {
     required this.user,
     required this.repository,
     required this.updater,
+    this.classRepository,
   });
 
   final AppUser user;
   final AuthRepository repository;
   final AppUser updater;
+
+  /// 学生の所属学科を選ぶための学科一覧の取得元。省略すると、所属学科の選択欄は出さず、
+  /// 登録済みの所属学科は変えない
+  final ClassRepository? classRepository;
 
   @override
   State<UserEditScreen> createState() => _UserEditScreenState();
@@ -62,6 +69,9 @@ class _UserEditScreenState extends State<UserEditScreen> {
 
   late UserRole _role;
   String _gender = '';
+
+  /// 選んでいる所属学科のID（学生のみ。登録順で、先頭が主となる学科）
+  List<String> _courseIds = [];
   bool _obscure = true;
   bool _loading = true;
   bool _saving = false;
@@ -111,6 +121,7 @@ class _UserEditScreenState extends State<UserEditScreen> {
       _birthDate.text = profile.birthDate;
       _phone1.text = profile.phone1;
       _phone2.text = profile.phone2;
+      _courseIds = [...profile.courseIds];
       _email.text = widget.user.email;
 
       for (final e in profile.emails) {
@@ -180,6 +191,10 @@ class _UserEditScreenState extends State<UserEditScreen> {
           phone1: _phone1.text,
           phone2: _phone2.text,
           contactEmail: _contactEmail.text,
+          // 学科を選べないときは null（登録済みの学科を変えない）
+          courseIds: _role.isStudent && widget.classRepository != null
+              ? List.of(_courseIds)
+              : null,
         ),
       );
 
@@ -346,6 +361,17 @@ class _UserEditScreenState extends State<UserEditScreen> {
                           ),
                           validator: (v) => _required(v, _numberLabel),
                         ),
+                        if (_role == UserRole.student &&
+                            widget.classRepository != null) ...[
+                          const SizedBox(height: 12),
+                          StudentCoursePicker(
+                            classRepository: widget.classRepository!,
+                            selected: _courseIds,
+                            enabled: !_saving,
+                            onChanged: (ids) =>
+                                setState(() => _courseIds = ids),
+                          ),
+                        ],
                         const SizedBox(height: 12),
                         DropdownButtonFormField<String>(
                           key: kEditUserGenderKey,
