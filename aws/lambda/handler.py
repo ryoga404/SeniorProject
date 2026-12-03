@@ -10,6 +10,7 @@ from urllib.parse import unquote
 
 import auth_jwt
 import db
+import s3_media
 from errors import ApiError
 from routes import (
     application as application_routes,
@@ -99,7 +100,70 @@ def _authenticate(event: dict[str, Any]) -> dict[str, Any]:
     return {"user_id": row["user_id"], "role": row["role"]}
 
 
+def _handle_admin_invoke(event: dict[str, Any]) -> dict[str, Any]:
+    """Direct IAM-authenticated Lambda invoke hook for VPC-private DB/S3 operations.
+
+    Never reachable through API Gateway (caller checks requestContext/httpMethod absence).
+    """
+    action = str(event.get("_adminAction") or "")
+    if action == "set_jwt_secret":
+        value = str(event.get("value") or "").strip()
+        if not value:
+            return {"ok": False, "error": "value is required"}
+        db.execute(
+            """
+            CREATE TABLE IF NOT EXISTS app_config (
+              key TEXT PRIMARY KEY,
+              value TEXT NOT NULL,
+              updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+            """
+        )
+        db.execute(
+            """
+            INSERT INTO app_config (key, value, updated_at)
+            VALUES ('jwt_secret', :val, NOW())
+            ON CONFLICT (key) DO UPDATE
+              SET value = EXCLUDED.value, updated_at = NOW()
+            """,
+            {"val": value},
+        )
+        auth_jwt._cached_jwt_secret = None
+        return {"ok": True}
+
+    if action == "run_sql":
+        raw_stmts = event.get("statements")
+        if isinstance(raw_stmts, list):
+            statements = [str(s).strip() for s in raw_stmts if str(s).strip()]
+        else:
+            single = str(event.get("sql") or "").strip()
+            statements = [single] if single else []
+        if not statements:
+            return {"ok": False, "error": "statements or sql is required"}
+        with db.transaction() as tx_id:
+            for stmt in statements:
+                db.execute(stmt, tx_id=tx_id)
+        return {"ok": True, "executed": len(statements)}
+
+    if action == "s3_smoke_test":
+        meta = s3_media.head_object("pending/vpc-endpoint-smoke-check")
+        return {"ok": True, "exists": meta is not None}
+
+    return {"ok": False, "error": f"Unknown admin action: {action}"}
+
+
 def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
+    if (
+        isinstance(event, dict)
+        and "_adminAction" in event
+        and "requestContext" not in event
+        and "httpMethod" not in event
+    ):
+        try:
+            return _handle_admin_invoke(event)
+        finally:
+            db.close_conn()
+
     http_ctx = (event.get("requestContext") or {}).get("http") or {}
     method = str(http_ctx.get("method") or event.get("httpMethod") or "GET").upper()
     raw_path = str(event.get("rawPath") or event.get("path") or "/")
@@ -132,3 +196,5 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     except Exception as exc:
         traceback.print_exc()
         return _response(500, {"code": "INTERNAL_ERROR", "message": str(exc)})
+    finally:
+        db.close_conn()

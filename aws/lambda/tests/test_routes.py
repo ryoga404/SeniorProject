@@ -641,5 +641,79 @@ class ApplicationAndRecordsRoutesTest(unittest.TestCase):
         self.assertEqual(ctx_status.exception.code, "INVALID_INPUT")
 
 
+class PrivateVpcAuthAndAdminInvokeTest(unittest.TestCase):
+    def tearDown(self) -> None:
+        auth_jwt._cached_jwt_secret = None
+        os.environ["JWT_SECRET_VALUE"] = "test-secret-key-for-unit-tests-only-1234567890"
+
+    def test_jwt_secret_reads_from_aurora_app_config(self) -> None:
+        auth_jwt._cached_jwt_secret = None
+        os.environ.pop("JWT_SECRET_VALUE", None)
+        with mock.patch.object(db, "execute") as mock_exec, mock.patch.object(
+            db, "query_one", return_value={"value": "stored-in-aurora-secret"}
+        ):
+            secret = auth_jwt._get_jwt_secret()
+        self.assertEqual(secret, b"stored-in-aurora-secret")
+        self.assertEqual(mock_exec.call_count, 1)
+
+    def test_jwt_secret_generates_and_persists_when_missing(self) -> None:
+        auth_jwt._cached_jwt_secret = None
+        os.environ.pop("JWT_SECRET_VALUE", None)
+        inserted: dict[str, str] = {}
+
+        def fake_exec(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None) -> int:
+            if params and "val" in params:
+                inserted["val"] = params["val"]
+            return 1
+
+        def fake_query_one(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
+            return {"value": inserted["val"]} if "val" in inserted else None
+
+        with mock.patch.object(db, "execute", side_effect=fake_exec), mock.patch.object(
+            db, "query_one", side_effect=fake_query_one
+        ):
+            secret = auth_jwt._get_jwt_secret()
+        self.assertTrue(len(secret) >= 32)
+        self.assertEqual(secret.decode("utf-8"), inserted["val"])
+
+    def test_admin_invoke_only_allowed_without_api_gateway_context(self) -> None:
+        with mock.patch.object(db, "execute") as mock_exec:
+            res = handler.lambda_handler({"_adminAction": "set_jwt_secret", "value": "new-secret"}, None)
+        self.assertEqual(res, {"ok": True})
+        self.assertEqual(mock_exec.call_count, 2)
+
+        with mock.patch.object(s3_media, "head_object", return_value=None):
+            res_s3 = handler.lambda_handler({"_adminAction": "s3_smoke_test"}, None)
+        self.assertEqual(res_s3, {"ok": True, "exists": False})
+
+        # HTTP event carrying _adminAction must NEVER execute admin hook
+        http_event = _make_event("GET", "/users")
+        http_event["_adminAction"] = "s3_smoke_test"
+        res_http = handler.lambda_handler(http_event, None)
+        self.assertEqual(res_http["statusCode"], 401)
+
+    def test_lambda_handler_always_closes_db_conn_after_request(self) -> None:
+        with mock.patch.object(db, "query_one", return_value={"ok": 1}), mock.patch.object(
+            db, "close_conn"
+        ) as mock_close:
+            res = handler.lambda_handler(_make_event("GET", "/health"), None)
+        self.assertEqual(res["statusCode"], 200)
+        mock_close.assert_called_once()
+
+        with mock.patch.object(db, "query_one", side_effect=RuntimeError("boom")), mock.patch.object(
+            db, "close_conn"
+        ) as mock_close:
+            res_err = handler.lambda_handler(_make_event("GET", "/health"), None)
+        self.assertEqual(res_err["statusCode"], 500)
+        mock_close.assert_called_once()
+
+        with mock.patch.object(s3_media, "head_object", return_value=None), mock.patch.object(
+            db, "close_conn"
+        ) as mock_close:
+            res_admin = handler.lambda_handler({"_adminAction": "s3_smoke_test"}, None)
+        self.assertEqual(res_admin, {"ok": True, "exists": False})
+        mock_close.assert_called_once()
+
+
 if __name__ == "__main__":
     unittest.main()
