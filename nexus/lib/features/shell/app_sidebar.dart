@@ -24,9 +24,13 @@ class AppSidebar extends StatelessWidget {
     this.accountRole,
     this.accountAvatar,
     this.onAccountTap,
+    this.accountMenu = const [],
   });
 
   final List<Widget> children;
+
+  /// アカウント名をタップしたときに出すメニュー。空でなければ [onAccountTap] より優先する
+  final List<SidebarMenuAction> accountMenu;
 
   /// 下部に表示するアカウント名
   final String accountName;
@@ -39,6 +43,46 @@ class AppSidebar extends StatelessWidget {
 
   /// アカウント名をタップしたときの動作。省略すると何も起きない
   final VoidCallback? onAccountTap;
+
+  Widget _accountTile(BuildContext context, {required Widget child}) {
+    if (accountMenu.isEmpty) {
+      return InkWell(onTap: onAccountTap, child: child);
+    }
+    // メニューはサイドバーの右横に出す（画面の下端に収まらなければ自動で上にずれる）
+    return LayoutBuilder(
+      builder: (context, constraints) => PopupMenuButton<SidebarMenuAction>(
+        tooltip: '',
+        position: PopupMenuPosition.over,
+        offset: Offset(constraints.maxWidth + 4, 0),
+        padding: EdgeInsets.zero,
+        elevation: 6,
+        color: Colors.white,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+        ),
+        constraints: const BoxConstraints(minWidth: 180),
+        onSelected: (action) => action.onTap(),
+        itemBuilder: (_) => [
+          for (final action in accountMenu)
+            PopupMenuItem<SidebarMenuAction>(
+              key: action.key,
+              value: action,
+              height: 48,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(action.icon, size: 20, color: Colors.black87),
+                  const SizedBox(width: 12),
+                  Text(action.label, style: const TextStyle(fontSize: 16)),
+                ],
+              ),
+            ),
+        ],
+        child: child,
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -57,8 +101,8 @@ class AppSidebar extends StatelessWidget {
                 ),
               ),
             ),
-            InkWell(
-              onTap: onAccountTap,
+            _accountTile(
+              context,
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(12, 8, 12, 16),
                 child: Row(
@@ -89,6 +133,9 @@ class AppSidebar extends StatelessWidget {
                         ],
                       ),
                     ),
+                    // メニューが横に開くことを示す
+                    if (accountMenu.isNotEmpty)
+                      const Icon(Icons.chevron_right, color: Colors.black54),
                   ],
                 ),
               ),
@@ -98,6 +145,21 @@ class AppSidebar extends StatelessWidget {
       ),
     );
   }
+}
+
+/// アカウント名のメニューの1項目
+class SidebarMenuAction {
+  const SidebarMenuAction({
+    required this.label,
+    required this.icon,
+    required this.onTap,
+    this.key,
+  });
+
+  final String label;
+  final IconData icon;
+  final VoidCallback onTap;
+  final Key? key;
 }
 
 /// サイドバーの1項目

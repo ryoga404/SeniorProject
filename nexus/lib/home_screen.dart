@@ -45,7 +45,7 @@ import 'features/timetable/timetable_viewer.dart';
 /// テスト用のキー
 const Key kHomeTabUserListKey = ValueKey('home_tab_user_list');
 
-/// サイドバーの「ログアウト」（「その他機能」の下にある）
+/// サイドバー下部のユーザー名メニューの「ログアウト」
 const Key kHomeLogoutKey = ValueKey('home_logout');
 
 /// サイドバーの「設定」（「その他機能」の下にある）
@@ -709,7 +709,22 @@ class _HomeScreenState extends State<HomeScreen> {
               cache: widget.session?.icons,
               radius: 20,
             ),
-      onAccountTap: user == null ? null : act(() => _openProfile(user)),
+      // ユーザー名をタップすると、ユーザー情報の表示とログアウトのメニューを出す
+      accountMenu: user == null
+          ? const []
+          : [
+              SidebarMenuAction(
+                label: 'ユーザー情報',
+                icon: Icons.person_outline,
+                onTap: act(() => _openProfile(user)),
+              ),
+              SidebarMenuAction(
+                key: kHomeLogoutKey,
+                label: 'ログアウト',
+                icon: Icons.logout,
+                onTap: act(_confirmLogout),
+              ),
+            ],
       children: [
         SidebarItem(
           label: 'ホーム',
@@ -794,13 +809,6 @@ class _HomeScreenState extends State<HomeScreen> {
           label: '設定',
           onTap: act(_openSettings),
         ),
-        // ログアウトも「その他機能」の中ではなく、その下に置く
-        if (user != null)
-          SidebarItem(
-            key: kHomeLogoutKey,
-            label: 'ログアウト',
-            onTap: act(_confirmLogout),
-          ),
       ],
     );
   }
