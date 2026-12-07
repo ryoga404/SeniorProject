@@ -7,6 +7,28 @@ import 'application_detail_screen.dart';
 import 'application_repository.dart';
 import 'classroom_status_screen.dart';
 
+// モノトーン配色（白・黒・グレー階調のみ）
+const Color _ink = Color(0xFF111111);
+const Color _grey = Color(0xFF6B6B6B);
+const Color _line = Color(0xFFDADADA);
+const Color _soft = Color(0xFFF0F0F0);
+const Color _bg = Color(0xFFF7F7F7);
+
+/// これ以上の幅なら、申請一覧を表形式（申請内容・申請日・状態・操作の列）で出す
+const double _wideBreakpoint = 560;
+
+String _two(int n) => n.toString().padLeft(2, '0');
+
+IconData _statusIcon(ApplicationStatus status) => switch (status) {
+      ApplicationStatus.pending => Icons.schedule,
+      ApplicationStatus.approved => Icons.check,
+      ApplicationStatus.issued => Icons.description_outlined,
+      ApplicationStatus.received => Icons.done_all,
+      ApplicationStatus.rejected => Icons.block,
+      ApplicationStatus.draft => Icons.edit_note,
+      ApplicationStatus.withdrawn => Icons.undo,
+    };
+
 class ApplicationScreen extends StatefulWidget {
   const ApplicationScreen({
     super.key,
@@ -21,18 +43,16 @@ class ApplicationScreen extends StatefulWidget {
   State<ApplicationScreen> createState() => _ApplicationScreenState();
 }
 
-class _ApplicationScreenState extends State<ApplicationScreen>
-    with SingleTickerProviderStateMixin {
-  /// 0: 申請一覧、1: 教室使用状況。申請作成ボタンの内容を切り替えるのに使う
-  late final TabController _tabs = TabController(length: 2, vsync: this)
-    ..addListener(() {
-      if (mounted) setState(() {});
-    });
+class _ApplicationScreenState extends State<ApplicationScreen> {
   List<StudentApplication> _applications = const [];
   bool _loading = true;
+  DateTime? _lastUpdated;
 
-  /// 閉じているステータスのセクション。見出しを押すと、そのステータスの申請を開閉する（初期はすべて開いている）
-  final Set<ApplicationStatus> _collapsed = {};
+  /// 上のカードで選んでいるステータス。null（未選択）のときは「申請一覧」（すべて）を出す
+  ApplicationStatus? _selected;
+
+  /// true のとき、申請一覧の代わりに教室使用状況を出す
+  bool _showClassroom = false;
 
   /// 申請一覧のセクションの並べ順
   static const List<ApplicationStatus> _statusOrder = [
@@ -62,12 +82,6 @@ class _ApplicationScreenState extends State<ApplicationScreen>
     _reload();
   }
 
-  @override
-  void dispose() {
-    _tabs.dispose();
-    super.dispose();
-  }
-
   Future<void> _reload() async {
     final user = widget.session.currentUser;
     if (user == null) return;
@@ -81,6 +95,7 @@ class _ApplicationScreenState extends State<ApplicationScreen>
     setState(() {
       _applications = applications;
       _loading = false;
+      _lastUpdated = DateTime.now();
     });
   }
 
@@ -260,41 +275,50 @@ class _ApplicationScreenState extends State<ApplicationScreen>
         .showSnackBar(SnackBar(content: Text(message)));
   }
 
+  int _count(ApplicationStatus status) =>
+      _applications.where((a) => a.status == status).length;
+
+  /// 一覧に出す申請。カード未選択ならカードのある5状態すべて、選択中ならその状態だけ（新しい順）
+  List<StudentApplication> get _visibleApplications {
+    final selected = _selected;
+    return [
+      for (final a in _applications)
+        if (selected == null ? _statusOrder.contains(a.status) : a.status == selected)
+          a,
+    ]..sort((a, b) => b.submittedAt.compareTo(a.submittedAt));
+  }
+
   @override
   Widget build(BuildContext context) {
-    return DefaultTabController(
-      length: 2,
-      child: Scaffold(
-        appBar: AppBar(
-          title: const Text('各種申請'),
-          // 学生も教室の空きを確認できる（登録・無効化は学生以外のみ）
-          bottom: TabBar(
-            controller: _tabs,
-            tabs: const [
-              Tab(text: '申請一覧'),
-              Tab(text: '教室使用状況'),
-            ],
-          ),
-        ),
-        floatingActionButton: _isReviewer
-            ? null
-            : FloatingActionButton.extended(
-                // 教室使用状況タブでは教室使用届だけ、申請一覧では教室使用届以外を作る
-                onPressed: () => _openForm(classroom: _tabs.index == 1),
-                icon: const Icon(Icons.add),
-                label: const Text('申請作成'),
-              ),
-        body: _loading
-            ? const Center(child: CircularProgressIndicator())
-            : TabBarView(
-                controller: _tabs,
+    return Scaffold(
+      backgroundColor: _bg,
+      // 教室使用状況の画面でだけ、右下から教室使用届を作る（一覧には「新規申請」ボタンがある）
+      floatingActionButton: _isReviewer || !_showClassroom
+          ? null
+          : FloatingActionButton.extended(
+              onPressed: () => _openForm(classroom: true),
+              backgroundColor: _ink,
+              foregroundColor: Colors.white,
+              icon: const Icon(Icons.add),
+              label: const Text('申請作成'),
+            ),
+      body: SafeArea(
+        child: _loading
+            ? const Center(child: CircularProgressIndicator(color: _ink))
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  _buildApplicationList(),
-                  ClassroomStatusScreen(
-                    key: ValueKey('classroom_status_$_statusVersion'),
-                    repository: widget.repository,
-                    creatorUserId: widget.session.currentUser!.id,
-                    canManage: _isReviewer,
+                  _buildHeader(),
+                  Expanded(
+                    // 学生も教室の空きを確認できる（登録・無効化は学生以外のみ）
+                    child: _showClassroom
+                        ? ClassroomStatusScreen(
+                            key: ValueKey('classroom_status_$_statusVersion'),
+                            repository: widget.repository,
+                            creatorUserId: widget.session.currentUser!.id,
+                            canManage: _isReviewer,
+                          )
+                        : _buildDashboard(),
                   ),
                 ],
               ),
@@ -302,81 +326,200 @@ class _ApplicationScreenState extends State<ApplicationScreen>
     );
   }
 
-  Widget _buildApplicationList() {
-    return Column(
-      children: [
-        Align(
-          alignment: Alignment.centerRight,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
-            child: IconButton(
-              key: const ValueKey('application_list_reload'),
-              tooltip: '再読み込み',
-              onPressed: _reload,
-              icon: const Icon(Icons.refresh),
+  Widget _buildHeader() {
+    final updated = _lastUpdated;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.grid_view_rounded, color: _ink),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text(
+                  '各種申請管理',
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 22,
+                    fontWeight: FontWeight.bold,
+                    color: _ink,
+                  ),
+                ),
+              ),
+              if (updated != null)
+                Text(
+                  '最終更新：${_two(updated.hour)}:${_two(updated.minute)}',
+                  style: const TextStyle(fontSize: 12, color: _grey),
+                ),
+              IconButton(
+                key: const ValueKey('application_list_reload'),
+                tooltip: '再読み込み',
+                onPressed: _reload,
+                icon: const Icon(Icons.refresh, color: _ink),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          SegmentedButton<bool>(
+            showSelectedIcon: false,
+            segments: const [
+              ButtonSegment(
+                value: false,
+                icon: Icon(Icons.list_alt, size: 18),
+                label: Text('申請管理'),
+              ),
+              ButtonSegment(
+                value: true,
+                icon: Icon(Icons.meeting_room_outlined, size: 18),
+                label: Text('教室使用状況'),
+              ),
+            ],
+            selected: {_showClassroom},
+            onSelectionChanged: (value) =>
+                setState(() => _showClassroom = value.first),
+            style: ButtonStyle(
+              backgroundColor: WidgetStateProperty.resolveWith(
+                (states) => states.contains(WidgetState.selected)
+                    ? _ink
+                    : Colors.white,
+              ),
+              foregroundColor: WidgetStateProperty.resolveWith(
+                (states) => states.contains(WidgetState.selected)
+                    ? Colors.white
+                    : _ink,
+              ),
+              side: const WidgetStatePropertyAll(BorderSide(color: _line)),
             ),
           ),
-        ),
-        Expanded(child: _buildApplicationItems()),
-      ],
-    );
-  }
-
-  Widget _buildApplicationItems() {
-    if (_applications.isEmpty) {
-      return const Center(child: Text('申請はありません'));
-    }
-    return RefreshIndicator(
-      onRefresh: _reload,
-      child: ListView(
-        padding: const EdgeInsets.all(16),
-        physics: const AlwaysScrollableScrollPhysics(),
-        children: [
-          for (final status in _statusOrder) ..._buildStatusSection(status),
         ],
       ),
     );
   }
 
-  /// ステータスごとのセクション。見出し（「申請中 (3)」など）を押すと、その下の申請が開閉する
-  List<Widget> _buildStatusSection(ApplicationStatus status) {
-    final items = [
-      for (final a in _applications)
-        if (a.status == status) a,
-    ];
-    final expanded = !_collapsed.contains(status);
-    return [
-      InkWell(
-        key: ValueKey('application_section_${status.name}'),
-        onTap: () => setState(() {
-          if (!_collapsed.remove(status)) _collapsed.add(status);
-        }),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
-          child: Row(
-            children: [
-              Text(
-                '${status.label} (${items.length})',
-                style: const TextStyle(fontSize: 18),
-              ),
-              const SizedBox(width: 8),
-              Icon(
-                expanded ? Icons.expand_less : Icons.expand_more,
-                size: 24,
-              ),
-            ],
-          ),
-        ),
+  Widget _buildDashboard() {
+    return RefreshIndicator(
+      color: _ink,
+      onRefresh: _reload,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+        physics: const AlwaysScrollableScrollPhysics(),
+        children: [
+          _buildStatusCards(),
+          const SizedBox(height: 16),
+          _buildListPanel(_visibleApplications),
+        ],
       ),
-      if (expanded)
-        if (items.isEmpty)
-          const Padding(
-            padding: EdgeInsets.fromLTRB(4, 0, 4, 12),
-            child: Text('申請はありません', style: TextStyle(color: Colors.black54)),
-          )
-        else
-          for (final application in items) _buildTile(application),
-    ];
+    );
+  }
+
+  /// 状態ごとの件数カード。押すと下の一覧がその状態に絞られ、もう一度押すと「申請一覧」に戻る
+  Widget _buildStatusCards() {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        const gap = 12.0;
+        final width = constraints.maxWidth;
+        final perRow = width >= 720 ? 5 : (width >= 480 ? 3 : 2);
+        final cardWidth = ((width - gap * (perRow - 1)) / perRow).floorToDouble();
+        return Wrap(
+          spacing: gap,
+          runSpacing: gap,
+          children: [
+            for (final status in _statusOrder)
+              SizedBox(
+                width: cardWidth,
+                child: _StatusCard(
+                  key: ValueKey('application_card_${status.name}'),
+                  status: status,
+                  count: _count(status),
+                  selected: _selected == status,
+                  onTap: () => setState(
+                    () => _selected = _selected == status ? null : status,
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildListPanel(List<StudentApplication> items) {
+    final selected = _selected;
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: _line),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Wrap(
+              spacing: 12,
+              runSpacing: 8,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.list_alt, color: _ink),
+                    const SizedBox(width: 8),
+                    Text(
+                      selected == null ? '申請一覧' : '${selected.label}の申請',
+                      key: const ValueKey('application_list_title'),
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                        color: _ink,
+                      ),
+                    ),
+                  ],
+                ),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (selected != null)
+                      TextButton(
+                        onPressed: () => setState(() => _selected = null),
+                        style: TextButton.styleFrom(foregroundColor: _ink),
+                        child: const Text('絞り込み解除'),
+                      ),
+                    if (!_isReviewer)
+                      FilledButton.icon(
+                        onPressed: () => _openForm(classroom: false),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: _ink,
+                          foregroundColor: Colors.white,
+                        ),
+                        icon: const Icon(Icons.add),
+                        label: const Text('新規申請'),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const _ListHeaderRow(),
+          if (items.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 32),
+              child: Center(
+                child: Text('申請はありません', style: TextStyle(color: _grey)),
+              ),
+            )
+          else
+            for (final application in items) ...[
+              const Divider(height: 1, color: _line),
+              _buildTile(application),
+            ],
+        ],
+      ),
+    );
   }
 
   Widget _buildTile(StudentApplication application) {
@@ -405,6 +548,182 @@ class _ApplicationScreenState extends State<ApplicationScreen>
   }
 }
 
+/// 状態ごとの件数カード。選択中は黒地に白文字、未選択は白地にグレーの枠
+class _StatusCard extends StatelessWidget {
+  const _StatusCard({
+    super.key,
+    required this.status,
+    required this.count,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final ApplicationStatus status;
+  final int count;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final foreground = selected ? Colors.white : _ink;
+    final sub = selected ? const Color(0xFFCCCCCC) : _grey;
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: Material(
+        color: selected ? _ink : Colors.white,
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(color: selected ? _ink : _line),
+        ),
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+            child: Row(
+              children: [
+                Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: selected ? const Color(0xFF3A3A3A) : _soft,
+                  ),
+                  child: Icon(_statusIcon(status), color: foreground, size: 22),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        status.label,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 12, color: sub),
+                      ),
+                      Text.rich(
+                        TextSpan(
+                          text: '$count',
+                          style: TextStyle(
+                            fontSize: 26,
+                            fontWeight: FontWeight.bold,
+                            color: foreground,
+                          ),
+                          children: [
+                            TextSpan(
+                              text: ' 件',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.normal,
+                                color: sub,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 状態バッジ。色ではなく、濃淡・枠線・アイコンの違いで区別する
+class _StatusBadge extends StatelessWidget {
+  const _StatusBadge({required this.status});
+
+  final ApplicationStatus status;
+
+  @override
+  Widget build(BuildContext context) {
+    final (Color background, Color foreground, Color border) = switch (status) {
+      ApplicationStatus.pending => (_soft, _ink, _line),
+      ApplicationStatus.approved => (_ink, Colors.white, _ink),
+      ApplicationStatus.issued => (
+          const Color(0xFF444444),
+          Colors.white,
+          const Color(0xFF444444),
+        ),
+      ApplicationStatus.received => (
+          const Color(0xFF8A8A8A),
+          Colors.white,
+          const Color(0xFF8A8A8A),
+        ),
+      ApplicationStatus.rejected => (Colors.white, _ink, _ink),
+      ApplicationStatus.draft ||
+      ApplicationStatus.withdrawn => (Colors.white, _grey, _line),
+    };
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: border),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(_statusIcon(status), size: 14, color: foreground),
+          const SizedBox(width: 4),
+          Text(
+            status.label,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: foreground,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 表形式の見出し行（幅が狭いときは出さない）
+class _ListHeaderRow extends StatelessWidget {
+  const _ListHeaderRow();
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth < _wideBreakpoint) {
+          return const SizedBox.shrink();
+        }
+        const style = TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+          color: _grey,
+        );
+        return Container(
+          color: _soft,
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          child: const Row(
+            children: [
+              Expanded(child: Text('申請内容', style: style)),
+              SizedBox(width: 64, child: Text('申請日', style: style)),
+              SizedBox(width: 104, child: Text('状態', style: style)),
+              SizedBox(
+                width: 200,
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: Text('操作', style: style),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
 class _ApplicationTile extends StatelessWidget {
   const _ApplicationTile({
     required this.application,
@@ -424,71 +743,177 @@ class _ApplicationTile extends StatelessWidget {
   final VoidCallback? onApprove;
   final VoidCallback? onReject;
 
+  Widget _content() {
+    final title =
+        application.title.isEmpty ? application.typeLabel : application.title;
+    final detail = [
+      if (application.title.isNotEmpty) application.typeLabel,
+      if (application.approvalProgressLabel.isNotEmpty)
+        application.approvalProgressLabel,
+      if (application.rejectionReason.isNotEmpty)
+        '理由: ${application.rejectionReason}',
+    ].join(' / ');
+    return Row(
+      children: [
+        Container(
+          width: 40,
+          height: 40,
+          decoration: BoxDecoration(
+            color: _soft,
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: const Icon(Icons.description_outlined, color: _ink),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontWeight: FontWeight.bold,
+                  color: _ink,
+                ),
+              ),
+              if (detail.isNotEmpty)
+                Text(
+                  detail,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 12, color: _grey),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _actions() {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (reviewer) ...[
+          if (onApprove != null)
+            IconButton(
+              tooltip: '承認',
+              visualDensity: VisualDensity.compact,
+              onPressed: onApprove,
+              icon: const Icon(Icons.check, color: _ink),
+            ),
+          if (onReject != null)
+            IconButton(
+              tooltip: '却下',
+              visualDensity: VisualDensity.compact,
+              onPressed: onReject,
+              icon: const Icon(Icons.close, color: _ink),
+            ),
+        ] else ...[
+          if (onEdit != null)
+            IconButton(
+              tooltip: '編集',
+              visualDensity: VisualDensity.compact,
+              onPressed: onEdit,
+              icon: const Icon(Icons.edit_outlined, color: _ink),
+            ),
+          if (onWithdraw != null)
+            IconButton(
+              tooltip: '取り下げ',
+              visualDensity: VisualDensity.compact,
+              onPressed: onWithdraw,
+              icon: const Icon(Icons.delete_outline, color: _ink),
+            ),
+        ],
+        const SizedBox(width: 4),
+        OutlinedButton(
+          onPressed: onTap,
+          style: OutlinedButton.styleFrom(
+            foregroundColor: _ink,
+            side: const BorderSide(color: _line),
+            visualDensity: VisualDensity.compact,
+          ),
+          child: const Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('詳細'),
+              Icon(Icons.chevron_right, size: 16),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final statusColor = switch (application.status) {
-      ApplicationStatus.draft => Colors.grey,
-      ApplicationStatus.pending => Colors.orange,
-      ApplicationStatus.approved ||
-      ApplicationStatus.issued ||
-      ApplicationStatus.received => Colors.green,
-      ApplicationStatus.rejected => Colors.red,
-      ApplicationStatus.withdrawn => Colors.grey,
-    };
-    return Card(
-      child: ListTile(
-        onTap: onTap,
-        title: Text(
-          application.title.isEmpty ? application.typeLabel : application.title,
-        ),
-        subtitle: Text(
-          [
-            application.typeLabel,
-            application.status.label,
-            if (application.approvalProgressLabel.isNotEmpty)
-              application.approvalProgressLabel,
-            if (application.rejectionReason.isNotEmpty)
-              '理由: ${application.rejectionReason}',
-          ].join(' / '),
-        ),
-        leading: Icon(Icons.description_outlined, color: statusColor),
-        trailing: reviewer
-            ? Wrap(
-                spacing: 4,
-                children: [
-                  if (onApprove != null)
-                    IconButton(
-                      tooltip: '承認',
-                      onPressed: onApprove,
-                      icon: const Icon(Icons.check),
-                    ),
-                  if (onReject != null)
-                    IconButton(
-                      tooltip: '却下',
-                      onPressed: onReject,
-                      icon: const Icon(Icons.close),
-                    ),
-                ],
-              )
-            : (onEdit == null && onWithdraw == null)
-            ? null
-            : Wrap(
-                spacing: 4,
-                children: [
-                  if (onEdit != null)
-                    IconButton(
-                      tooltip: '編集',
-                      onPressed: onEdit,
-                      icon: const Icon(Icons.edit_outlined),
-                    ),
-                  if (onWithdraw != null)
-                    IconButton(
-                      tooltip: '取り下げ',
-                      onPressed: onWithdraw,
-                      icon: const Icon(Icons.delete_outline),
-                    ),
-                ],
-              ),
+    final submitted = application.submittedAt;
+    final date = '${_two(submitted.month)}/${_two(submitted.day)}';
+    return InkWell(
+      onTap: onTap,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final wide = constraints.maxWidth >= _wideBreakpoint;
+          return Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            child: wide
+                ? Row(
+                    children: [
+                      Expanded(child: _content()),
+                      SizedBox(
+                        width: 64,
+                        child: Text(
+                          date,
+                          style: const TextStyle(color: _ink),
+                        ),
+                      ),
+                      SizedBox(
+                        width: 104,
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: _StatusBadge(status: application.status),
+                        ),
+                      ),
+                      SizedBox(
+                        width: 200,
+                        child: Align(
+                          alignment: Alignment.centerRight,
+                          child: _actions(),
+                        ),
+                      ),
+                    ],
+                  )
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _content(),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 12,
+                        runSpacing: 4,
+                        alignment: WrapAlignment.spaceBetween,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                date,
+                                style: const TextStyle(color: _grey),
+                              ),
+                              const SizedBox(width: 12),
+                              _StatusBadge(status: application.status),
+                            ],
+                          ),
+                          _actions(),
+                        ],
+                      ),
+                    ],
+                  ),
+          );
+        },
       ),
     );
   }

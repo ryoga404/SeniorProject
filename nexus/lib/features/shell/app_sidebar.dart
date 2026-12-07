@@ -242,25 +242,50 @@ class SidebarItem extends StatelessWidget {
 /// サイドバーのアコーディオン（開閉できる項目のまとまり）。
 ///
 /// 見出し（[label]）を押すと [children] が開閉する。[initiallyExpanded] が true なら最初から開く。
-/// 開閉の状態はこのウィジェットが持つ。
+///
+/// 開閉の状態は、ふつうはこのウィジェットが持つ。[expanded] を渡すと、開閉の状態は呼び出し側が持ち、
+/// 見出しを押すと [onExpandedChanged] に開くかどうかが渡る（複数のアコーディオンを
+/// どれか1つだけ開くようにするときに使う）。
 class SidebarAccordion extends StatefulWidget {
   const SidebarAccordion({
     super.key,
     required this.label,
     required this.children,
     this.initiallyExpanded = false,
+    this.expanded,
+    this.onExpandedChanged,
+    this.headerKey,
   });
 
   final String label;
   final List<Widget> children;
   final bool initiallyExpanded;
 
+  /// 渡すと、開閉の状態をこの値にする（呼び出し側が管理する）。省略するとこのウィジェット自身が管理する
+  final bool? expanded;
+
+  /// 見出しを押したときに、この状態にしてほしい（開くなら true）という値で呼ばれる
+  final ValueChanged<bool>? onExpandedChanged;
+
+  /// 見出しの行に付けるキー（テストで見出しを押すとき用）
+  final Key? headerKey;
+
   @override
   State<SidebarAccordion> createState() => _SidebarAccordionState();
 }
 
 class _SidebarAccordionState extends State<SidebarAccordion> {
-  late bool _expanded = widget.initiallyExpanded;
+  late bool _expandedState = widget.initiallyExpanded;
+
+  bool get _expanded => widget.expanded ?? _expandedState;
+
+  void _toggle() {
+    final next = !_expanded;
+    if (widget.expanded == null) {
+      setState(() => _expandedState = next);
+    }
+    widget.onExpandedChanged?.call(next);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -268,7 +293,8 @@ class _SidebarAccordionState extends State<SidebarAccordion> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         InkWell(
-          onTap: () => setState(() => _expanded = !_expanded),
+          key: widget.headerKey,
+          onTap: _toggle,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(52, 12, 16, 12),
             child: Row(

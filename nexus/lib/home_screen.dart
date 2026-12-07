@@ -50,8 +50,17 @@ const Key kHomeTabUserListKey = ValueKey('home_tab_user_list');
 /// サイドバー下部のユーザー名メニューの「ログアウト」
 const Key kHomeLogoutKey = ValueKey('home_logout');
 
-/// サイドバーの「設定」（「その他機能」の下にある）
+/// サイドバーの「設定」の見出し（「その他機能」の下にあるアコーディオン）。
+/// 押すと設定の項目が開閉する
 const Key kHomeSettingsKey = ValueKey('home_settings');
+
+/// 設定アコーディオンの中の項目（`home_settings_attendance` など）
+Key homeSettingsSectionKey(SettingsSection section) =>
+    ValueKey('home_settings_${section.name}');
+
+/// サイドバーで同時に開けるアコーディオン。どちらか1つだけが開く
+/// （「その他機能」が開いていれば「設定」は閉じ、「設定」を開けば「その他機能」は閉じる）
+enum _SidebarMenu { other, settings }
 
 /// この幅以上ならサイドバーを常時表示し、未満ならドロワーにする
 const double _kWideBreakpoint = kSidebarWideBreakpoint;
@@ -226,6 +235,12 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _notificationsSelected = false;
   bool _chatSelected = false;
 
+  /// 設定で選択中の項目（「設定」アコーディオンの中で背景を濃くする）
+  SettingsSection? _settingsSection;
+
+  /// 開いているアコーディオン（「その他機能」「設定」のどちらか1つだけ。どちらも閉じているなら null）
+  _SidebarMenu? _expandedMenu;
+
   @override
   void initState() {
     super.initState();
@@ -304,6 +319,7 @@ class _HomeScreenState extends State<HomeScreen> {
         _currentFeature = null;
         _notificationsSelected = false;
         _chatSelected = false;
+        _settingsSection = null;
       });
       _loadToday();
     });
@@ -529,7 +545,16 @@ class _HomeScreenState extends State<HomeScreen> {
     AppFeature? current,
     bool notifications = false,
     bool chat = false,
+    SettingsSection? settingsSection,
   }) async {
+    // 設定の項目を開いたら「設定」を、その他の機能を開いたら「その他機能」を開いておく
+    // （どちらか1つだけ開くので、もう一方は閉じる）
+    final menu = settingsSection != null
+        ? _SidebarMenu.settings
+        : (current != null && current != AppFeature.timetable
+            ? _SidebarMenu.other
+            : _expandedMenu);
+    if (menu != _expandedMenu) setState(() => _expandedMenu = menu);
     if (_isWide) {
       final navigator = _contentKey.currentState;
       if (navigator == null) return;
@@ -538,6 +563,7 @@ class _HomeScreenState extends State<HomeScreen> {
         _currentFeature = current;
         _notificationsSelected = notifications;
         _chatSelected = chat;
+        _settingsSection = settingsSection;
       });
       // 重ねていくのではなく、ホーム以外を入れ替える（戻るとホーム）
       unawaited(navigator.pushAndRemoveUntil<void>(
@@ -575,13 +601,31 @@ class _HomeScreenState extends State<HomeScreen> {
     return max;
   }
 
-  /// 設定画面。管理者には上部のタブで「機能追加」と「出席設定」を出す（未ログインの開発用も同じ）。
-  /// 管理者以外は、出席設定を渡さないので「機能追加」だけになる
-  void _openSettings() {
+  /// サイドバーの「設定」アコーディオンに並べる項目。このロールで使えるものだけ。
+  /// 管理者はすべて（承認ルートは申請の保存先とログインがあるとき）、管理者以外は「機能追加」だけ、
+  /// 学生は機能の切り替えをしないので空（設定はアコーディオンにせず、ひとつの項目として出す）
+  List<SettingsSection> _settingsSections(AppUser? user) {
+    final isAdmin = user == null || user.role.isAdmin;
+    return [
+      if (!(user?.role.isStudent ?? false)) SettingsSection.features,
+      if (isAdmin) ...[
+        SettingsSection.attendance,
+        SettingsSection.grade,
+        SettingsSection.academic,
+      ],
+      if (isAdmin && user != null && widget.applicationRepository != null)
+        SettingsSection.approval,
+    ];
+  }
+
+  /// 設定画面。[section] を渡すと、その項目だけを開く（サイドバーの「設定」アコーディオンから）。
+  /// 管理者以外は、出席設定などを渡さないので「機能追加」だけになる
+  void _openSettings({SettingsSection? section}) {
     final user = widget.session?.currentUser;
     final isAdmin = user == null || user.role.isAdmin;
     _push(
       SettingsScreen(
+        section: section,
         settings: _settings,
         attendanceSettings: isAdmin ? _attendanceSettings : null,
         gradeSettings: isAdmin ? _gradeSettings : null,
@@ -599,6 +643,7 @@ class _HomeScreenState extends State<HomeScreen> {
         // 学生は機能の切り替えをしない（設定画面は白紙）
         showFeatureToggles: !(user?.role.isStudent ?? false),
       ),
+      settingsSection: section,
     );
   }
 
@@ -721,7 +766,9 @@ class _HomeScreenState extends State<HomeScreen> {
     AppFeature? current,
     bool notifications = false,
     bool chat = false,
+    SettingsSection? settingsSection,
   }) {
+    final settingsSections = _settingsSections(user);
     final features = [
       for (final f in allFeatures)
         if (_featureVisibleTo(f, user)) f,
@@ -789,13 +836,15 @@ class _HomeScreenState extends State<HomeScreen> {
               : act(_openNotifications),
         ),
         const SizedBox(height: 24),
-        // 「その他機能」はアコーディオン。見出しを押すと開閉し、
-        // 開いている機能がその中にあるときは最初から開いておく
+        // 「その他機能」はアコーディオン。見出しを押すと開閉する。
+        // 下の「設定」とは排他的で、どちらかを開くともう一方は閉じる
         SidebarAccordion(
           key: const ValueKey('sidebar_other_accordion'),
           label: 'その他機能',
-          initiallyExpanded:
-              current != null && current != AppFeature.timetable,
+          expanded: _expandedMenu == _SidebarMenu.other,
+          onExpandedChanged: (open) => setState(
+            () => _expandedMenu = open ? _SidebarMenu.other : null,
+          ),
           children: [
             for (final feature in features)
               if (feature != AppFeature.timetable)
@@ -838,12 +887,37 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
           ],
         ),
-        // 設定は全ロール共通で、「その他機能」の中ではなく、その下に置く
-        SidebarItem(
-          key: kHomeSettingsKey,
-          label: '設定',
-          onTap: act(_openSettings),
-        ),
+        // 設定は全ロール共通で、「その他機能」の中ではなく、その下に置く。
+        // 開ける項目があるときはアコーディオンにし、項目を選ぶとその設定だけが右に開く。
+        // 項目がないとき（学生）は、これまでどおり押すと設定画面を開くだけ
+        if (settingsSections.isEmpty)
+          SidebarItem(
+            key: kHomeSettingsKey,
+            label: '設定',
+            onTap: act(_openSettings),
+          )
+        else
+          SidebarAccordion(
+            key: const ValueKey('sidebar_settings_accordion'),
+            headerKey: kHomeSettingsKey,
+            label: '設定',
+            expanded: _expandedMenu == _SidebarMenu.settings,
+            onExpandedChanged: (open) => setState(
+              () => _expandedMenu = open ? _SidebarMenu.settings : null,
+            ),
+            children: [
+              for (final section in settingsSections)
+                SidebarItem(
+                  key: homeSettingsSectionKey(section),
+                  label: section.label,
+                  compact: true,
+                  selected: settingsSection == section,
+                  onTap: settingsSection == section
+                      ? null
+                      : act(() => _openSettings(section: section)),
+                ),
+            ],
+          ),
       ],
     );
   }
@@ -900,6 +974,7 @@ class _HomeScreenState extends State<HomeScreen> {
           current: wide ? _currentFeature : null,
           notifications: wide && _notificationsSelected,
           chat: wide && _chatSelected,
+          settingsSection: wide ? _settingsSection : null,
         );
 
         return Scaffold(

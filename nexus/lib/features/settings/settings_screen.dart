@@ -25,7 +25,24 @@ Key gradeValueKey(GradeLevel level) => ValueKey('grade_value_${level.name}');
 Key gradeDownKey(GradeLevel level) => ValueKey('grade_down_${level.name}');
 Key gradeUpKey(GradeLevel level) => ValueKey('grade_up_${level.name}');
 
+/// 設定の項目。サイドバーの「設定」アコーディオンの中に並べ、選んだ項目だけを表示する
+enum SettingsSection {
+  features('機能追加'),
+  attendance('出席設定'),
+  grade('成績設定'),
+  academic('学期・学年'),
+  approval('承認ルート');
+
+  const SettingsSection(this.label);
+
+  /// サイドバーやタイトルに出す名前
+  final String label;
+}
+
 /// 設定画面。
+///
+/// [section] を渡すと、その項目だけを表示する（サイドバーの「設定」アコーディオンから開くとき）。
+/// 省略すると、下記のようにタブで切り替える。
 ///
 /// 管理者には上部のタブで「機能追加」「出席設定」「成績設定」「学期・学年」「承認ルート」を出す。
 /// - 機能追加: ホーム画面に出す機能ボタンを、機能ごとに有効／無効にする
@@ -47,7 +64,11 @@ class SettingsScreen extends StatelessWidget {
     this.approvalActorUserId,
     this.isFeatureVisible,
     this.showFeatureToggles = true,
+    this.section,
   });
+
+  /// 渡すと、この項目だけを表示する（タブは出さない）。このロールで使えない項目を渡したときは、タブ表示になる
+  final SettingsSection? section;
 
   final FeatureSettings settings;
 
@@ -92,7 +113,11 @@ class SettingsScreen extends StatelessWidget {
         academic == null &&
         !showApprovalRoute) {
       return Scaffold(
-        appBar: AppBar(title: const Text('設定')),
+        appBar: AppBar(
+          title: Text(
+            section == null ? '設定' : '設定 ・ ${section!.label}',
+          ),
+        ),
         body: showFeatureToggles
             ? _FeatureSettingsView(
                 settings: settings,
@@ -101,20 +126,24 @@ class SettingsScreen extends StatelessWidget {
             : const SizedBox.expand(),
       );
     }
-    final tabs = <(String, Widget)>[
+    final tabs = <(SettingsSection, Widget)>[
       (
-        '機能追加',
+        SettingsSection.features,
         _FeatureSettingsView(
           settings: settings,
           isFeatureVisible: isFeatureVisible,
         ),
       ),
       if (attendance != null)
-        ('出席設定', _AttendanceSettingsView(settings: attendance)),
-      if (grade != null) ('成績設定', _GradeSettingsView(settings: grade)),
+        (
+          SettingsSection.attendance,
+          _AttendanceSettingsView(settings: attendance),
+        ),
+      if (grade != null)
+        (SettingsSection.grade, _GradeSettingsView(settings: grade)),
       if (academic != null)
         (
-          '学期・学年',
+          SettingsSection.academic,
           AcademicSettingsView(
             settings: academic,
             loadUsedTermIds: loadUsedTermIds,
@@ -123,13 +152,25 @@ class SettingsScreen extends StatelessWidget {
         ),
       if (showApprovalRoute)
         (
-          '承認ルート',
+          SettingsSection.approval,
           ApprovalRouteSettingsView(
             repository: approvalRepository!,
             actorUserId: approvalActor!,
           ),
         ),
     ];
+    // 項目を指定されたときは、その項目だけを表示する
+    final selected = section;
+    if (selected != null) {
+      for (final tab in tabs) {
+        if (tab.$1 == selected) {
+          return Scaffold(
+            appBar: AppBar(title: Text('設定 ・ ${selected.label}')),
+            body: tab.$2,
+          );
+        }
+      }
+    }
     return DefaultTabController(
       length: tabs.length,
       child: Scaffold(
@@ -137,7 +178,7 @@ class SettingsScreen extends StatelessWidget {
           title: const Text('設定'),
           bottom: TabBar(
             key: kSettingsTabsKey,
-            tabs: [for (final tab in tabs) Tab(text: tab.$1)],
+            tabs: [for (final tab in tabs) Tab(text: tab.$1.label)],
           ),
         ),
         body: TabBarView(children: [for (final tab in tabs) tab.$2]),
