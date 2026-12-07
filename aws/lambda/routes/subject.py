@@ -79,7 +79,7 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
             raise ApiError(403, "SUBJECT_ERROR", "科目を登録する権限がありません")
         sid = str(body.get("id") or "").strip()
         name = str(body.get("name") or "").strip()
-        term = str(body.get("term") or "firstHalf")
+        term = str(body.get("term") or "term1").strip() or "term1"
         grade = int(body.get("grade") or 0)
         department = str(body.get("department") or "")
         absence_limit = body.get("absenceLimit")
@@ -130,7 +130,7 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
 
         if method == "PUT":
             name = str(body.get("name") or "").strip()
-            term = str(body.get("term") or "firstHalf")
+            term = str(body.get("term") or "term1").strip() or "term1"
             grade = int(body.get("grade") or 0)
             department = str(body.get("department") or "")
             absence_limit = body.get("absenceLimit")
