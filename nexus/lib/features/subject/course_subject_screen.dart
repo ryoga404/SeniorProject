@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../auth/mono_form_theme.dart';
 import '../auth/user.dart';
 import '../school_class/class_repository.dart';
 import '../school_class/course_list_screen.dart';
@@ -41,48 +42,133 @@ class CourseSubjectScreen extends StatefulWidget {
   State<CourseSubjectScreen> createState() => _CourseSubjectScreenState();
 }
 
-class _CourseSubjectScreenState extends State<CourseSubjectScreen>
-    with SingleTickerProviderStateMixin {
-  late final TabController _tabs = TabController(length: 2, vsync: this)
-    ..addListener(() {
-      // 指で動かしている途中ではなく、切り替えが決まってから画面を替える
-      if (!_tabs.indexIsChanging && mounted) setState(() {});
-    });
-
-  @override
-  void dispose() {
-    _tabs.dispose();
-    super.dispose();
-  }
+class _CourseSubjectScreenState extends State<CourseSubjectScreen> {
+  /// 0: 学科、1: 授業科目
+  int _index = 0;
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('学科・科目'),
-        bottom: TabBar(
-          controller: _tabs,
-          tabs: const [
-            Tab(key: kCourseSubjectCourseTabKey, text: '学科'),
-            Tab(key: kCourseSubjectSubjectTabKey, text: '授業科目'),
-          ],
+    return Theme(
+      data: monoFormTheme(Theme.of(context)),
+      child: Builder(
+        builder: (context) => Scaffold(
+          backgroundColor: kMonoBackground,
+          body: SafeArea(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _buildHeader(context),
+                Expanded(
+                  child: _index == 0
+                      ? CourseListScreen(
+                          key: const ValueKey('course_subject_course'),
+                          repository: widget.classRepository,
+                          canManage: widget.canManage,
+                          embedded: true,
+                        )
+                      : SubjectListScreen(
+                          key: const ValueKey('course_subject_subject'),
+                          repository: widget.subjectRepository,
+                          canManage: widget.canManage,
+                          loadDepartments: widget.loadDepartments,
+                          loadTeachers: widget.loadTeachers,
+                          embedded: true,
+                        ),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
-      body: _tabs.index == 0
-          ? CourseListScreen(
-              key: const ValueKey('course_subject_course'),
-              repository: widget.classRepository,
-              canManage: widget.canManage,
-              embedded: true,
-            )
-          : SubjectListScreen(
-              key: const ValueKey('course_subject_subject'),
-              repository: widget.subjectRepository,
-              canManage: widget.canManage,
-              loadDepartments: widget.loadDepartments,
-              loadTeachers: widget.loadTeachers,
-              embedded: true,
+    );
+  }
+
+  Widget _buildHeader(BuildContext context) {
+    final canPop = Navigator.of(context).canPop();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              if (canPop)
+                IconButton(
+                  tooltip: '戻る',
+                  icon: const Icon(Icons.arrow_back, color: kMonoInk),
+                  onPressed: () => Navigator.of(context).maybePop(),
+                ),
+              const Text(
+                '学科・科目',
+                style: TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.w700,
+                  color: kMonoInk,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              _TabLabel(
+                key: kCourseSubjectCourseTabKey,
+                text: '学科',
+                selected: _index == 0,
+                onTap: () => setState(() => _index = 0),
+              ),
+              _TabLabel(
+                key: kCourseSubjectSubjectTabKey,
+                text: '授業科目',
+                selected: _index == 1,
+                onTap: () => setState(() => _index = 1),
+              ),
+            ],
+          ),
+          const Divider(height: 1),
+        ],
+      ),
+    );
+  }
+}
+
+/// 下線で選択中を示すだけの、飾りのないタブ
+class _TabLabel extends StatelessWidget {
+  const _TabLabel({
+    super.key,
+    required this.text,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String text;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(4, 10, 4, 10),
+        margin: const EdgeInsets.only(right: 20),
+        decoration: BoxDecoration(
+          border: Border(
+            bottom: BorderSide(
+              color: selected ? kMonoInk : Colors.transparent,
+              width: 2,
             ),
+          ),
+        ),
+        child: Text(
+          text,
+          style: TextStyle(
+            fontSize: 14,
+            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+            color: selected ? kMonoInk : kMonoGrey,
+          ),
+        ),
+      ),
     );
   }
 }

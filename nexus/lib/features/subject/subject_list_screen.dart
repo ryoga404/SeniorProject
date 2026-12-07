@@ -1,14 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../auth/mono_form_theme.dart';
 import '../auth/user.dart';
+import '../shell/mono_list_widgets.dart';
 import 'subject.dart';
 import 'subject_csv.dart';
 import 'subject_detail_screen.dart';
 import 'subject_form_screen.dart';
 import 'subject_repository.dart';
 
-/// 授業科目の一覧画面。検索・絞り込み・CSV出力・作成/確認への入口を持つ。
+/// 授業科目の一覧画面。検索・抽出（ポップアップ）・CSV出力・作成/確認への入口を持つ。
 class SubjectListScreen extends StatefulWidget {
   const SubjectListScreen({
     super.key,
@@ -24,8 +26,7 @@ class SubjectListScreen extends StatefulWidget {
 
   final SubjectRepository repository;
 
-  /// true のときは、「学科・科目」画面のタブの中に置くので、上部バー（AppBar）は出さない。
-  /// CSV出力ボタンは検索欄の横に移る
+  /// true のときは、「学科・科目」画面のタブの中に置くので、上部バー（AppBar）は出さない
   final bool embedded;
 
   /// 科目の作成・編集で選べる学科名（存在する学科。「共通」は自動で加わる）を返す。省略すると自由入力
@@ -36,6 +37,15 @@ class SubjectListScreen extends StatefulWidget {
 
   @override
   State<SubjectListScreen> createState() => _SubjectListScreenState();
+}
+
+/// 抽出ポップアップで選んだ条件。null の項目は絞り込まない
+class _SubjectFilter {
+  const _SubjectFilter({this.term, this.grade, this.department});
+
+  final Term? term;
+  final int? grade;
+  final String? department;
 }
 
 class _SubjectListScreenState extends State<SubjectListScreen> {
@@ -52,6 +62,11 @@ class _SubjectListScreenState extends State<SubjectListScreen> {
     super.initState();
     _reload();
   }
+
+  int get _filterCount =>
+      (_query.term != null ? 1 : 0) +
+      (_query.grade != null ? 1 : 0) +
+      (_query.department != null ? 1 : 0);
 
   Future<void> _reload() async {
     final requestId = ++_requestId;
@@ -78,13 +93,38 @@ class _SubjectListScreenState extends State<SubjectListScreen> {
     _reload();
   }
 
+  /// 抽出のポップアップを開き、適用された条件で一覧を絞り込む
+  Future<void> _openFilter() async {
+    final result = await showMonoDialog<_SubjectFilter>(
+      context: context,
+      builder: (context) => _SubjectFilterDialog(
+        departments: _departments,
+        initial: _SubjectFilter(
+          term: _query.term,
+          grade: _query.grade,
+          department: _query.department,
+        ),
+      ),
+    );
+    if (result == null || !mounted) return;
+    _updateQuery(SubjectQuery(
+      keyword: _query.keyword,
+      term: result.term,
+      grade: result.grade,
+      department: result.department,
+    ));
+  }
+
   Future<void> _create() async {
     await Navigator.of(context).push<bool>(
       MaterialPageRoute(
-        builder: (_) => SubjectFormScreen(
-          repository: widget.repository,
-          loadDepartments: widget.loadDepartments,
-          loadTeachers: widget.loadTeachers,
+        builder: (_) => Theme(
+          data: monoFormTheme(Theme.of(context)),
+          child: SubjectFormScreen(
+            repository: widget.repository,
+            loadDepartments: widget.loadDepartments,
+            loadTeachers: widget.loadTeachers,
+          ),
         ),
       ),
     );
@@ -95,12 +135,15 @@ class _SubjectListScreenState extends State<SubjectListScreen> {
   Future<void> _openDetail(Subject subject) async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (_) => SubjectDetailScreen(
-          repository: widget.repository,
-          subjectId: subject.id,
-          canManage: widget.canManage,
-          loadDepartments: widget.loadDepartments,
-          loadTeachers: widget.loadTeachers,
+        builder: (_) => Theme(
+          data: monoFormTheme(Theme.of(context)),
+          child: SubjectDetailScreen(
+            repository: widget.repository,
+            subjectId: subject.id,
+            canManage: widget.canManage,
+            loadDepartments: widget.loadDepartments,
+            loadTeachers: widget.loadTeachers,
+          ),
         ),
       ),
     );
@@ -124,125 +167,137 @@ class _SubjectListScreenState extends State<SubjectListScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: widget.embedded
-          ? null
-          : AppBar(
-              title: const Text('授業科目'),
-              actions: [
-                IconButton(
-                  tooltip: 'CSV出力（クリップボードにコピー）',
-                  icon: const Icon(Icons.file_download_outlined),
-                  onPressed: _exportCsv,
-                ),
-              ],
-            ),
-      floatingActionButton: widget.canManage
-          ? FloatingActionButton.extended(
-              onPressed: _create,
-              icon: const Icon(Icons.add),
-              label: const Text('科目を作成'),
-            )
-          : null,
-      body: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-            child: Row(
+    return Theme(
+      data: monoFormTheme(Theme.of(context)),
+      child: Scaffold(
+        backgroundColor: kMonoBackground,
+        appBar: widget.embedded
+            ? null
+            : AppBar(
+                title: const Text('授業科目'),
+                backgroundColor: kMonoBackground,
+                foregroundColor: kMonoInk,
+                surfaceTintColor: Colors.transparent,
+                elevation: 0,
+              ),
+        body: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+          child: MonoPanel(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Expanded(
-                  child: TextField(
-                    decoration: const InputDecoration(
-                      hintText: '科目ID・科目名・学科名で検索',
-                      prefixIcon: Icon(Icons.search),
-                      border: OutlineInputBorder(),
-                      isDense: true,
-                    ),
-                    onChanged: (value) =>
-                        _updateQuery(_query.withKeyword(value)),
-                  ),
-                ),
-                if (widget.embedded)
-                  IconButton(
-                    tooltip: 'CSV出力（クリップボードにコピー）',
-                    icon: const Icon(Icons.file_download_outlined),
-                    onPressed: _exportCsv,
-                  ),
+                _buildToolbar(),
+                if (_filterCount > 0) _buildActiveFilters(),
+                const Divider(height: 1),
+                if (!_loading && _subjects.isNotEmpty) _buildColumnHeader(),
+                Expanded(child: _buildList()),
               ],
             ),
           ),
-          _buildFilters(),
-          const Divider(height: 1),
-          Expanded(child: _buildList()),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildToolbar() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 220, maxWidth: 420),
+            child: SizedBox(
+              height: 40,
+              child: TextField(
+                key: const ValueKey('subject_search'),
+                decoration: const InputDecoration(
+                  hintText: '科目ID・科目名・学科名で検索',
+                  prefixIcon: Icon(Icons.search, size: 20),
+                  isDense: true,
+                  contentPadding: EdgeInsets.symmetric(horizontal: 12),
+                ),
+                onChanged: (value) => _updateQuery(_query.withKeyword(value)),
+              ),
+            ),
+          ),
+          OutlinedButton.icon(
+            key: const ValueKey('subject_filter_button'),
+            style: kMonoCompactOutlined,
+            onPressed: _openFilter,
+            icon: const Icon(Icons.tune, size: 18),
+            label: Text(_filterCount > 0 ? '抽出（$_filterCount）' : '抽出'),
+          ),
+          IconButton(
+            tooltip: 'CSV出力（クリップボードにコピー）',
+            icon: const Icon(Icons.file_download_outlined, color: kMonoInk),
+            onPressed: _exportCsv,
+          ),
+          if (widget.canManage)
+            FilledButton.icon(
+              style: kMonoCompactFilled,
+              onPressed: _create,
+              icon: const Icon(Icons.add, size: 18),
+              label: const Text('科目を作成'),
+            ),
         ],
       ),
     );
   }
 
-  Widget _buildFilters() {
+  /// 抽出中の条件。×で1つずつ外せる
+  Widget _buildActiveFilters() {
+    Widget chip(String label, VoidCallback onDeleted) => InputChip(
+          label: Text(label),
+          onDeleted: onDeleted,
+          visualDensity: VisualDensity.compact,
+          backgroundColor: kMonoSoft,
+          side: const BorderSide(color: kMonoLine),
+          labelStyle: const TextStyle(fontSize: 12, color: kMonoInk),
+          deleteIconColor: kMonoGrey,
+        );
+
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 4,
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          Wrap(
-            spacing: 8,
-            runSpacing: 4,
-            children: [
-              ChoiceChip(
-                label: const Text('全学期'),
-                selected: _query.term == null,
-                onSelected: (_) => _updateQuery(_query.withTerm(null)),
-              ),
-              for (final term in Term.values)
-                ChoiceChip(
-                  label: Text(term.label),
-                  selected: _query.term == term,
-                  onSelected: (_) => _updateQuery(_query.withTerm(term)),
-                ),
-            ],
-          ),
-          const SizedBox(height: 4),
-          Wrap(
-            spacing: 8,
-            runSpacing: 4,
-            children: [
-              ChoiceChip(
-                label: const Text('全学年'),
-                selected: _query.grade == null,
-                onSelected: (_) => _updateQuery(_query.withGrade(null)),
-              ),
-              for (var g = kCommonGrade; g <= subjectGradeCount; g++)
-                ChoiceChip(
-                  label: Text(subjectGradeLabel(g)),
-                  selected: _query.grade == g,
-                  onSelected: (_) => _updateQuery(_query.withGrade(g)),
-                ),
-            ],
-          ),
-          if (_departments.isNotEmpty) ...[
-            const SizedBox(height: 4),
-            Wrap(
-              spacing: 8,
-              runSpacing: 4,
-              children: [
-                ChoiceChip(
-                  label: const Text('全学科'),
-                  selected: _query.department == null,
-                  onSelected: (_) => _updateQuery(_query.withDepartment(null)),
-                ),
-                for (final department in _departments)
-                  ChoiceChip(
-                    label: Text(department),
-                    selected: _query.department == department,
-                    onSelected: (_) =>
-                        _updateQuery(_query.withDepartment(department)),
-                  ),
-              ],
+          if (_query.term != null)
+            chip('学期: ${_query.term!.label}',
+                () => _updateQuery(_query.withTerm(null))),
+          if (_query.grade != null)
+            chip('学年: ${subjectGradeLabel(_query.grade!)}',
+                () => _updateQuery(_query.withGrade(null))),
+          if (_query.department != null)
+            chip('学科: ${_query.department}',
+                () => _updateQuery(_query.withDepartment(null))),
+          TextButton(
+            onPressed: () => _updateQuery(SubjectQuery(keyword: _query.keyword)),
+            style: TextButton.styleFrom(
+              foregroundColor: kMonoGrey,
+              visualDensity: VisualDensity.compact,
             ),
-          ],
+            child: const Text('解除'),
+          ),
         ],
       ),
+    );
+  }
+
+  Widget _buildColumnHeader() {
+    return const MonoColumnHeader(
+      children: [
+        Expanded(flex: 3, child: Text('科目名', style: kMonoColumnStyle)),
+        SizedBox(width: 96, child: Text('科目ID', style: kMonoColumnStyle)),
+        Expanded(flex: 2, child: Text('学科', style: kMonoColumnStyle)),
+        SizedBox(width: 64, child: Text('学年', style: kMonoColumnStyle)),
+        SizedBox(width: 72, child: Text('学期', style: kMonoColumnStyle)),
+        SizedBox(width: 48, child: Text('単位', style: kMonoColumnStyle)),
+      ],
     );
   }
 
@@ -251,24 +306,259 @@ class _SubjectListScreenState extends State<SubjectListScreen> {
       return const Center(child: CircularProgressIndicator());
     }
     if (_subjects.isEmpty) {
-      return const Center(child: Text('該当する授業科目がありません'));
+      return const MonoMessage('該当する授業科目がありません');
     }
     return ListView.separated(
-      padding: const EdgeInsets.only(bottom: 88),
       itemCount: _subjects.length,
       separatorBuilder: (_, __) => const Divider(height: 1),
-      itemBuilder: (context, index) {
-        final subject = _subjects[index];
-        return ListTile(
-          title: Text(subject.name),
-          subtitle: Text(
-            '${subject.department} ・ ${subjectGradeLabel(subject.grade)} ・ ${subject.term.label}'
-            '${subject.credits == null ? '' : ' ・ ${subject.credits}単位'}',
+      itemBuilder: (context, index) => _buildRow(_subjects[index]),
+    );
+  }
+
+  Widget _buildRow(Subject subject) {
+    final credits = subject.credits == null ? '—' : '${subject.credits}';
+    return InkWell(
+      onTap: () => _openDetail(subject),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final wide = constraints.maxWidth >= kMonoWideBreakpoint;
+          return Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            child: wide
+                ? Row(
+                    children: [
+                      Expanded(
+                        flex: 3,
+                        child: Text(
+                          subject.name,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w600,
+                            color: kMonoInk,
+                          ),
+                        ),
+                      ),
+                      SizedBox(
+                        width: 96,
+                        child: Text(
+                          subject.id,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(color: kMonoGrey),
+                        ),
+                      ),
+                      Expanded(
+                        flex: 2,
+                        child: Text(
+                          subject.department,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      SizedBox(
+                        width: 64,
+                        child: Text(subjectGradeLabel(subject.grade)),
+                      ),
+                      SizedBox(width: 72, child: Text(subject.term.label)),
+                      SizedBox(width: 48, child: Text(credits)),
+                    ],
+                  )
+                : Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              subject.name,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w600,
+                                color: kMonoInk,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              '${subject.department} ・ ${subjectGradeLabel(subject.grade)} ・ ${subject.term.label}'
+                              '${subject.credits == null ? '' : ' ・ ${subject.credits}単位'}',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: kMonoGrey,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        subject.id,
+                        style: const TextStyle(fontSize: 12, color: kMonoGrey),
+                      ),
+                    ],
+                  ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// 抽出のポップアップ。学期・学年・学科を選んで「適用」で一覧に反映する
+class _SubjectFilterDialog extends StatefulWidget {
+  const _SubjectFilterDialog({
+    required this.departments,
+    required this.initial,
+  });
+
+  final List<String> departments;
+  final _SubjectFilter initial;
+
+  @override
+  State<_SubjectFilterDialog> createState() => _SubjectFilterDialogState();
+}
+
+class _SubjectFilterDialogState extends State<_SubjectFilterDialog> {
+  late Term? _term = widget.initial.term;
+  late int? _grade = widget.initial.grade;
+  late String? _department = widget.initial.department;
+
+  Widget _choice({
+    required String label,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    return ChoiceChip(
+      label: Text(label),
+      selected: selected,
+      showCheckmark: false,
+      onSelected: (_) => onTap(),
+      backgroundColor: Colors.white,
+      selectedColor: kMonoInk,
+      side: BorderSide(color: selected ? kMonoInk : kMonoLine),
+      labelStyle: TextStyle(
+        fontSize: 13,
+        color: selected ? Colors.white : kMonoInk,
+      ),
+    );
+  }
+
+  Widget _section(String title, List<Widget> chips) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title,
+            style: const TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: kMonoGrey,
+            ),
           ),
-          trailing: Text(subject.id),
-          onTap: () => _openDetail(subject),
-        );
-      },
+          const SizedBox(height: 8),
+          Wrap(spacing: 8, runSpacing: 8, children: chips),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final departments = widget.departments;
+    return AlertDialog(
+      title: const Text('抽出'),
+      content: SizedBox(
+        width: 420,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _section('学期', [
+                _choice(
+                  label: 'すべて',
+                  selected: _term == null,
+                  onTap: () => setState(() => _term = null),
+                ),
+                for (final term in Term.values)
+                  _choice(
+                    label: term.label,
+                    selected: _term == term,
+                    onTap: () => setState(() => _term = term),
+                  ),
+              ]),
+              _section('学年', [
+                _choice(
+                  label: 'すべて',
+                  selected: _grade == null,
+                  onTap: () => setState(() => _grade = null),
+                ),
+                for (var g = kCommonGrade; g <= subjectGradeCount; g++)
+                  _choice(
+                    label: subjectGradeLabel(g),
+                    selected: _grade == g,
+                    onTap: () => setState(() => _grade = g),
+                  ),
+              ]),
+              if (departments.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 4),
+                  child: DropdownButtonFormField<String?>(
+                    initialValue: _department,
+                    isExpanded: true,
+                    dropdownColor: Colors.white,
+                    borderRadius: BorderRadius.circular(10),
+                    focusColor: Colors.transparent,
+                    icon: const Icon(Icons.expand_more, color: kMonoGrey),
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w400,
+                      color: kMonoInk,
+                    ),
+                    decoration: const InputDecoration(
+                      labelText: '学科',
+                      isDense: true,
+                    ),
+                    items: [
+                      const DropdownMenuItem<String?>(
+                        value: null,
+                        child: Text('すべて'),
+                      ),
+                      for (final department in departments)
+                        DropdownMenuItem<String?>(
+                          value: department,
+                          child: Text(department),
+                        ),
+                    ],
+                    onChanged: (value) => setState(() => _department = value),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => setState(() {
+            _term = null;
+            _grade = null;
+            _department = null;
+          }),
+          child: const Text('リセット'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('キャンセル'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(
+            _SubjectFilter(
+              term: _term,
+              grade: _grade,
+              department: _department,
+            ),
+          ),
+          child: const Text('適用'),
+        ),
+      ],
     );
   }
 }

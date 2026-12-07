@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../auth/mono_form_theme.dart';
+import '../shell/mono_list_widgets.dart';
 import 'class_repository.dart';
 import 'course.dart';
 import 'course_dialog.dart';
@@ -105,7 +107,7 @@ class _CourseListScreenState extends State<CourseListScreen> {
   }
 
   Future<void> _delete(Course course) async {
-    final ok = await showDialog<bool>(
+    final ok = await showMonoDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('学科の削除'),
@@ -137,22 +139,21 @@ class _CourseListScreenState extends State<CourseListScreen> {
   /// 管理できない人向けの、学科の確認だけのダイアログ
   Future<void> _showDetail(Course course) {
     final count = _classCounts[course.id] ?? 0;
-    return showDialog<void>(
+    return showMonoDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('学科の確認'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('学科ID: ${course.id}'),
-            const SizedBox(height: 8),
-            Text('学科名: ${course.name}'),
-            const SizedBox(height: 8),
-            Text('修業年限: ${course.years}年'),
-            const SizedBox(height: 8),
-            Text('クラス数: $count'),
-          ],
+        content: SizedBox(
+          width: 360,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              MonoInfoRow(label: '学科ID', value: course.id),
+              MonoInfoRow(label: '学科名', value: course.name),
+              MonoInfoRow(label: '修業年限', value: '${course.years}年'),
+              MonoInfoRow(label: 'クラス数', value: '$count'),
+            ],
+          ),
         ),
         actions: [
           TextButton(
@@ -166,51 +167,179 @@ class _CourseListScreenState extends State<CourseListScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: widget.embedded ? null : AppBar(title: const Text('学科')),
-      floatingActionButton: widget.canManage
-          ? FloatingActionButton.extended(
-              key: kCourseAddButtonKey,
-              onPressed: _add,
-              icon: const Icon(Icons.add),
-              label: const Text('学科を追加'),
-            )
-          : null,
-      body: _buildBody(),
+    return Theme(
+      data: monoFormTheme(Theme.of(context)),
+      child: Scaffold(
+        backgroundColor: kMonoBackground,
+        appBar: widget.embedded
+            ? null
+            : AppBar(
+                title: const Text('学科'),
+                backgroundColor: kMonoBackground,
+                foregroundColor: kMonoInk,
+                surfaceTintColor: Colors.transparent,
+                elevation: 0,
+              ),
+        body: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+          child: MonoPanel(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _buildToolbar(),
+                const Divider(height: 1),
+                if (!_loading && _error == null && _courses.isNotEmpty)
+                  _buildColumnHeader(),
+                Expanded(child: _buildList()),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 
-  Widget _buildBody() {
-    if (_loading) return const Center(child: CircularProgressIndicator());
-    if (_error != null) return Center(child: Text(_error!));
+  Widget _buildToolbar() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+      child: Row(
+        children: [
+          const Text(
+            '学科一覧',
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w700,
+              color: kMonoInk,
+            ),
+          ),
+          const SizedBox(width: 10),
+          if (!_loading && _error == null)
+            Text(
+              '${_courses.length}件',
+              style: const TextStyle(fontSize: 13, color: kMonoGrey),
+            ),
+          const Spacer(),
+          if (widget.canManage)
+            FilledButton.icon(
+              key: kCourseAddButtonKey,
+              style: kMonoCompactFilled,
+              onPressed: _add,
+              icon: const Icon(Icons.add, size: 18),
+              label: const Text('学科を追加'),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildColumnHeader() {
+    return MonoColumnHeader(
+      children: [
+        const Expanded(child: Text('学科名', style: kMonoColumnStyle)),
+        const SizedBox(width: 120, child: Text('学科ID', style: kMonoColumnStyle)),
+        const SizedBox(width: 88, child: Text('修業年限', style: kMonoColumnStyle)),
+        const SizedBox(width: 72, child: Text('クラス数', style: kMonoColumnStyle)),
+        SizedBox(width: widget.canManage ? 48 : 0),
+      ],
+    );
+  }
+
+  Widget _buildList() {
+    if (_loading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_error != null) return MonoMessage(_error!);
     if (_courses.isEmpty) {
-      return Center(
-        child: Text(widget.canManage ? '学科がありません\n「学科を追加」から登録できます' : '学科がありません',
-            textAlign: TextAlign.center),
+      return MonoMessage(
+        widget.canManage ? '学科がありません\n「学科を追加」から登録できます' : '学科がありません',
       );
     }
     return ListView.separated(
-      padding: const EdgeInsets.only(bottom: 88),
       itemCount: _courses.length,
       separatorBuilder: (_, __) => const Divider(height: 1),
-      itemBuilder: (context, index) {
-        final course = _courses[index];
-        final count = _classCounts[course.id] ?? 0;
-        return ListTile(
-          key: courseTileKey(course.id),
-          title: Text(course.name),
-          subtitle: Text('学科ID: ${course.id} ・ ${course.years}年制 ・ クラス$count件'),
-          trailing: widget.canManage
-              ? IconButton(
-                  key: courseDeleteKey(course.id),
-                  tooltip: '削除',
-                  icon: const Icon(Icons.delete_outline),
-                  onPressed: () => _delete(course),
-                )
-              : null,
-          onTap: () => widget.canManage ? _edit(course) : _showDetail(course),
-        );
-      },
+      itemBuilder: (context, index) => _buildRow(_courses[index]),
+    );
+  }
+
+  Widget _buildRow(Course course) {
+    final count = _classCounts[course.id] ?? 0;
+    final delete = widget.canManage
+        ? IconButton(
+            key: courseDeleteKey(course.id),
+            tooltip: '削除',
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.delete_outline, color: kMonoGrey),
+            onPressed: () => _delete(course),
+          )
+        : null;
+
+    return InkWell(
+      key: courseTileKey(course.id),
+      onTap: () => widget.canManage ? _edit(course) : _showDetail(course),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final wide = constraints.maxWidth >= kMonoWideBreakpoint;
+          return Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            child: wide
+                ? Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          course.name,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w600,
+                            color: kMonoInk,
+                          ),
+                        ),
+                      ),
+                      SizedBox(
+                        width: 120,
+                        child: Text(
+                          course.id,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(color: kMonoGrey),
+                        ),
+                      ),
+                      SizedBox(width: 88, child: Text('${course.years}年制')),
+                      SizedBox(width: 72, child: Text('$count件')),
+                      SizedBox(
+                        width: widget.canManage ? 48 : 0,
+                        child: delete,
+                      ),
+                    ],
+                  )
+                : Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              course.name,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w600,
+                                color: kMonoInk,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              '学科ID: ${course.id} ・ ${course.years}年制 ・ クラス$count件',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: kMonoGrey,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (delete != null) delete,
+                    ],
+                  ),
+          );
+        },
+      ),
     );
   }
 }

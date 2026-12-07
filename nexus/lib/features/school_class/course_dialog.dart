@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../shell/mono_list_widgets.dart';
 import 'class_repository.dart';
 import 'course.dart';
 
@@ -13,7 +14,7 @@ Future<Course?> showCourseDialog(
   required ClassRepository repository,
   Course? initial,
 }) {
-  return showDialog<Course>(
+  return showMonoDialog<Course>(
     context: context,
     builder: (context) => _CourseDialog(repository: repository, initial: initial),
   );
@@ -114,7 +115,9 @@ class _CourseDialogState extends State<_CourseDialog> {
   Widget build(BuildContext context) {
     return AlertDialog(
       title: Text(_isEdit ? '学科の編集' : '学科の追加'),
-      content: SingleChildScrollView(
+      content: SizedBox(
+        width: 400,
+        child: SingleChildScrollView(
         child: Form(
           key: _formKey,
           child: Column(
@@ -161,6 +164,7 @@ class _CourseDialogState extends State<_CourseDialog> {
             ],
           ),
         ),
+      ),
       ),
       actions: [
         TextButton(
