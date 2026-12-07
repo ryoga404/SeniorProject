@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:nexus/api/api_academic_config_store.dart';
 import 'package:nexus/api/api_application_repository.dart';
 import 'package:nexus/api/api_auth_repository.dart';
 import 'package:nexus/api/api_chat_repository.dart';
@@ -23,6 +24,7 @@ import 'package:nexus/features/records/records_repository.dart';
 import 'package:nexus/features/school_class/class_repository.dart';
 import 'package:nexus/features/school_class/course.dart';
 import 'package:nexus/features/school_class/school_class.dart';
+import 'package:nexus/features/settings/academic_config.dart';
 import 'package:nexus/features/subject/subject.dart';
 import 'package:nexus/features/timetable/timetable_entry.dart';
 import 'package:nexus/features/timetable/timetable_repository.dart';
@@ -741,6 +743,59 @@ void main() {
         ),
         throwsA(isA<RecordsPermissionException>()),
       );
+    });
+  });
+
+  group('ApiAcademicConfigStore', () {
+    test('returns null on 404, parses GET response, and sends PUT payload', () async {
+      Map<String, dynamic>? savedBody;
+      var saved = false;
+      final mock = MockClient((request) async {
+        if (request.url.path == '/settings/academic' && request.method == 'GET') {
+          if (!saved) {
+            return _jsonResponse({
+              'code': 'ACADEMIC_CONFIG_NOT_FOUND',
+              'message': 'not found',
+            }, 404);
+          }
+          return _jsonResponse(savedBody!);
+        }
+        if (request.url.path == '/settings/academic' && request.method == 'PUT') {
+          savedBody = jsonDecode(request.body) as Map<String, dynamic>;
+          saved = true;
+          return _jsonResponse({'ok': true, ...savedBody!});
+        }
+        return _jsonResponse({}, 404);
+      });
+
+      final client = ApiClient(baseUrl: 'https://api.example.test', httpClient: mock);
+      final store = ApiAcademicConfigStore(client);
+
+      expect(await store.load(), isNull);
+
+      const config = AcademicConfig(
+        terms: [
+          AcademicTerm(id: 'term1', label: '夏期'),
+          AcademicTerm(id: 'term2', label: '冬期'),
+          AcademicTerm(id: 'term3', label: '春期'),
+        ],
+        gradeLabels: ['初級', '中級', '上級'],
+      );
+      await store.save(config);
+      expect(savedBody, {
+        'terms': [
+          {'id': 'term1', 'label': '夏期'},
+          {'id': 'term2', 'label': '冬期'},
+          {'id': 'term3', 'label': '春期'},
+        ],
+        'grades': {
+          'count': 3,
+          'labels': ['初級', '中級', '上級'],
+        },
+      });
+
+      final loaded = await store.load();
+      expect(loaded, config);
     });
   });
 }

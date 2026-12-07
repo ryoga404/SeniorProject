@@ -20,6 +20,7 @@ from routes import (
     notification as notification_routes,
     records as records_routes,
     school_class as class_routes,
+    settings as settings_routes,
     subject as subject_routes,
     timetable as timetable_routes,
 )
@@ -45,6 +46,7 @@ _ROUTERS = (
     chat_routes.handle,
     application_routes.handle,
     records_routes.handle,
+    settings_routes.handle,
 )
 
 

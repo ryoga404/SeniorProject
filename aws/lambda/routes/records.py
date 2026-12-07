@@ -17,6 +17,16 @@ _VALID_ATTENDANCE_STATUSES = frozenset({
     "excused",
 })
 
+_LEGACY_TERM_ALIASES: dict[str, tuple[str, ...]] = {
+    "term1": ("term1", "firstHalf", "前期"),
+    "term2": ("term2", "secondHalf", "後期"),
+}
+_ALIAS_TO_CANONICAL_TERM: dict[str, str] = {
+    alias: canonical
+    for canonical, aliases in _LEGACY_TERM_ALIASES.items()
+    for alias in aliases
+}
+
 
 def _require_staff(caller: dict[str, Any]) -> None:
     if is_student(caller["role"]):
@@ -160,28 +170,54 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
                 raise ApiError(400, "INVALID_INPUT", "成績レコードの入力が不正です")
             if score < 0 or score > 100:
                 raise ApiError(400, "INVALID_INPUT", "点数は0〜100の範囲で入力してください")
-            db.execute(
-                """
-                INSERT INTO grade_records (
-                  class_id, student_id, subject_id, term, score, note, recorded_by
-                ) VALUES (
-                  :cid, :sid, :sub, :term, :score, :note, :rec
+            canonical_term = _ALIAS_TO_CANONICAL_TERM.get(term, term)
+            legacy_aliases = [
+                alias
+                for alias in _LEGACY_TERM_ALIASES.get(canonical_term, ())
+                if alias != canonical_term
+            ]
+            with db.transaction() as tx:
+                if legacy_aliases:
+                    placeholders = ", ".join(f":la{i}" for i in range(len(legacy_aliases)))
+                    del_params: dict[str, Any] = {
+                        "cid": cid,
+                        "sid": sid,
+                        "sub": sub,
+                    }
+                    for i, alias in enumerate(legacy_aliases):
+                        del_params[f"la{i}"] = alias
+                    db.execute(
+                        f"""
+                        DELETE FROM grade_records
+                        WHERE class_id = :cid AND student_id = :sid AND subject_id = :sub
+                          AND term IN ({placeholders})
+                        """,
+                        del_params,
+                        tx_id=tx,
+                    )
+                db.execute(
+                    """
+                    INSERT INTO grade_records (
+                      class_id, student_id, subject_id, term, score, note, recorded_by
+                    ) VALUES (
+                      :cid, :sid, :sub, :term, :score, :note, :rec
+                    )
+                    ON CONFLICT (class_id, student_id, subject_id, term) DO UPDATE SET
+                      score = EXCLUDED.score,
+                      note = EXCLUDED.note,
+                      recorded_by = EXCLUDED.recorded_by
+                    """,
+                    {
+                        "cid": cid,
+                        "sid": sid,
+                        "sub": sub,
+                        "term": canonical_term,
+                        "score": score,
+                        "note": str(body.get("note") or ""),
+                        "rec": caller["user_id"],
+                    },
+                    tx_id=tx,
                 )
-                ON CONFLICT (class_id, student_id, subject_id, term) DO UPDATE SET
-                  score = EXCLUDED.score,
-                  note = EXCLUDED.note,
-                  recorded_by = EXCLUDED.recorded_by
-                """,
-                {
-                    "cid": cid,
-                    "sid": sid,
-                    "sub": sub,
-                    "term": term,
-                    "score": score,
-                    "note": str(body.get("note") or ""),
-                    "rec": caller["user_id"],
-                },
-            )
             return 200, {"ok": True}
 
     return None

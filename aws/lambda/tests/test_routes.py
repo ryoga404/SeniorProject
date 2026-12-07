@@ -82,6 +82,7 @@ from routes import (  # noqa: E402
     notification as notification_routes,
     records as records_routes,
     school_class as school_class_routes,
+    settings as settings_routes,
     subject as subject_routes,
     timetable as timetable_routes,
 )
@@ -841,6 +842,181 @@ class ApplicationAndRecordsRoutesTest(unittest.TestCase):
             )
         self.assertEqual(ctx_status.exception.status_code, 400)
         self.assertEqual(ctx_status.exception.code, "INVALID_INPUT")
+
+    def test_save_grade_normalizes_legacy_terms_and_deduplicates_aliases(self) -> None:
+        staff = {"user_id": "u-teacher", "role": "teacher"}
+        executed: list[tuple[str, dict[str, Any]]] = []
+
+        def fake_exec(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None) -> int:
+            executed.append((sql, params or {}))
+            return 1
+
+        # Saving with term1 deletes legacy aliases ('firstHalf', '前期') and upserts canonical 'term1'
+        with mock.patch.object(db, "transaction", _fake_tx), \
+             mock.patch.object(db, "execute", side_effect=fake_exec):
+            status, payload = records_routes.handle(
+                "PUT",
+                "/records/grades",
+                {"classId": "C1", "studentId": "u-stu", "subjectId": "NW", "term": "term1", "score": 88, "note": "ok"},
+                {},
+                staff,
+            )  # type: ignore[misc]
+        self.assertEqual(status, 200)
+        self.assertEqual(payload, {"ok": True})
+        self.assertEqual(len(executed), 2)
+        self.assertIn("DELETE FROM grade_records", executed[0][0])
+        self.assertEqual({executed[0][1]["la0"], executed[0][1]["la1"]}, {"firstHalf", "前期"})
+        self.assertIn("INSERT INTO grade_records", executed[1][0])
+        self.assertEqual(executed[1][1]["term"], "term1")
+
+        # Saving with legacy label '後期' also normalizes to 'term2' and cleans up legacy aliases
+        executed.clear()
+        with mock.patch.object(db, "transaction", _fake_tx), \
+             mock.patch.object(db, "execute", side_effect=fake_exec):
+            status2, _ = records_routes.handle(
+                "PUT",
+                "/records/grades",
+                {"classId": "C1", "studentId": "u-stu", "subjectId": "NW", "term": "後期", "score": 76},
+                {},
+                staff,
+            )  # type: ignore[misc]
+        self.assertEqual(status2, 200)
+        self.assertEqual({executed[0][1]["la0"], executed[0][1]["la1"]}, {"secondHalf", "後期"})
+        self.assertEqual(executed[1][1]["term"], "term2")
+
+        # Saving with a custom term ('term3') skips legacy alias deletion and upserts 'term3' directly
+        executed.clear()
+        with mock.patch.object(db, "transaction", _fake_tx), \
+             mock.patch.object(db, "execute", side_effect=fake_exec):
+            status3, _ = records_routes.handle(
+                "PUT",
+                "/records/grades",
+                {"classId": "C1", "studentId": "u-stu", "subjectId": "NW", "term": "term3", "score": 92},
+                {},
+                staff,
+            )  # type: ignore[misc]
+        self.assertEqual(status3, 200)
+        self.assertEqual(len(executed), 1)
+        self.assertIn("INSERT INTO grade_records", executed[0][0])
+        self.assertEqual(executed[0][1]["term"], "term3")
+
+
+class SettingsRoutesTest(unittest.TestCase):
+    def test_get_and_put_academic_settings_and_permissions(self) -> None:
+        admin = {"user_id": "u-admin", "role": "admin"}
+        teacher = {"user_id": "u-teacher", "role": "teacher"}
+        student = {"user_id": "u-stu", "role": "student"}
+        stored: dict[str, str] = {}
+
+        def fake_query_one(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
+            if "FROM app_config" in sql and params and params.get("key") == "academic_config":
+                val = stored.get("academic_config")
+                return {"value": val} if val is not None else None
+            return None
+
+        def fake_exec(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None) -> int:
+            if "INTO app_config" in sql and params:
+                stored[params["key"]] = params["val"]
+            return 1
+
+        # 1. Before saving -> 404 ACADEMIC_CONFIG_NOT_FOUND
+        with mock.patch.object(db, "query_one", side_effect=fake_query_one):
+            with self.assertRaises(ApiError) as ctx_404:
+                settings_routes.handle("GET", "/settings/academic", {}, {}, student)
+        self.assertEqual(ctx_404.exception.status_code, 404)
+        self.assertEqual(ctx_404.exception.code, "ACADEMIC_CONFIG_NOT_FOUND")
+
+        # 2. Non-admin cannot PUT
+        valid_body = {
+            "terms": [
+                {"id": "term1", "label": "夏期"},
+                {"id": "term2", "label": "冬期"},
+                {"id": "term3", "label": "春期"},
+            ],
+            "grades": {"count": 3, "labels": ["初級", "中級", "上級"]},
+        }
+        for non_admin in (teacher, student):
+            with self.assertRaises(ApiError) as ctx_403:
+                settings_routes.handle("PUT", "/settings/academic", valid_body, {}, non_admin)
+            self.assertEqual(ctx_403.exception.status_code, 403)
+            self.assertEqual(ctx_403.exception.code, "SETTINGS_PERMISSION_DENIED")
+
+        # 3. Admin saves -> persisted in app_config and readable by any authenticated role
+        with mock.patch.object(db, "execute", side_effect=fake_exec), \
+             mock.patch.object(db, "query_one", side_effect=fake_query_one):
+            put_status, put_payload = settings_routes.handle(
+                "PUT",
+                "/settings/academic",
+                valid_body,
+                {},
+                admin,
+            )  # type: ignore[misc]
+            self.assertEqual(put_status, 200)
+            self.assertTrue(put_payload["ok"])
+            self.assertEqual(put_payload["grades"], {"count": 3, "labels": ["初級", "中級", "上級"]})
+
+            get_status, get_payload = settings_routes.handle("GET", "/settings/academic", {}, {}, student)  # type: ignore[misc]
+            self.assertEqual(get_status, 200)
+            self.assertEqual(get_payload, valid_body)
+
+    def test_academic_settings_validation_rejects_invalid_payloads(self) -> None:
+        admin = {"user_id": "u-admin", "role": "admin"}
+        invalid_cases = [
+            {"terms": [], "grades": {"labels": ["1年"]}},
+            {
+                "terms": [{"id": f"term{i}", "label": f"学期{i}"} for i in range(1, 8)],
+                "grades": {"labels": ["1年"]},
+            },
+            {
+                "terms": [{"id": "term1", "label": "前期"}, {"id": "term1", "label": "後期"}],
+                "grades": {"labels": ["1年"]},
+            },
+            {
+                "terms": [{"id": "term1", "label": "前期"}, {"id": "term2", "label": "前期"}],
+                "grades": {"labels": ["1年"]},
+            },
+            {
+                "terms": [{"id": "term1", "label": "   "}],
+                "grades": {"labels": ["1年"]},
+            },
+            {"terms": [{"id": "term1", "label": "前期"}], "grades": {"labels": []}},
+            {
+                "terms": [{"id": "term1", "label": "前期"}],
+                "grades": {"labels": [f"{i}年" for i in range(1, 14)]},
+            },
+            {"terms": [{"id": "term1", "label": "前期"}], "grades": {"labels": ["共通"]}},
+            {"terms": [{"id": "term1", "label": "前期"}], "grades": {"labels": ["1年", "1年"]}},
+        ]
+        for bad in invalid_cases:
+            with self.assertRaises(ApiError) as ctx:
+                settings_routes.handle("PUT", "/settings/academic", bad, {}, admin)
+            self.assertEqual(ctx.exception.status_code, 400, f"Expected 400 for {bad}")
+            self.assertEqual(ctx.exception.code, "INVALID_ACADEMIC_CONFIG")
+
+    def test_lambda_handler_routes_academic_settings_end_to_end(self) -> None:
+        token = auth_jwt.encode_jwt("u-admin", "admin", session_id="sid-1")
+        stored_json = json.dumps(
+            {
+                "terms": [{"id": "term1", "label": "前期"}, {"id": "term2", "label": "後期"}],
+                "grades": {"count": 4, "labels": ["1年", "2年", "3年", "4年"]},
+            },
+            ensure_ascii=False,
+        )
+
+        def fake_query_one(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
+            if "FROM users" in sql:
+                return {"user_id": "u-admin", "role": "admin", "active_session_id": "sid-1"}
+            if "FROM app_config" in sql:
+                return {"value": stored_json}
+            return None
+
+        with mock.patch.object(db, "query_one", side_effect=fake_query_one), \
+             mock.patch.object(db, "close_conn"):
+            res = handler.lambda_handler(_make_event("GET", "/settings/academic", token=token), None)
+        self.assertEqual(res["statusCode"], 200)
+        body = json.loads(res["body"])
+        self.assertEqual(len(body["terms"]), 2)
+        self.assertEqual(body["grades"]["count"], 4)
 
 
 class PrivateVpcAuthAndAdminInvokeTest(unittest.TestCase):
