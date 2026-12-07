@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
+import '../settings/academic_config.dart';
 import '../subject/subject.dart';
 import 'attendance_pdf.dart' show AttendancePdfFonts;
 import 'attendance_rules.dart';
@@ -35,7 +36,7 @@ class GradeReportStudent {
   final String? className;
 }
 
-/// 個人の成績表の1行（学年・科目・単位・評価）
+/// 個人の成績表の1行（学年・科目・単位・評価）。学年の名前は設定したもの（1年・初級など）
 class GradeReportRow {
   const GradeReportRow({
     required this.term,
@@ -81,8 +82,8 @@ class GradeReportAttendance {
   final double convertedAbsences;
 }
 
-/// 学年の並び順。1年→…→最大学年の順で、共通は最後
-int _gradeOrder(int grade) => grade == kCommonGrade ? kMaxGrade + 1 : grade;
+/// 学年の並び順。1年→…→最大学年の順で、共通は最後（学年の数は設定で変わるので、十分大きい値にする）
+int _gradeOrder(int grade) => grade == kCommonGrade ? 1 << 30 : grade;
 
 /// [grades] から成績表の行を作る。学年 → 学期の順（[kGradeTerms]）→ 科目名の順に並べ、
 /// 点数は成績設定の換算表 [scale] で評価（秀〜不可）にする。点数そのものは載せない。
@@ -95,10 +96,8 @@ List<GradeReportRow> buildGradeReportRows({
   required GradeScale scale,
   Map<String, Subject> subjects = const {},
 }) {
-  int termOrder(String term) {
-    final index = kGradeTerms.indexOf(term);
-    return index < 0 ? kGradeTerms.length : index;
-  }
+  // 旧データの「前期」も新しいキーも、設定した学期の順に並べる
+  int termOrder(String term) => AcademicSettings.current.termIndex(term);
 
   final rows = [
     for (final grade in grades)

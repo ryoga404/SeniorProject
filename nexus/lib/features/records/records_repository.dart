@@ -145,7 +145,7 @@ class InMemoryAcademicRecordsRepository implements AcademicRecordsRepository {
           item.classId == record.classId &&
           item.studentId == record.studentId &&
           item.subjectId == record.subjectId &&
-          item.term == record.term,
+          sameGradeTerm(item.term, record.term),
     );
     final value = GradeRecord(
       id: index >= 0 ? _grades[index].id : _nextId++,

@@ -1,11 +1,15 @@
-/// 最大学年。仕様書に記載がないため暫定値。
-const int kMaxGrade = 4;
+import '../settings/academic_config.dart';
 
-/// 「共通」科目の学年の値。1〜[kMaxGrade] 年のどの学年でも使う科目（学年に属さない）を表す
+/// 「共通」科目の学年の値。どの学年でも使う科目（学年に属さない）を表す。
+/// 学年の数と名前は、管理者が設定画面で決める（[AcademicConfig]）
 const int kCommonGrade = 0;
 
-/// 学年の表示名（共通は「共通」、それ以外は「◯年」）
-String subjectGradeLabel(int grade) => grade == kCommonGrade ? '共通' : '$grade年';
+/// 学年の表示名。共通は「共通」、それ以外は設定した学年名（1年・初級など）
+String subjectGradeLabel(int grade) =>
+    AcademicSettings.current.gradeLabel(grade);
+
+/// 設定した学年の数（1から数える。「共通」は含まない）
+int get subjectGradeCount => AcademicSettings.current.gradeCount;
 
 /// 学科名が「共通」の科目は、どの学科でも使う科目を表す
 const String kCommonDepartment = '共通';
@@ -19,15 +23,43 @@ const int kMaxSubjectCredits = 99;
 /// 1つの科目に登録できる担当教員の人数（ER図の担当教員番号①〜③）
 const int kMaxSubjectTeachers = 3;
 
-/// 開講学期（ER図: Term = 前期/後期）
-enum Term {
-  firstHalf('前期'),
-  secondHalf('後期');
+/// 開講学期。管理者が設定画面で決めた学期のどれか（前期・後期、夏期・冬期など）。
+///
+/// 保存するのは固定のキー [name]（term1・term2…）で、画面には [label] を出す。
+/// 名前を変えても、保存済みの科目は壊れない。
+class Term {
+  const Term._(this.name);
 
-  const Term(this.label);
+  /// 学期のキー（term1・term2…）
+  final String name;
+
+  /// 1番目・2番目の学期（既存データの前期・後期にあたる）
+  static const Term firstHalf = Term._(kTermId1);
+  static const Term secondHalf = Term._(kTermId2);
+
+  /// 設定されている学期を、学期の順に返す
+  static List<Term> get values => [
+        for (final t in AcademicSettings.current.terms) Term._(t.id),
+      ];
+
+  /// 保存された値（term1・firstHalf・前期など）から学期を作る。空なら1番目の学期
+  factory Term.fromKey(String? raw) =>
+      Term._(AcademicSettings.current.normalizeTermKey(raw ?? ''));
 
   /// 画面表示用の名称
-  final String label;
+  String get label => AcademicSettings.current.termLabel(name);
+
+  /// 学期の順番（設定に無い学期は最後）
+  int get index => AcademicSettings.current.termIndex(name);
+
+  @override
+  bool operator ==(Object other) => other is Term && other.name == name;
+
+  @override
+  int get hashCode => name.hashCode;
+
+  @override
+  String toString() => 'Term($name)';
 }
 
 /// 授業科目（ER図: Subject）
@@ -54,7 +86,7 @@ class Subject {
   /// 前期/後期
   final Term term;
 
-  /// 学年（1〜[kMaxGrade]、または共通の [kCommonGrade]）
+  /// 学年（1〜設定した学年の数、または共通の [kCommonGrade]）
   final int grade;
 
   /// 学科名

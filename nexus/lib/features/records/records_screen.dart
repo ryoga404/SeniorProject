@@ -165,7 +165,7 @@ class _AcademicRecordsScreenState extends State<AcademicRecordsScreen>
                 if (isGrade)
                   DropdownButton<String>(
                     value: term,
-                    items: [for (final item in kGradeTerms) DropdownMenuItem(value: item, child: Text(item))],
+                    items: [for (final item in kGradeTerms) DropdownMenuItem(value: item, child: Text(gradeTermLabel(item)))],
                     onChanged: (value) => setDialogState(() => term = value ?? term),
                   )
                 else ...[
@@ -444,7 +444,7 @@ class _AcademicRecordsScreenState extends State<AcademicRecordsScreen>
             itemBuilder: (context, index) {
               final record = _grades[index];
               return ListTile(
-                title: Text('${_subjectLabel(record.subjectId)} ・ ${record.term} ・ ${record.score}点（${widget.gradeScale.evaluate(record.score)}）'),
+                title: Text('${_subjectLabel(record.subjectId)} ・ ${gradeTermLabel(record.term)} ・ ${record.score}点（${widget.gradeScale.evaluate(record.score)}）'),
                 // 学生本人の画面では自分の成績だけなので、ユーザーIDは出さない
                 subtitle: _canEdit ? Text(record.studentId) : null,
                 trailing: Text(record.note),

@@ -212,7 +212,7 @@ class _SubjectListScreenState extends State<SubjectListScreen> {
                 selected: _query.grade == null,
                 onSelected: (_) => _updateQuery(_query.withGrade(null)),
               ),
-              for (var g = kCommonGrade; g <= kMaxGrade; g++)
+              for (var g = kCommonGrade; g <= subjectGradeCount; g++)
                 ChoiceChip(
                   label: Text(subjectGradeLabel(g)),
                   selected: _query.grade == g,

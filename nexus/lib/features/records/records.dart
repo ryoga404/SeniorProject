@@ -1,6 +1,17 @@
 import '../auth/user.dart';
+import '../settings/academic_config.dart';
 
-const List<String> kGradeTerms = ['前期', '後期'];
+/// 成績に登録できる学期のキー（設定した学期の順。term1・term2…）。
+/// 管理者が設定画面で学期を変えると、ここも変わる
+List<String> get kGradeTerms => AcademicSettings.current.termIds;
+
+/// 成績の学期（キーも、旧データの「前期」「firstHalf」も）の表示名
+String gradeTermLabel(String term) => AcademicSettings.current.termLabel(term);
+
+/// 2つの学期の値が同じ学期か。旧データの「前期」と新しいキー「term1」を同じとして比べる
+bool sameGradeTerm(String a, String b) =>
+    AcademicSettings.current.normalizeTermKey(a) ==
+    AcademicSettings.current.normalizeTermKey(b);
 
 enum AttendanceStatus {
   present('出席'),

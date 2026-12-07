@@ -72,7 +72,8 @@ class _SubjectFormScreenState extends State<SubjectFormScreen> {
     _creditsController = TextEditingController(
       text: initial?.credits?.toString() ?? '',
     );
-    _term = initial?.term ?? Term.firstHalf;
+    // 新規は設定した学期の1番目。編集では今の学期
+    _term = initial?.term ?? Term.values.first;
     _grade = initial?.grade ?? 1;
     _department = initial?.department;
     _teacherSlots = [
@@ -156,6 +157,16 @@ class _SubjectFormScreenState extends State<SubjectFormScreen> {
     _creditsController.dispose();
     super.dispose();
   }
+
+  /// 学期の選択肢。設定から外れた学期を持つ既存の科目も、その学期のまま保存できるように加える
+  List<Term> _termChoices() {
+    final terms = Term.values;
+    return terms.contains(_term) ? terms : [...terms, _term];
+  }
+
+  /// 学年の選択肢の最大。設定した学年の数より大きい学年を持つ既存の科目も、そのまま選べる
+  int _maxGradeChoice() =>
+      _grade > subjectGradeCount ? _grade : subjectGradeCount;
 
   String? _required(String? value, String label) {
     if (value == null || value.trim().isEmpty) return '$labelを入力してください';
@@ -284,7 +295,7 @@ class _SubjectFormScreenState extends State<SubjectFormScreen> {
               const SizedBox(height: 8),
               SegmentedButton<Term>(
                 segments: [
-                  for (final term in Term.values)
+                  for (final term in _termChoices())
                     ButtonSegment<Term>(value: term, label: Text(term.label)),
                 ],
                 selected: {_term},
@@ -301,7 +312,7 @@ class _SubjectFormScreenState extends State<SubjectFormScreen> {
                     value: kCommonGrade,
                     label: Text(subjectGradeLabel(kCommonGrade)),
                   ),
-                  for (var g = 1; g <= kMaxGrade; g++)
+                  for (var g = 1; g <= _maxGradeChoice(); g++)
                     ButtonSegment<int>(value: g, label: Text(subjectGradeLabel(g))),
                 ],
                 selected: {_grade},

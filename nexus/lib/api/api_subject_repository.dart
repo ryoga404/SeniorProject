@@ -106,10 +106,8 @@ class ApiSubjectRepository implements SubjectRepository {
   static Subject _parse(Map<String, dynamic> map) => Subject(
         id: map['id'] as String,
         name: map['name'] as String,
-        term: Term.values.firstWhere(
-          (t) => t.name == map['term'],
-          orElse: () => Term.firstHalf,
-        ),
+        // 旧データ（firstHalf・secondHalf）も、新しいキー（term1・term2…）も読める
+        term: Term.fromKey(map['term'] as String?),
         grade: (map['grade'] as num).toInt(),
         department: (map['department'] as String?) ?? '',
         absenceLimit: (map['absenceLimit'] as num?)?.toInt(),

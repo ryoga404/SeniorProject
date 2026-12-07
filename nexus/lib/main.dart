@@ -3,6 +3,7 @@ import 'dart:async' show unawaited;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
+import 'api/api_academic_config_store.dart';
 import 'api/api_application_repository.dart';
 import 'api/api_auth_repository.dart';
 import 'api/api_chat_repository.dart';
@@ -34,6 +35,7 @@ import 'features/notification/notification_repository.dart';
 import 'features/notification/system_notifier.dart';
 import 'features/notification/timetable_change_notifier.dart';
 import 'features/school_class/class_repository.dart';
+import 'features/settings/academic_config.dart';
 import 'features/settings/attendance_settings.dart';
 import 'features/settings/feature_settings.dart';
 import 'features/settings/grade_settings.dart';
@@ -144,6 +146,13 @@ Future<void> main() async {
 
   final classRepository = ApiClassRepository(apiClient);
   final subjectRepository = ApiSubjectRepository(apiClient);
+
+  // 学期・学年の設定。科目・成績・成績表など、アプリ全体で同じものを使う。
+  // 起動直後は端末に保存した前回の設定、ログイン後にAWSの共通設定を読み直す
+  final academicSettings =
+      AcademicSettings(store: ApiAcademicConfigStore(apiClient));
+  AcademicSettings.shared = academicSettings;
+  await academicSettings.loadCached();
   final session = AuthSession(
     ApiAuthRepository(
       apiClient,
@@ -212,6 +221,18 @@ Future<void> main() async {
 
   WidgetsBinding.instance.addObserver(
     _PollingLifecycleObserver(notificationCenter, chatCenter),
+  );
+
+  // ログインしたとき（起動時の自動ログインを含む）に、学期・学年の共通設定を読み直す
+  void refreshAcademicSettings() {
+    if (session.currentUser != null) unawaited(academicSettings.refresh());
+  }
+
+  session.addListener(refreshAcademicSettings);
+  unawaited(
+    initFuture
+        .then((_) => refreshAcademicSettings())
+        .catchError((Object _) {}),
   );
 
   unawaited(

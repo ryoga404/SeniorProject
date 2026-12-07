@@ -29,6 +29,7 @@ import 'features/notification/timetable_change_notifier.dart';
 import 'features/school_class/class_list_screen.dart';
 import 'features/school_class/class_repository.dart';
 import 'features/school_class/school_class.dart';
+import 'features/settings/academic_config.dart';
 import 'features/settings/app_feature.dart';
 import 'features/settings/attendance_settings.dart';
 import 'features/settings/feature_settings.dart';
@@ -36,6 +37,7 @@ import 'features/settings/grade_settings.dart';
 import 'features/settings/settings_screen.dart';
 import 'features/shell/app_sidebar.dart';
 import 'features/subject/course_subject_screen.dart';
+import 'features/subject/subject.dart';
 import 'features/subject/subject_repository.dart';
 import 'features/timetable/timetable_entry.dart';
 import 'features/timetable/timetable_repository.dart';
@@ -476,7 +478,11 @@ class _HomeScreenState extends State<HomeScreen> {
         // 出席設定・成績設定を変えたら、開いている画面の集計も即座に変わるよう、
         // 設定を購読して作り直す（狭い画面では設定画面の下に開いたままになるため）
         return ListenableBuilder(
-          listenable: Listenable.merge([_attendanceSettings, _gradeSettings]),
+          listenable: Listenable.merge([
+            _attendanceSettings,
+            _gradeSettings,
+            AcademicSettings.shared,
+          ]),
           builder: (context, _) {
             if (user.role != UserRole.student) {
               return AttendanceManagementScreen(
@@ -553,6 +559,22 @@ class _HomeScreenState extends State<HomeScreen> {
   void _openFeature(AppFeature feature) =>
       _push(_screenFor(feature), current: feature);
 
+  /// 科目で使われている学期の値（学期を削除するときの確認用）
+  Future<Set<String>> _loadUsedTermIds() async {
+    final subjects = await widget.subjectRepository.search(const SubjectQuery());
+    return {for (final s in subjects) s.term.name};
+  }
+
+  /// 科目で使われている学年の最大（学年の数を減らすときの確認用）
+  Future<int> _loadMaxUsedGrade() async {
+    final subjects = await widget.subjectRepository.search(const SubjectQuery());
+    var max = 0;
+    for (final s in subjects) {
+      if (s.grade > max) max = s.grade;
+    }
+    return max;
+  }
+
   /// 設定画面。管理者には上部のタブで「機能追加」と「出席設定」を出す（未ログインの開発用も同じ）。
   /// 管理者以外は、出席設定を渡さないので「機能追加」だけになる
   void _openSettings() {
@@ -563,6 +585,10 @@ class _HomeScreenState extends State<HomeScreen> {
         settings: _settings,
         attendanceSettings: isAdmin ? _attendanceSettings : null,
         gradeSettings: isAdmin ? _gradeSettings : null,
+        // 学期・学年（前期・後期や、1〜4年など）の設定も管理者だけが変えられる
+        academicSettings: isAdmin ? AcademicSettings.shared : null,
+        loadUsedTermIds: _loadUsedTermIds,
+        loadMaxUsedGrade: _loadMaxUsedGrade,
         // 承認ルート（申請の2次承認以降）は管理者だけが設定できる
         applicationRepository: isAdmin && user != null
             ? widget.applicationRepository

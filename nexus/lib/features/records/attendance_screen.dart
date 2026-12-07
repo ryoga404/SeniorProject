@@ -338,7 +338,7 @@ class _AttendanceManagementScreenState
       if (grade.classId == selected.id &&
           grade.studentId == studentId &&
           grade.subjectId == subjectId &&
-          grade.term == _term) {
+          sameGradeTerm(grade.term, _term)) {
         return grade;
       }
     }
@@ -369,7 +369,7 @@ class _AttendanceManagementScreenState
         String? error;
         return StatefulBuilder(
           builder: (context, setDialogState) => AlertDialog(
-            title: Text('${student.displayName} の成績（$_term）'),
+            title: Text('${student.displayName} の成績（${gradeTermLabel(_term)}）'),
             content: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -576,7 +576,8 @@ class _AttendanceManagementScreenState
             child: SegmentedButton<String>(
               segments: [
                 for (final term in kGradeTerms)
-                  ButtonSegment<String>(value: term, label: Text(term)),
+                  ButtonSegment<String>(
+                      value: term, label: Text(gradeTermLabel(term))),
               ],
               selected: {_term},
               onSelectionChanged: (selection) =>
