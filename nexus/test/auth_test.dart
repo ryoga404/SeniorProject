@@ -290,7 +290,8 @@ void main() {
       ng('20050001'); // 0月
       ng('20230229'); // うるう年ではない
       ng('20261010'); // 未来
-      ng('18991231'); // 1900年より前
+      ng('17991231'); // 1800年より前
+      ok('18000101'); // 1800年は入れる
     });
 
     test('電話番号②は必須、①は任意。ハイフンを除くと10〜11桁', () {
@@ -815,14 +816,23 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    /// ユーザー作成画面の必須の個人情報（ふりがな・生年月日・住所・携帯電話）を入力する
+    /// ユーザー作成画面の必須の個人情報（ふりがな・生年月日・住所・携帯電話）を入力する。
+    /// 住所は「郵便番号・都道府県・市区町村・番地以降」の4欄に分けて入れる
     Future<void> fillPersonal(WidgetTester tester) async {
       await tester.enterText(find.byKey(kNewUserLastKanaKey), 'すずき');
       await tester.enterText(find.byKey(kNewUserFirstKanaKey), 'はなこ');
       await tester.enterText(find.byKey(kNewUserBirthDateKey), '20050401');
+      await tester.enterText(find.byKey(kNewUserPostalCodeKey), '3730000');
+      // 都道府県は選択ボックス。一覧の先頭が確実に見えるので、北海道を選ぶ
+      await tester.ensureVisible(find.byKey(kNewUserPrefectureKey));
+      await tester.tap(find.byKey(kNewUserPrefectureKey));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('北海道').last);
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(kNewUserCityKey), '札幌市中央区');
       await tester.enterText(
         find.byKey(kNewUserAddressKey),
-        '群馬県太田市あいう町1-2-3',
+        'あいう町1-2-3',
       );
       await tester.enterText(find.byKey(kNewUserPhone2Key), '09012345678');
     }
@@ -1090,7 +1100,10 @@ void main() {
       expect(find.text('せい（ふりがな）を入力してください'), findsOneWidget);
       expect(find.text('めい（ふりがな）を入力してください'), findsOneWidget);
       expect(find.text('生年月日を入力してください'), findsOneWidget);
-      expect(find.text('住所を入力してください'), findsOneWidget);
+      expect(find.text('郵便番号を入力してください'), findsOneWidget);
+      expect(find.text('都道府県を選択してください'), findsOneWidget);
+      expect(find.text('市区町村を入力してください'), findsOneWidget);
+      expect(find.text('番地以降の住所を入力してください'), findsOneWidget);
       expect(find.text('電話番号②を入力してください'), findsOneWidget);
       // 作成されていない
       expect(

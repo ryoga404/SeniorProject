@@ -70,5 +70,126 @@ void main() {
       expect(result.rows, hasLength(1));
       expect(result.rows.single.isValid, isFalse);
     });
+
+    group('住所の4列・生年月日', () {
+      /// ひな形のヘッダーに、学生1人分の行をつけた CSV。[overrides] で列を差し替える
+      String csv([Map<String, String> overrides = const {}]) {
+        final values = <String, String>{
+          kCsvLastName: '山田',
+          kCsvFirstName: '太郎',
+          kCsvLastKana: 'やまだ',
+          kCsvFirstKana: 'たろう',
+          kCsvNumber: 'S001',
+          kCsvGender: '男性',
+          kCsvBirthDate: '20050401',
+          kCsvPostalCode: '3730000',
+          kCsvPrefecture: '群馬県',
+          kCsvCity: '太田市',
+          kCsvAddressRest: 'あいう町1-2-3',
+          kCsvPhone2: '09012345678',
+          kCsvEmail: 'taro@example.com',
+          ...overrides,
+        };
+        return '${kStudentCsvHeaders.join(',')}\r\n'
+            '${kStudentCsvHeaders.map((h) => values[h] ?? '').join(',')}\r\n';
+      }
+
+      test('ひな形は住所を4列に分けていて、以前の「住所」1列は無い', () {
+        expect(kStudentCsvHeaders, containsAll([
+          kCsvPostalCode,
+          kCsvPrefecture,
+          kCsvCity,
+          kCsvAddressRest,
+        ]));
+        expect(kStudentCsvHeaders, isNot(contains(kCsvAddress)));
+      });
+
+      test('4列は読み取るとき、1つの住所に合体する（DBの形は変えない）', () {
+        final result = parseStudentCsv(csv());
+        expect(result.fatalError, isNull);
+        expect(result.rows.single.isValid, isTrue,
+            reason: result.rows.single.error);
+        expect(
+          result.rows.single.user!.address,
+          '〒373-0000 群馬県太田市あいう町1-2-3',
+        );
+      });
+
+      test('表計算ソフトで先頭の0が消えた郵便番号（6桁）は、0を補って読む', () {
+        final result = parseStudentCsv(csv({
+          kCsvPostalCode: '600000',
+          kCsvPrefecture: '北海道',
+          kCsvCity: '札幌市中央区',
+        }));
+        expect(result.rows.single.isValid, isTrue,
+            reason: result.rows.single.error);
+        expect(result.rows.single.user!.address, startsWith('〒060-0000 北海道'));
+      });
+
+      test('都道府県が「群馬」のように短いとエラーになる', () {
+        final result = parseStudentCsv(csv({kCsvPrefecture: '群馬'}));
+        expect(result.rows.single.isValid, isFalse);
+        expect(result.rows.single.error, contains('都道府県'));
+      });
+
+      test('郵便番号・市区町村・番地以降が空でもエラーになる', () {
+        for (final entry in {
+          kCsvPostalCode: '郵便番号',
+          kCsvCity: '市区町村',
+          kCsvAddressRest: '番地以降',
+        }.entries) {
+          final result = parseStudentCsv(csv({entry.key: ''}));
+          expect(result.rows.single.isValid, isFalse, reason: entry.value);
+          expect(result.rows.single.error, contains(entry.value));
+        }
+      });
+
+      test('以前の「住所」1列だけの CSV も、そのまま住所として読める', () {
+        final headers = [
+          for (final h in kStudentCsvHeaders)
+            if (h == kCsvPostalCode)
+              kCsvAddress
+            else if (h != kCsvPrefecture &&
+                h != kCsvCity &&
+                h != kCsvAddressRest)
+              h,
+        ];
+        final values = <String, String>{
+          kCsvLastName: '山田',
+          kCsvFirstName: '太郎',
+          kCsvLastKana: 'やまだ',
+          kCsvFirstKana: 'たろう',
+          kCsvNumber: 'S001',
+          kCsvGender: '男性',
+          kCsvBirthDate: '20050401',
+          kCsvAddress: '群馬県太田市あいう町1-2-3',
+          kCsvPhone2: '09012345678',
+          kCsvEmail: 'taro@example.com',
+        };
+        final result = parseStudentCsv(
+          '${headers.join(',')}\r\n${headers.map((h) => values[h] ?? '').join(',')}\r\n',
+        );
+        expect(result.rows.single.isValid, isTrue,
+            reason: result.rows.single.error);
+        expect(result.rows.single.user!.address, '群馬県太田市あいう町1-2-3');
+      });
+
+      test('生年月日は区切り形式も読めるが、未来と1800年より前はエラー', () {
+        expect(parseStudentCsv(csv({kCsvBirthDate: '2005/4/1'})).validRows,
+            hasLength(1));
+        expect(
+          parseStudentCsv(csv({kCsvBirthDate: '2005年4月1日'})).validRows,
+          hasLength(1),
+        );
+
+        final nextYear = DateTime.now().year + 1;
+        final future = parseStudentCsv(csv({kCsvBirthDate: '${nextYear}0101'}));
+        expect(future.rows.single.isValid, isFalse);
+        expect(future.rows.single.error, contains('未来'));
+
+        final old = parseStudentCsv(csv({kCsvBirthDate: '17991231'}));
+        expect(old.rows.single.isValid, isFalse);
+      });
+    });
   });
 }

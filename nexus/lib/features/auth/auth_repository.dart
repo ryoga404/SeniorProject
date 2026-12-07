@@ -368,7 +368,7 @@ void validateGender(String value) {
   throw const InvalidUserInputException('性別の値が正しくありません');
 }
 
-/// 生年月日の入力チェック（必須。年4桁月2桁日2桁の計8桁で、実在する過去の日付）
+/// 生年月日の入力チェック（必須。年4桁月2桁日2桁の計8桁で、1800年以降の実在する過去の日付）
 ///
 /// [today] はテスト用。省略すると今日。
 void validateBirthDate(String value, {DateTime? today}) {
@@ -384,7 +384,7 @@ void validateBirthDate(String value, {DateTime? today}) {
   final day = int.parse(text.substring(6, 8));
   final date = DateTime(year, month, day);
   // 2月30日のような存在しない日付は、DateTime が翌月に繰り上げるので見分けられる
-  if (year < 1900 ||
+  if (year < 1800 ||
       date.year != year ||
       date.month != month ||
       date.day != day) {

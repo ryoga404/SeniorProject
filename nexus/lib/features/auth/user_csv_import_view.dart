@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../class_room/local_file_service.dart';
 import 'auth_repository.dart';
+import 'mono_form_theme.dart';
 import 'user.dart';
 import 'user_csv.dart';
 
@@ -163,43 +164,82 @@ class _UserCsvImportViewState extends State<UserCsvImportView> {
     final parsed = _parsed;
 
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
       children: [
-        Text('学生アカウントの一括登録', style: theme.textTheme.titleMedium),
-        const SizedBox(height: 4),
-        Text(
-          'CSVで一括登録できるのは学生アカウントだけです（教員・管理者は「単一ユーザー」から作成します）。\n'
-          '列名は「単一ユーザー」の入力項目と同じで、列名の中に「必須」「任意」と書いてあります。\n'
-          '1行目はヘッダー、2行目からが学生のデータです。列の順番は自由で、UTF-8で保存してください。\n'
-          '必須: ${[
-            for (final h in kStudentCsvHeaders)
-              if (!kStudentCsvOptionalHeaders.contains(h)) h,
-          ].join('・')}\n'
-          '任意: ${kStudentCsvOptionalHeaders.join('・')}\n'
-          '性別は「男性」「女性」「その他」、生年月日は 20050401 のような8桁（2005/04/01・2005/4/1・2005年4月1日 でも可）。'
-          '学籍番号や電話番号の先頭の0が消えないよう、表計算ソフトでは文字列として入力してください。',
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: kMonoLine),
           ),
-        ),
-        const SizedBox(height: 12),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            OutlinedButton.icon(
-              key: kCsvTemplateKey,
-              onPressed: _busy ? null : _saveTemplate,
-              icon: const Icon(Icons.download_outlined),
-              label: const Text('ひな形をダウンロード'),
-            ),
-            FilledButton.tonalIcon(
-              key: kCsvPickKey,
-              onPressed: _busy ? null : _pick,
-              icon: const Icon(Icons.upload_file_outlined),
-              label: const Text('CSVファイルを選ぶ'),
-            ),
-          ],
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                '学生アカウントの一括登録',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                  color: kMonoInk,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'CSVで登録できるのは学生だけです（教員・管理者は「単一ユーザー」から作成）',
+                style: theme.textTheme.bodySmall?.copyWith(color: kMonoGrey),
+              ),
+              const SizedBox(height: 8),
+              for (final line in const [
+                'ひな形をダウンロードして記入し、UTF-8のCSVで保存する（列名に「必須」「任意」とあります）',
+                '1行目はヘッダー、2行目から学生1人を、1行ずつ記入する（列の順番は自由）',
+                '住所は郵便番号・都道府県・市区町村・番地以降の4列に分ける（都道府県は「群馬県」のように県まで）',
+                '性別は「男性」「女性」、生年月日は 20050401 の8桁（2005/4/1 も可）',
+                '学籍番号・電話番号は、先頭の0が消えないよう文字列で入力する',
+              ])
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 2),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '・',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: kMonoGrey,
+                        ),
+                      ),
+                      Expanded(
+                        child: Text(
+                          line,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: kMonoGrey,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  OutlinedButton.icon(
+                    key: kCsvTemplateKey,
+                    onPressed: _busy ? null : _saveTemplate,
+                    icon: const Icon(Icons.download_outlined),
+                    label: const Text('ひな形をダウンロード'),
+                  ),
+                  FilledButton.tonalIcon(
+                    key: kCsvPickKey,
+                    onPressed: _busy ? null : _pick,
+                    icon: const Icon(Icons.upload_file_outlined),
+                    label: const Text('CSVファイルを選ぶ'),
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
         if (_createdCount != null) ...[
           const SizedBox(height: 16),

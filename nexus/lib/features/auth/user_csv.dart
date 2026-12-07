@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'address_parts.dart';
 import 'auth_repository.dart';
 import 'user.dart';
 
@@ -17,6 +18,15 @@ const String kCsvFirstKana = 'めい（必須・ふりがな・自動入力、�
 const String kCsvNumber = '学籍番号（必須）';
 const String kCsvGender = '性別（必須）';
 const String kCsvBirthDate = '生年月日（必須・8桁・例: 20050401）';
+
+/// 住所は「郵便番号・都道府県・市区町村・番地以降」の4列に分ける。読み取りのときに1つの住所に合体させる
+/// （郵便番号から住所を自動で入れるのはアプリの画面だけ。CSVではどの列も自分で記入する）
+const String kCsvPostalCode = '郵便番号（必須・数字7桁・例: 3730000）';
+const String kCsvPrefecture = '都道府県（必須）';
+const String kCsvCity = '市区町村（必須）';
+const String kCsvAddressRest = '番地以降の住所（必須・建物名を含む）';
+
+/// 以前のひな形の「住所」1列。今のひな形には無いが、古いCSVを読めるように残している（この列だけのときはそのまま住所にする）
 const String kCsvAddress = '住所（必須・住民票に登録されている所在地）';
 const String kCsvPhone1 = '電話番号①（固定電話・任意）';
 const String kCsvPhone2 = '電話番号②（必須・携帯電話）';
@@ -36,7 +46,10 @@ const List<String> kStudentCsvHeaders = [
   kCsvNumber,
   kCsvGender,
   kCsvBirthDate,
-  kCsvAddress,
+  kCsvPostalCode,
+  kCsvPrefecture,
+  kCsvCity,
+  kCsvAddressRest,
   kCsvPhone1,
   kCsvPhone2,
   kCsvEmail,
@@ -70,6 +83,11 @@ const Map<String, String> _headerAliases = {
   'めい': kCsvFirstKana,
   '性別': kCsvGender,
   '生年月日': kCsvBirthDate,
+  '郵便番号': kCsvPostalCode,
+  '都道府県': kCsvPrefecture,
+  '市区町村': kCsvCity,
+  '番地以降の住所': kCsvAddressRest,
+  '番地以降': kCsvAddressRest,
   '住所': kCsvAddress,
   '電話番号1': kCsvPhone1,
   '電話番号2': kCsvPhone2,
@@ -84,6 +102,14 @@ const Map<String, String> _headerAliases = {
   '連絡用メールアドレス': kCsvContactEmail,
   '姓（ふりがな）': kCsvLastKana,
   '名（ふりがな）': kCsvFirstKana,
+};
+
+/// 住所を分けた4列
+const Set<String> _addressPartHeaders = {
+  kCsvPostalCode,
+  kCsvPrefecture,
+  kCsvCity,
+  kCsvAddressRest,
 };
 
 /// CSVの1行（学生1人）の読み取り結果。[user] か [error] のどちらかが入る
@@ -168,11 +194,18 @@ StudentCsvResult parseStudentCsv(String source) {
   for (var i = 0; i < header.length; i++) {
     final raw = header[i].trim();
     final name = _headerAliases[raw] ?? raw;
-    if (kStudentCsvHeaders.contains(name)) columns.putIfAbsent(name, () => i);
+    if (kStudentCsvHeaders.contains(name) || name == kCsvAddress) {
+      columns.putIfAbsent(name, () => i);
+    }
   }
+  // 住所は「住所」1列だけの古いひな形でも読める（4列のどれかがあるときは、新しい形として全部必要）
+  final legacyAddress = columns.containsKey(kCsvAddress) &&
+      !_addressPartHeaders.any(columns.containsKey);
   final missing = [
     for (final name in kStudentCsvHeaders)
-      if (!kStudentCsvOptionalHeaders.contains(name) && !columns.containsKey(name))
+      if (!kStudentCsvOptionalHeaders.contains(name) &&
+          !columns.containsKey(name) &&
+          !(legacyAddress && _addressPartHeaders.contains(name)))
         name,
   ];
   if (missing.isNotEmpty) {
@@ -208,6 +241,23 @@ StudentCsvResult parseStudentCsv(String source) {
       '女' => '女性',
       final other => other,
     };
+    // 住所: 4列を合体させる（古いひな形は、住所の列をそのまま使う）。正しくないときは、どの列かわかるエラーにする
+    var address = '';
+    String? addressError;
+    if (legacyAddress) {
+      address = cell(c, kCsvAddress);
+    } else {
+      try {
+        address = composeAddress(
+          postalCode: normalizeCsvPostalCode(cell(c, kCsvPostalCode)),
+          prefecture: cell(c, kCsvPrefecture),
+          city: cell(c, kCsvCity),
+          rest: cell(c, kCsvAddressRest),
+        );
+      } on InvalidUserInputException catch (e) {
+        addressError = e.message;
+      }
+    }
     final user = NewUser(
       role: UserRole.student,
       email: cell(c, kCsvEmail),
@@ -218,7 +268,7 @@ StudentCsvResult parseStudentCsv(String source) {
       number: cell(c, kCsvNumber),
       gender: gender,
       birthDate: normalizeCsvBirthDate(cell(c, kCsvBirthDate)),
-      address: cell(c, kCsvAddress),
+      address: address,
       phone1: cell(c, kCsvPhone1),
       phone2: cell(c, kCsvPhone2),
       schoolEmail1: cell(c, kCsvSchoolEmail1),
@@ -226,11 +276,11 @@ StudentCsvResult parseStudentCsv(String source) {
       contactEmail: cell(c, kCsvContactEmail),
     );
 
-    String? error;
+    String? error = addressError;
     try {
       validateNewUser(user);
     } on InvalidUserInputException catch (e) {
-      error = e.message;
+      error ??= e.message;
     }
     if (error == null) {
       final emailKey = user.email.trim().toLowerCase();
