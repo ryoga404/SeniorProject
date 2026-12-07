@@ -3,31 +3,24 @@ import 'package:flutter/material.dart';
 import '../auth/auth_session.dart';
 import '../auth/user.dart';
 import 'application.dart';
-import 'application_detail_screen.dart';
+import 'application_detail_dialog.dart';
+import 'application_mono.dart';
 import 'application_repository.dart';
 import 'classroom_status_screen.dart';
 
-// モノトーン配色（白・黒・グレー階調のみ）
-const Color _ink = Color(0xFF111111);
-const Color _grey = Color(0xFF6B6B6B);
-const Color _line = Color(0xFFDADADA);
-const Color _soft = Color(0xFFF0F0F0);
-const Color _bg = Color(0xFFF7F7F7);
+// モノトーン配色（application_mono.dart と共通）
+const Color _ink = kAppInk;
+const Color _grey = kAppGrey;
+const Color _line = kAppLine;
+const Color _soft = kAppSoft;
+const Color _bg = kAppBg;
 
 /// これ以上の幅なら、申請一覧を表形式（申請内容・申請日・状態・操作の列）で出す
 const double _wideBreakpoint = 560;
 
 String _two(int n) => n.toString().padLeft(2, '0');
 
-IconData _statusIcon(ApplicationStatus status) => switch (status) {
-      ApplicationStatus.pending => Icons.schedule,
-      ApplicationStatus.approved => Icons.check,
-      ApplicationStatus.issued => Icons.description_outlined,
-      ApplicationStatus.received => Icons.done_all,
-      ApplicationStatus.rejected => Icons.block,
-      ApplicationStatus.draft => Icons.edit_note,
-      ApplicationStatus.withdrawn => Icons.undo,
-    };
+IconData _statusIcon(ApplicationStatus status) => appStatusIcon(status);
 
 class ApplicationScreen extends StatefulWidget {
   const ApplicationScreen({
@@ -230,15 +223,12 @@ class _ApplicationScreenState extends State<ApplicationScreen> {
       }
     }
     if (!mounted) return;
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute(
-        builder: (_) => ApplicationDetailScreen(
-          application: application,
-          reviewerName: reviewerName,
-          approverNames: approverNames,
-          classroomName: classroomName,
-        ),
-      ),
+    await showApplicationDetailDialog(
+      context,
+      application: application,
+      reviewerName: reviewerName,
+      approverNames: approverNames,
+      classroomName: classroomName,
     );
   }
 
@@ -634,55 +624,9 @@ class _StatusCard extends StatelessWidget {
   }
 }
 
-/// 状態バッジ。色ではなく、濃淡・枠線・アイコンの違いで区別する
-class _StatusBadge extends StatelessWidget {
-  const _StatusBadge({required this.status});
-
-  final ApplicationStatus status;
-
-  @override
-  Widget build(BuildContext context) {
-    final (Color background, Color foreground, Color border) = switch (status) {
-      ApplicationStatus.pending => (_soft, _ink, _line),
-      ApplicationStatus.approved => (_ink, Colors.white, _ink),
-      ApplicationStatus.issued => (
-          const Color(0xFF444444),
-          Colors.white,
-          const Color(0xFF444444),
-        ),
-      ApplicationStatus.received => (
-          const Color(0xFF8A8A8A),
-          Colors.white,
-          const Color(0xFF8A8A8A),
-        ),
-      ApplicationStatus.rejected => (Colors.white, _ink, _ink),
-      ApplicationStatus.draft ||
-      ApplicationStatus.withdrawn => (Colors.white, _grey, _line),
-    };
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-      decoration: BoxDecoration(
-        color: background,
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: border),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(_statusIcon(status), size: 14, color: foreground),
-          const SizedBox(width: 4),
-          Text(
-            status.label,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              color: foreground,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+/// 状態バッジ（本体は application_mono.dart。詳細ポップアップと共通）
+class _StatusBadge extends ApplicationStatusBadge {
+  const _StatusBadge({required super.status});
 }
 
 /// 表形式の見出し行（幅が狭いときは出さない）
@@ -710,7 +654,7 @@ class _ListHeaderRow extends StatelessWidget {
               SizedBox(width: 64, child: Text('申請日', style: style)),
               SizedBox(width: 104, child: Text('状態', style: style)),
               SizedBox(
-                width: 200,
+                width: 120,
                 child: Align(
                   alignment: Alignment.centerRight,
                   child: Text('操作', style: style),
@@ -827,22 +771,6 @@ class _ApplicationTile extends StatelessWidget {
               icon: const Icon(Icons.delete_outline, color: _ink),
             ),
         ],
-        const SizedBox(width: 4),
-        OutlinedButton(
-          onPressed: onTap,
-          style: OutlinedButton.styleFrom(
-            foregroundColor: _ink,
-            side: const BorderSide(color: _line),
-            visualDensity: VisualDensity.compact,
-          ),
-          child: const Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text('詳細'),
-              Icon(Icons.chevron_right, size: 16),
-            ],
-          ),
-        ),
       ],
     );
   }
@@ -877,7 +805,7 @@ class _ApplicationTile extends StatelessWidget {
                         ),
                       ),
                       SizedBox(
-                        width: 200,
+                        width: 120,
                         child: Align(
                           alignment: Alignment.centerRight,
                           child: _actions(),
