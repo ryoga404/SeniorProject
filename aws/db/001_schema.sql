@@ -219,10 +219,14 @@ CREATE TABLE IF NOT EXISTS subjects (
   grade           INTEGER NOT NULL,
   department      TEXT NOT NULL DEFAULT '',
   absence_limit   INTEGER,
+  credits         INTEGER CHECK (credits IS NULL OR (credits >= 1 AND credits <= 99)),
   teacher_number1 TEXT REFERENCES teachers (teacher_number) ON DELETE SET NULL,
   teacher_number2 TEXT REFERENCES teachers (teacher_number) ON DELETE SET NULL,
   teacher_number3 TEXT REFERENCES teachers (teacher_number) ON DELETE SET NULL
 );
+ALTER TABLE subjects
+  ADD COLUMN IF NOT EXISTS credits INTEGER
+  CHECK (credits IS NULL OR (credits >= 1 AND credits <= 99));
 
 CREATE TABLE IF NOT EXISTS timetable_entries (
   class_id     TEXT NOT NULL REFERENCES classes (class_id),

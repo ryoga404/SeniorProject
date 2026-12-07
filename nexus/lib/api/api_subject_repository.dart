@@ -99,8 +99,7 @@ class ApiSubjectRepository implements SubjectRepository {
         'grade': s.grade,
         'department': s.department,
         'absenceLimit': s.absenceLimit,
-        // 未登録のときは送らない（単位に対応していないサーバーでも保存できるように）
-        if (s.credits != null) 'credits': s.credits,
+        'credits': s.credits,
         'teacherNumbers': s.teacherNumbers,
       };
 
