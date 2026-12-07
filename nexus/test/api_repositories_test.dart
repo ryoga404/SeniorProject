@@ -378,6 +378,7 @@ void main() {
                 'grade': 1,
                 'department': '情報システム科',
                 'absenceLimit': 5,
+                'credits': 2,
                 'teacherNumbers': ['T001'],
               },
             ],
@@ -416,6 +417,7 @@ void main() {
       final subList = await subjects.search(const SubjectQuery());
       expect(subList.single.teacherNumbers, ['T001']);
       expect(subList.single.absenceLimit, 5);
+      expect(subList.single.credits, 2);
 
       final entry = await timetable.find('C1', DateTime(2026, 10, 5), 1);
       expect(entry?.isExam, isTrue);
@@ -431,6 +433,41 @@ void main() {
         () => timetable.delete('C1', DateTime(2026, 10, 5), 1),
         throwsA(isA<TimetableEntryNotFoundException>()),
       );
+    });
+
+    test('sends credits on create and explicit null on update to clear credits', () async {
+      final captured = <Map<String, dynamic>>[];
+      final mock = MockClient((request) async {
+        captured.add(jsonDecode(request.body) as Map<String, dynamic>);
+        return _jsonResponse({'ok': true}, request.method == 'POST' ? 201 : 200);
+      });
+
+      final client = ApiClient(baseUrl: 'https://api.example.test', httpClient: mock);
+      final subjects = ApiSubjectRepository(client);
+
+      await subjects.create(
+        const Subject(
+          id: 'NW',
+          name: 'ネットワーク',
+          term: Term.firstHalf,
+          grade: 1,
+          department: '情報システム科',
+          credits: 4,
+        ),
+      );
+      expect(captured[0]['credits'], 4);
+
+      await subjects.update(
+        const Subject(
+          id: 'NW',
+          name: 'ネットワーク',
+          term: Term.firstHalf,
+          grade: 1,
+          department: '情報システム科',
+        ),
+      );
+      expect(captured[1].containsKey('credits'), isTrue);
+      expect(captured[1]['credits'], isNull);
     });
   });
 

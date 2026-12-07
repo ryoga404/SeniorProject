@@ -487,6 +487,79 @@ class SubjectAndTimetableRoutesTest(unittest.TestCase):
         self.assertEqual(ctx.exception.status_code, 400)
         self.assertEqual(ctx.exception.code, "SUBJECT_ERROR")
 
+    def test_subject_credits_create_update_get_and_validation(self) -> None:
+        caller = {"user_id": "u-admin", "role": "admin"}
+        exec_calls: list[tuple[str, dict[str, Any]]] = []
+
+        def fake_exec(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None) -> int:
+            exec_calls.append((sql, params or {}))
+            return 1
+
+        # 1. Create with valid credits
+        with mock.patch.object(db, "transaction", _fake_tx), \
+             mock.patch.object(db, "query_one", return_value=None), \
+             mock.patch.object(db, "execute", side_effect=fake_exec):
+            status, _ = subject_routes.handle(
+                "POST",
+                "/subjects",
+                {"id": "NW", "name": "ネットワーク", "term": "firstHalf", "grade": 1, "credits": 2},
+                {},
+                caller,
+            )  # type: ignore[misc]
+        self.assertEqual(status, 201)
+        self.assertEqual(exec_calls[0][1]["credits"], 2)
+
+        # 2. Update clearing credits to None
+        exec_calls.clear()
+        with mock.patch.object(db, "transaction", _fake_tx), \
+             mock.patch.object(db, "query_one", return_value=None), \
+             mock.patch.object(db, "execute", side_effect=fake_exec):
+            status, _ = subject_routes.handle(
+                "PUT",
+                "/subjects/NW",
+                {"name": "ネットワーク", "term": "firstHalf", "grade": 1, "credits": None},
+                {},
+                caller,
+            )  # type: ignore[misc]
+        self.assertEqual(status, 200)
+        self.assertIsNone(exec_calls[0][1]["credits"])
+
+        # 3. GET returns credits
+        with mock.patch.object(
+            db,
+            "query",
+            return_value=[
+                {
+                    "subject_id": "NW",
+                    "name": "ネットワーク",
+                    "term": "firstHalf",
+                    "grade": 1,
+                    "department": "情報システム科",
+                    "absence_limit": 5,
+                    "credits": 4,
+                    "teacher_number1": None,
+                    "teacher_number2": None,
+                    "teacher_number3": None,
+                }
+            ],
+        ):
+            status, body = subject_routes.handle("GET", "/subjects", {}, {}, caller)  # type: ignore[misc]
+        self.assertEqual(status, 200)
+        self.assertEqual(body["subjects"][0]["credits"], 4)
+
+        # 4. Invalid credits rejected with 400 SUBJECT_ERROR
+        for bad in (0, -1, 100, 1.5, True, "abc"):
+            with self.assertRaises(ApiError) as ctx:
+                subject_routes.handle(
+                    "POST",
+                    "/subjects",
+                    {"id": "BAD", "name": "不正", "term": "firstHalf", "grade": 1, "credits": bad},
+                    {},
+                    caller,
+                )
+            self.assertEqual(ctx.exception.status_code, 400)
+            self.assertEqual(ctx.exception.code, "SUBJECT_ERROR")
+
     def test_timetable_event_validation_error_code(self) -> None:
         caller = {"user_id": "u-teacher", "role": "teacher"}
         with self.assertRaises(ApiError) as ctx:

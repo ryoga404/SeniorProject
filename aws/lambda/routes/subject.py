@@ -9,6 +9,23 @@ from errors import ApiError
 from routes.common import is_staff
 
 MAX_SUBJECT_TEACHERS = 3
+MAX_SUBJECT_CREDITS = 99
+
+
+def _parse_credits(raw: Any) -> int | None:
+    if raw is None:
+        return None
+    if isinstance(raw, bool):
+        raise ApiError(400, "SUBJECT_ERROR", f"単位数は1〜{MAX_SUBJECT_CREDITS}の整数で入力してください")
+    try:
+        value = int(raw)
+    except (TypeError, ValueError) as exc:
+        raise ApiError(400, "SUBJECT_ERROR", f"単位数は1〜{MAX_SUBJECT_CREDITS}の整数で入力してください") from exc
+    if isinstance(raw, float) and not raw.is_integer():
+        raise ApiError(400, "SUBJECT_ERROR", f"単位数は1〜{MAX_SUBJECT_CREDITS}の整数で入力してください")
+    if value < 1 or value > MAX_SUBJECT_CREDITS:
+        raise ApiError(400, "SUBJECT_ERROR", f"単位数は1〜{MAX_SUBJECT_CREDITS}の整数で入力してください")
+    return value
 
 
 def _subject_json(row: dict[str, Any]) -> dict[str, Any]:
@@ -24,6 +41,7 @@ def _subject_json(row: dict[str, Any]) -> dict[str, Any]:
         "grade": int(row["grade"]),
         "department": row.get("department") or "",
         "absenceLimit": int(row["absence_limit"]) if row.get("absence_limit") is not None else None,
+        "credits": int(row["credits"]) if row.get("credits") is not None else None,
         "teacherNumbers": teachers,
     }
 
@@ -65,6 +83,7 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
         grade = int(body.get("grade") or 0)
         department = str(body.get("department") or "")
         absence_limit = body.get("absenceLimit")
+        credits = _parse_credits(body.get("credits"))
         teachers = [str(t) for t in (body.get("teacherNumbers") or [])]
 
         with db.transaction() as tx:
@@ -76,10 +95,10 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
                 """
                 INSERT INTO subjects (
                   subject_id, name, course_id, term, grade, department,
-                  absence_limit, teacher_number1, teacher_number2, teacher_number3
+                  absence_limit, credits, teacher_number1, teacher_number2, teacher_number3
                 ) VALUES (
                   :id, :name, :cid, :term, :grade, :dept,
-                  :alim, :t1, :t2, :t3
+                  :alim, :credits, :t1, :t2, :t3
                 )
                 """,
                 {
@@ -90,6 +109,7 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
                     "grade": grade,
                     "dept": department,
                     "alim": int(absence_limit) if absence_limit is not None else None,
+                    "credits": credits,
                     "t1": teachers[0] if len(teachers) > 0 else None,
                     "t2": teachers[1] if len(teachers) > 1 else None,
                     "t3": teachers[2] if len(teachers) > 2 else None,
@@ -114,6 +134,7 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
             grade = int(body.get("grade") or 0)
             department = str(body.get("department") or "")
             absence_limit = body.get("absenceLimit")
+            credits = _parse_credits(body.get("credits"))
             teachers = [str(t) for t in (body.get("teacherNumbers") or [])]
 
             with db.transaction() as tx:
@@ -123,7 +144,7 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
                     """
                     UPDATE subjects SET
                       name = :name, course_id = :cid, term = :term, grade = :grade,
-                      department = :dept, absence_limit = :alim,
+                      department = :dept, absence_limit = :alim, credits = :credits,
                       teacher_number1 = :t1, teacher_number2 = :t2, teacher_number3 = :t3
                     WHERE subject_id = :id
                     """,
@@ -135,6 +156,7 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
                         "grade": grade,
                         "dept": department,
                         "alim": int(absence_limit) if absence_limit is not None else None,
+                        "credits": credits,
                         "t1": teachers[0] if len(teachers) > 0 else None,
                         "t2": teachers[1] if len(teachers) > 1 else None,
                         "t3": teachers[2] if len(teachers) > 2 else None,
