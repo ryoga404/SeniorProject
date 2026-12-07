@@ -1,5 +1,7 @@
 .DS_Store
 .vscode/settings.json
+.wrangler/
+.dev.vars*
 aws/lambda/_vendor/
 **/__pycache__/
 *.pyc

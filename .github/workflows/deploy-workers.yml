@@ -1,20 +1,22 @@
-name: Deploy Flutter Web to Cloudflare Pages
+name: Deploy Flutter Web to Cloudflare Workers
 
 on:
   push:
     branches: [main]
     paths:
       - 'nexus/**'
-      - '.github/workflows/deploy-pages.yml'
+      - 'wrangler.jsonc'
+      - '.github/workflows/deploy-workers.yml'
   pull_request:
     branches: [main]
     paths:
       - 'nexus/**'
-      - '.github/workflows/deploy-pages.yml'
+      - 'wrangler.jsonc'
+      - '.github/workflows/deploy-workers.yml'
   workflow_dispatch:
 
 concurrency:
-  group: pages-${{ github.ref }}
+  group: workers-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -61,6 +63,7 @@ jobs:
 
       - name: Verify web build output
         run: |
+          test -f wrangler.jsonc
           test -f nexus/build/web/index.html
           test -f nexus/build/web/manifest.json
           test -f nexus/build/web/_headers
@@ -84,19 +87,20 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      deployments: write
 
     steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
       - name: Download web build artifact
         uses: actions/download-artifact@v8
         with:
           name: nexus-web-build
           path: nexus/build/web
 
-      - name: Deploy to Cloudflare Pages
+      - name: Deploy to Cloudflare Workers
         uses: cloudflare/wrangler-action@v4
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: pages deploy nexus/build/web --project-name=${{ vars.CLOUDFLARE_PAGES_PROJECT || 'nexus' }} --branch=main
-          gitHubToken: ${{ secrets.GITHUB_TOKEN }}
+          command: deploy
