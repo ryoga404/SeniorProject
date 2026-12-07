@@ -13,6 +13,9 @@ const String kCommonDepartment = '共通';
 /// 科目の「評価不可になる欠席日数」に設定できる上限
 const int kMaxSubjectAbsenceLimit = 99;
 
+/// 科目の単位数に設定できる上限
+const int kMaxSubjectCredits = 99;
+
 /// 1つの科目に登録できる担当教員の人数（ER図の担当教員番号①〜③）
 const int kMaxSubjectTeachers = 3;
 
@@ -38,6 +41,7 @@ class Subject {
     required this.grade,
     required this.department,
     this.absenceLimit,
+    this.credits,
     this.teacherNumbers = const [],
   });
 
@@ -61,13 +65,17 @@ class Subject {
   /// 欠席は出席設定の換算（遅刻・早退→欠課→欠席）を含めた日数で、公欠は数えない
   final int? absenceLimit;
 
+  /// 単位数（1〜[kMaxSubjectCredits]）。成績表に出す。null なら未登録
+  final int? credits;
+
   /// 担当教員の教員番号（登録順。最大 [kMaxSubjectTeachers] 人、重複なし）。未登録は空
   final List<String> teacherNumbers;
 
   bool get isCommon => grade == kCommonGrade;
 
   /// 科目IDは変更できないため、IDを除く項目のみコピー可能。
-  /// [absenceLimit] を null に戻す（評価不可にしない）ときは [clearAbsenceLimit] を true にする。
+  /// [absenceLimit] を null に戻す（評価不可にしない）ときは [clearAbsenceLimit] を、
+  /// [credits] を null に戻す（単位未登録）ときは [clearCredits] を true にする。
   Subject copyWith({
     String? name,
     Term? term,
@@ -75,6 +83,8 @@ class Subject {
     String? department,
     int? absenceLimit,
     bool clearAbsenceLimit = false,
+    int? credits,
+    bool clearCredits = false,
     List<String>? teacherNumbers,
   }) {
     return Subject(
@@ -84,6 +94,7 @@ class Subject {
       grade: grade ?? this.grade,
       department: department ?? this.department,
       absenceLimit: clearAbsenceLimit ? null : (absenceLimit ?? this.absenceLimit),
+      credits: clearCredits ? null : (credits ?? this.credits),
       teacherNumbers: teacherNumbers ?? this.teacherNumbers,
     );
   }
@@ -98,6 +109,7 @@ class Subject {
             other.grade == grade &&
             other.department == department &&
             other.absenceLimit == absenceLimit &&
+            other.credits == credits &&
             _sameList(other.teacherNumbers, teacherNumbers);
   }
 
@@ -117,12 +129,13 @@ class Subject {
         grade,
         department,
         absenceLimit,
+        credits,
         Object.hashAll(teacherNumbers),
       );
 
   @override
   String toString() =>
-      'Subject(id: $id, name: $name, term: ${term.label}, grade: ${subjectGradeLabel(grade)}, department: $department, absenceLimit: $absenceLimit, teachers: $teacherNumbers)';
+      'Subject(id: $id, name: $name, term: ${term.label}, grade: ${subjectGradeLabel(grade)}, department: $department, absenceLimit: $absenceLimit, credits: $credits, teachers: $teacherNumbers)';
 }
 
 /// 授業科目の検索条件。未指定（null / 空文字）の項目は絞り込みに使わない。

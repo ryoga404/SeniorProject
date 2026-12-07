@@ -99,6 +99,8 @@ class ApiSubjectRepository implements SubjectRepository {
         'grade': s.grade,
         'department': s.department,
         'absenceLimit': s.absenceLimit,
+        // 未登録のときは送らない（単位に対応していないサーバーでも保存できるように）
+        if (s.credits != null) 'credits': s.credits,
         'teacherNumbers': s.teacherNumbers,
       };
 
@@ -112,6 +114,7 @@ class ApiSubjectRepository implements SubjectRepository {
         grade: (map['grade'] as num).toInt(),
         department: (map['department'] as String?) ?? '',
         absenceLimit: (map['absenceLimit'] as num?)?.toInt(),
+        credits: (map['credits'] as num?)?.toInt(),
         teacherNumbers: [
           for (final t in (map['teacherNumbers'] as List<dynamic>? ?? const []))
             t as String,

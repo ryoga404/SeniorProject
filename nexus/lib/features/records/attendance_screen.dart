@@ -33,10 +33,15 @@ class AttendanceManagementScreen extends StatefulWidget {
     this.fileService = const FilePickerLocalFileService(),
     this.classRepository,
     this.gradeScale = const GradeScale(),
+    this.loadProfile,
   });
 
   /// 成績設定の換算表（◯点以上が秀・優・良・可）。成績の評価の表示と、成績表（PDF）に使う
   final GradeScale gradeScale;
+
+  /// 成績表のヘッダーに出す、学生の個人情報（氏名・学籍番号・生年月日・所属学科）を返す。
+  /// 省略すると、クラスの名簿にある氏名とクラス名だけを出す
+  final Future<UserProfile> Function(String userId)? loadProfile;
 
   /// 学科名を調べるための、クラス・学科の保存先。渡すと、クラスを選んだときの科目を
   /// 「そのクラスの学年・学科の科目（学科が共通の科目を含む）」に絞る。省略すると学年だけで絞る
@@ -70,6 +75,9 @@ class _AttendanceManagementScreenState
 
   /// 科目ID→科目名（担当で絞らない全科目。成績表に出す科目名用）
   Map<String, String> _allSubjectNames = const {};
+
+  /// 科目ID→科目（担当で絞らない全科目。成績表の学年・単位用）
+  Map<String, Subject> _allSubjectsById = const {};
 
   /// 学科ID→学科名（クラスの学科の科目を絞り込むため）
   Map<String, String> _courseNames = const {};
@@ -138,6 +146,7 @@ class _AttendanceManagementScreenState
       _classes = classes;
       _subjects = subjects;
       _allSubjectNames = {for (final s in allSubjects) s.id: s.name};
+      _allSubjectsById = {for (final s in allSubjects) s.id: s};
       _courseNames = courseNames;
       _records = records;
       _grades = grades;
@@ -684,7 +693,16 @@ class _AttendanceManagementScreenState
     }
   }
 
-  /// [student] 個人の成績表（科目名・評価）をPDFにして保存する。
+  /// 所属学科の名前。学科名を引けない・未登録のときは null（成績表では「-」）
+  String? _departmentLabel(List<String> courseIds) {
+    final names = [
+      for (final id in courseIds)
+        if (_courseNames[id] != null) _courseNames[id]!,
+    ];
+    return names.isEmpty ? null : names.join('・');
+  }
+
+  /// [student] 個人の成績表（学年・科目・単位・評価と、学年ごとの出欠の合計）をPDFにして保存する。
   /// 選択中のクラスで登録されている全科目・全学期が対象。評価は成績設定の基準点で決める
   Future<void> _exportGradePdf(ClassMember student) async {
     final selected = _class;
@@ -702,7 +720,34 @@ class _AttendanceManagementScreenState
         ],
         subjectNames: _allSubjectNames,
         scale: widget.gradeScale,
+        subjects: _allSubjectsById,
       );
+      final attendance = buildGradeReportAttendance(
+        records: _records.where((r) => r.studentId == student.userId),
+        rules: widget.rules,
+        classGrades: {for (final c in _classes) c.id: c.grade},
+        subjects: _allSubjectsById,
+      );
+      var info = GradeReportStudent(
+        name: student.displayName,
+        className: selected.name,
+      );
+      final profileLoader = widget.loadProfile;
+      if (profileLoader != null) {
+        try {
+          final profile = await profileLoader(student.userId);
+          info = GradeReportStudent(
+            name: profile.fullName,
+            number: profile.user.number,
+            birthDate: profile.birthDateLabel,
+            // 所属学科（登録順。複数あれば「・」でつなぐ）
+            department: _departmentLabel(profile.courseIds),
+            className: selected.name,
+          );
+        } catch (_) {
+          // 個人情報を取得できないときは、氏名とクラス名だけを出す
+        }
+      }
       final AttendancePdfFonts fonts;
       try {
         fonts = await AttendancePdfFonts.load();
@@ -711,9 +756,9 @@ class _AttendanceManagementScreenState
         return;
       }
       final bytes = await buildGradeReportPdf(
-        studentName: student.displayName,
-        className: selected.name,
+        student: info,
         rows: rows,
+        attendance: attendance,
         fonts: fonts,
       );
       final saved = await widget.fileService.saveFile(

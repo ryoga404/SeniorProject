@@ -262,7 +262,8 @@ class _SubjectListScreenState extends State<SubjectListScreen> {
         return ListTile(
           title: Text(subject.name),
           subtitle: Text(
-            '${subject.department} ・ ${subjectGradeLabel(subject.grade)} ・ ${subject.term.label}',
+            '${subject.department} ・ ${subjectGradeLabel(subject.grade)} ・ ${subject.term.label}'
+            '${subject.credits == null ? '' : ' ・ ${subject.credits}単位'}',
           ),
           trailing: Text(subject.id),
           onTap: () => _openDetail(subject),

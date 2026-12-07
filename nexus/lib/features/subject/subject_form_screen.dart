@@ -39,6 +39,7 @@ class _SubjectFormScreenState extends State<SubjectFormScreen> {
   late final TextEditingController _nameController;
   late final TextEditingController _departmentController;
   late final TextEditingController _absenceLimitController;
+  late final TextEditingController _creditsController;
   late Term _term;
   late int _grade;
 
@@ -67,6 +68,9 @@ class _SubjectFormScreenState extends State<SubjectFormScreen> {
         TextEditingController(text: initial?.department ?? '');
     _absenceLimitController = TextEditingController(
       text: initial?.absenceLimit?.toString() ?? '',
+    );
+    _creditsController = TextEditingController(
+      text: initial?.credits?.toString() ?? '',
     );
     _term = initial?.term ?? Term.firstHalf;
     _grade = initial?.grade ?? 1;
@@ -149,6 +153,7 @@ class _SubjectFormScreenState extends State<SubjectFormScreen> {
     _nameController.dispose();
     _departmentController.dispose();
     _absenceLimitController.dispose();
+    _creditsController.dispose();
     super.dispose();
   }
 
@@ -171,6 +176,8 @@ class _SubjectFormScreenState extends State<SubjectFormScreen> {
           : _departmentController.text.trim(),
       // 空欄なら「評価不可にはしない」
       absenceLimit: int.tryParse(_absenceLimitController.text.trim()),
+      // 空欄なら単位は未登録（成績表には「-」と出る）
+      credits: int.tryParse(_creditsController.text.trim()),
       // 担当教員の欄を出していないときは、編集前の担当をそのまま残す
       teacherNumbers: widget.loadTeachers == null
           ? (widget.initial?.teacherNumbers ?? const [])
@@ -324,6 +331,32 @@ class _SubjectFormScreenState extends State<SubjectFormScreen> {
                   final n = int.tryParse(text);
                   if (n == null || n < 1 || n > kMaxSubjectAbsenceLimit) {
                     return '1〜$kMaxSubjectAbsenceLimitの整数で入力してください';
+                  }
+                  return null;
+                },
+              ),
+              const SizedBox(height: 24),
+              TextFormField(
+                key: const ValueKey('subject_credits'),
+                controller: _creditsController,
+                keyboardType: TextInputType.number,
+                inputFormatters: [
+                  FilteringTextInputFormatter.digitsOnly,
+                  LengthLimitingTextInputFormatter(2),
+                ],
+                decoration: const InputDecoration(
+                  labelText: '単位数（任意）',
+                  helperText: '成績表に出す単位数です。空欄なら成績表には「-」と出ます',
+                  helperMaxLines: 2,
+                  suffixText: '単位',
+                  border: OutlineInputBorder(),
+                ),
+                validator: (v) {
+                  final text = (v ?? '').trim();
+                  if (text.isEmpty) return null;
+                  final n = int.tryParse(text);
+                  if (n == null || n < 1 || n > kMaxSubjectCredits) {
+                    return '1〜$kMaxSubjectCreditsの整数で入力してください';
                   }
                   return null;
                 },

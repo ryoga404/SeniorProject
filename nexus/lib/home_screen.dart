@@ -489,6 +489,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 rules: _attendanceSettings.rules,
                 fileService: widget.localFileService,
                 gradeScale: _gradeSettings.scale,
+                loadProfile: widget.session?.repository.profile,
               );
             }
             return AcademicRecordsScreen(
@@ -498,6 +499,14 @@ class _HomeScreenState extends State<HomeScreen> {
               rules: _attendanceSettings.rules,
               fileService: widget.localFileService,
               gradeScale: _gradeSettings.scale,
+              // 成績表（PDF）のヘッダー（氏名・生年月日・学科・クラス）と、学年ごとの出欠の集計に使う
+              loadProfile: widget.session?.repository.profile,
+              loadCourses: widget.classRepository.courses,
+              loadClasses: () => widget.classRoomRepository.accessibleClasses(
+                query: const ClassQuery(),
+                userId: user.id,
+                role: user.role,
+              ),
             );
           },
         );

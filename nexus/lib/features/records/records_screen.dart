@@ -4,6 +4,8 @@ import '../auth/user.dart';
 import '../subject/subject.dart';
 import '../subject/subject_repository.dart';
 import '../class_room/local_file_service.dart';
+import '../school_class/course.dart';
+import '../school_class/school_class.dart';
 import 'attendance_pdf.dart' show AttendancePdfFonts;
 import 'attendance_rules.dart';
 import 'grade_report_pdf.dart';
@@ -20,10 +22,24 @@ class AcademicRecordsScreen extends StatefulWidget {
     this.rules = const AttendanceRules(),
     this.fileService,
     this.gradeScale = const GradeScale(),
+    this.loadProfile,
+    this.loadClasses,
+    this.loadCourses,
   });
 
   /// 成績表（PDF）を保存する端末側の窓口。省略すると PDF のボタンは出さない
   final LocalFileService? fileService;
+
+  /// 成績表のヘッダーに出す、本人の個人情報（氏名・生年月日・所属学科）を返す。
+  /// 省略すると、ログイン中のユーザーの氏名・学籍番号だけを出す
+  final Future<UserProfile> Function(String userId)? loadProfile;
+
+  /// 本人が所属するクラスを返す。成績表のクラス名と、出欠を学年ごとに数えるために使う。
+  /// 省略するとクラス名は「-」で、出欠は科目の学年で数える
+  final Future<List<SchoolClass>> Function()? loadClasses;
+
+  /// 学科の一覧を返す。所属学科の名前を出すために使う。省略すると学科名は「-」
+  final Future<List<Course>> Function()? loadCourses;
 
   /// 成績設定の換算表（◯点以上が秀・優・良・可）。評価の表示と成績表に使う
   final GradeScale gradeScale;
@@ -281,7 +297,60 @@ class _AcademicRecordsScreenState extends State<AcademicRecordsScreen>
     );
   }
 
-  /// 自分の成績表（科目名・評価）をPDFにして保存する（学生本人の画面）
+  /// 成績表のヘッダーに出す学生の情報を集める。取得できない項目は空にして（PDFでは「-」）、
+  /// PDFの作成自体は止めない
+  Future<GradeReportStudent> _loadReportStudent(List<SchoolClass> classes) async {
+    final user = widget.user;
+    var name = user.displayName;
+    String? birthDate;
+    String? department;
+
+    final profileLoader = widget.loadProfile;
+    if (profileLoader != null) {
+      try {
+        final profile = await profileLoader(user.id);
+        name = profile.fullName;
+        birthDate = profile.birthDateLabel;
+        final courseNames = <String, String>{};
+        final coursesLoader = widget.loadCourses;
+        if (coursesLoader != null && profile.courseIds.isNotEmpty) {
+          for (final course in await coursesLoader()) {
+            courseNames[course.id] = course.name;
+          }
+        }
+        // 所属学科（登録順。複数あれば「・」でつなぐ）
+        final names = [
+          for (final id in profile.courseIds)
+            if (courseNames[id] != null) courseNames[id]!,
+        ];
+        if (names.isNotEmpty) department = names.join('・');
+      } catch (_) {
+        // 個人情報を取得できないときは、氏名・学籍番号だけを出す
+      }
+    }
+
+    // クラスは今年度のもの。今年度のクラスが無ければ、いちばん新しい年度のもの
+    String? className;
+    if (classes.isNotEmpty) {
+      final thisYear = currentSchoolYear();
+      var target = classes.where((c) => c.year == thisYear).toList();
+      if (target.isEmpty) {
+        final latest = classes.map((c) => c.year).reduce((a, b) => a > b ? a : b);
+        target = classes.where((c) => c.year == latest).toList();
+      }
+      className = target.map((c) => c.name).join('・');
+    }
+
+    return GradeReportStudent(
+      name: name,
+      number: user.number,
+      department: department,
+      birthDate: birthDate,
+      className: className,
+    );
+  }
+
+  /// 自分の成績表（学年・科目・単位・評価と、学年ごとの出欠の合計）をPDFにして保存する（学生本人の画面）
   Future<void> _exportGradePdf() async {
     final service = widget.fileService;
     if (service == null || _exporting) return;
@@ -294,6 +363,24 @@ class _AcademicRecordsScreenState extends State<AcademicRecordsScreen>
           'HR': 'HR',
         },
         scale: widget.gradeScale,
+        subjects: _subjectsById,
+      );
+
+      var classes = const <SchoolClass>[];
+      final classesLoader = widget.loadClasses;
+      if (classesLoader != null) {
+        try {
+          classes = await classesLoader();
+        } catch (_) {
+          // クラスを取得できないときは、クラス名なし・科目の学年で出欠を数える
+        }
+      }
+      final student = await _loadReportStudent(classes);
+      final attendance = buildGradeReportAttendance(
+        records: _attendance.where((r) => r.studentId == widget.user.id),
+        rules: widget.rules,
+        classGrades: {for (final c in classes) c.id: c.grade},
+        subjects: _subjectsById,
       );
       final AttendancePdfFonts fonts;
       try {
@@ -303,12 +390,13 @@ class _AcademicRecordsScreenState extends State<AcademicRecordsScreen>
         return;
       }
       final bytes = await buildGradeReportPdf(
-        studentName: widget.user.displayName,
+        student: student,
         rows: rows,
+        attendance: attendance,
         fonts: fonts,
       );
       final saved = await service.saveFile(
-        gradeReportPdfFileName(widget.user.displayName),
+        gradeReportPdfFileName(student.name),
         bytes,
       );
       if (saved) _snack('成績表をPDFとして保存しました');

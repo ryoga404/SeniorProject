@@ -159,6 +159,12 @@ class _SubjectDetailScreenState extends State<SubjectDetailScreen> {
                     _InfoRow(
                         label: '学年', value: subjectGradeLabel(subject.grade)),
                     _InfoRow(
+                      label: '単位',
+                      value: subject.credits == null
+                          ? '未登録'
+                          : '${subject.credits}単位',
+                    ),
+                    _InfoRow(
                       label: '担当教員',
                       value: subject.teacherNumbers.isEmpty
                           ? '未登録'
