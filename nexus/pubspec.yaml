@@ -64,6 +64,29 @@ dev_dependencies:
   # rules and activating additional ones.
   flutter_lints: ^6.0.0
 
+  # アプリアイコンを assets/icon/icon.png から各OS用に一括生成する（下の flutter_launcher_icons 参照）
+  flutter_launcher_icons: ^0.14.4
+
+# アイコンの生成: `dart run flutter_launcher_icons`（icon.png を差し替えたらもう一度実行する）
+flutter_launcher_icons:
+  image_path: "assets/icon/icon.png"
+  android: true
+  # iOS のアイコンは透過があると App Store に弾かれるので、透過を白で埋める
+  ios: true
+  remove_alpha_ios: true
+  web:
+    generate: true
+    image_path: "assets/icon/icon.png"
+    background_color: "#FFFFFF"
+    theme_color: "#3F51B5"
+  windows:
+    generate: true
+    image_path: "assets/icon/icon.png"
+    icon_size: 256
+  macos:
+    generate: true
+    image_path: "assets/icon/icon.png"
+
 # pdf / printing が間接的に使う image は、4.11.0 が archive 4.0.9 に無い ZLibDecoder.decodeLazy を
 # 呼ぶため、Linux のビルドが失敗する。互換のある 4.10.1 に固定する（image / archive が直ったら外す）
 dependency_overrides:
@@ -83,6 +106,8 @@ flutter:
   # PDF用の日本語フォント置き場（NotoSansJP-Regular.ttf / NotoSansJP-Bold.ttf を置くとオフラインでも出力できる）
   assets:
     - assets/fonts/
+    # アプリアイコンの元画像。アプリ内で Image.asset('assets/icon/icon.png') として使える
+    - assets/icon/
 
   # To add assets to your application, add an assets section, like this:
   # assets:
