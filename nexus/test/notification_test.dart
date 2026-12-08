@@ -461,11 +461,13 @@ void main() {
         lessThan(tester.getTopLeft(find.text('古い通知')).dy),
       );
       expect(center.unreadCount, 2);
+      expect(find.text('未読 2件'), findsOneWidget);
 
       await tester.tap(find.text('新しい通知'));
       await tester.pumpAndSettle();
 
       expect(center.unreadCount, 1);
+      expect(find.text('未読 1件'), findsOneWidget);
       // 内容を表示するポップアップ
       expect(find.text('閉じる'), findsOneWidget);
     });

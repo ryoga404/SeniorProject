@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../application/application_mono.dart';
 import 'app_notification.dart';
 import 'notification_center.dart';
 import 'system_notifier.dart';
@@ -94,35 +95,144 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   @override
   Widget build(BuildContext context) {
     final items = _items;
+    final unreadCount = items?.where((n) => !n.isRead).length ?? 0;
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('通知'),
-        actions: [
-          TextButton(
-            onPressed: items == null || items.every((n) => n.isRead)
-                ? null
-                : _markAllRead,
-            child: const Text('すべて既読'),
+      backgroundColor: kAppBg,
+      body: SafeArea(
+        child: Column(
+          children: [
+            _buildHeader(),
+            Expanded(
+              child: items == null
+                  ? const Center(
+                      child: CircularProgressIndicator(color: kAppInk),
+                    )
+                  : _buildNotificationList(items, unreadCount),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildHeader() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+      child: Row(
+        children: [
+          const Icon(Icons.notifications_none_rounded, color: kAppInk),
+          const SizedBox(width: 8),
+          const Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '通知',
+                  style: TextStyle(
+                    fontSize: 22,
+                    fontWeight: FontWeight.bold,
+                    color: kAppInk,
+                  ),
+                ),
+                Text(
+                  '届いたお知らせを確認できます',
+                  style: TextStyle(fontSize: 12, color: kAppGrey),
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            tooltip: '再読み込み',
+            onPressed: () => _load(refreshFirst: true),
+            icon: const Icon(Icons.refresh, color: kAppInk),
           ),
         ],
       ),
-      body: Column(
+    );
+  }
+
+  Widget _buildNotificationList(List<AppNotification> items, int unreadCount) {
+    return RefreshIndicator(
+      color: kAppInk,
+      onRefresh: () => _load(refreshFirst: true),
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+        physics: const AlwaysScrollableScrollPhysics(),
         children: [
           ListenableBuilder(
             listenable: widget.center,
             builder: (context, _) => _buildPermissionNotice(context),
           ),
-          Expanded(
-            child: items == null
-                ? const Center(child: CircularProgressIndicator())
-                : items.isEmpty
-                    ? const Center(child: Text('通知はありません'))
-                    : ListView.separated(
-                        itemCount: items.length,
-                        separatorBuilder: (_, _) => const Divider(height: 1),
-                        itemBuilder: (context, i) => _buildTile(context, items[i]),
+          _buildListPanel(items, unreadCount),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildListPanel(List<AppNotification> items, int unreadCount) {
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: kAppLine),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Wrap(
+              spacing: 12,
+              runSpacing: 8,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.list_alt, color: kAppInk),
+                    const SizedBox(width: 8),
+                    const Text(
+                      '通知一覧',
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                        color: kAppInk,
                       ),
+                    ),
+                    const SizedBox(width: 8),
+                    _CountBadge(label: '${items.length}件'),
+                    if (unreadCount > 0) ...[
+                      const SizedBox(width: 6),
+                      _CountBadge(label: '未読 $unreadCount件'),
+                    ],
+                  ],
+                ),
+                TextButton(
+                  onPressed: unreadCount == 0 ? null : _markAllRead,
+                  style: TextButton.styleFrom(foregroundColor: kAppInk),
+                  child: const Text('すべて既読'),
+                ),
+              ],
+            ),
           ),
+          const Divider(height: 1, color: kAppLine),
+          if (items.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 36, horizontal: 16),
+              child: Column(
+                children: [
+                  Icon(Icons.notifications_none, size: 32, color: kAppGrey),
+                  SizedBox(height: 8),
+                  Text('通知はありません', style: TextStyle(color: kAppGrey)),
+                ],
+              ),
+            )
+          else
+            for (var i = 0; i < items.length; i++) ...[
+              if (i > 0) const Divider(height: 1, color: kAppLine),
+              _buildTile(context, items[i]),
+            ],
         ],
       ),
     );
@@ -137,23 +247,44 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     final scheme = Theme.of(context).colorScheme;
     return Container(
       key: const ValueKey('notification_permission_notice'),
-      width: double.infinity,
-      color: scheme.secondaryContainer,
-      padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: kAppSoft,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: kAppLine),
+      ),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(Icons.notifications_off_outlined, color: scheme.onSecondaryContainer),
+          Icon(
+            Icons.notifications_off_outlined,
+            color: scheme.onSurfaceVariant,
+          ),
           const SizedBox(width: 12),
           Expanded(
-            child: Text(
-              '端末の通知がオフになっています。新しい通知はこの一覧で確認できます。'
-              '端末の設定で通知を許可すると、届いたときにお知らせします。',
-              style: TextStyle(color: scheme.onSecondaryContainer),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  '端末の通知がオフになっています',
+                  style: TextStyle(color: kAppInk, fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 4),
+                const Text(
+                  '新しい通知はこの一覧で確認できます。端末の設定で通知を許可すると、届いたときにお知らせします。',
+                  style: TextStyle(color: kAppGrey, fontSize: 12),
+                ),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton(
+                    onPressed: widget.center.retryPermission,
+                    style: TextButton.styleFrom(foregroundColor: kAppInk),
+                    child: const Text('許可する'),
+                  ),
+                ),
+              ],
             ),
-          ),
-          TextButton(
-            onPressed: widget.center.retryPermission,
-            child: const Text('許可する'),
           ),
         ],
       ),
@@ -161,43 +292,108 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   }
 
   Widget _buildTile(BuildContext context, AppNotification n) {
-    final theme = Theme.of(context);
     final unread = !n.isRead;
-    return ListTile(
+    return InkWell(
       key: ValueKey('notification_${n.id}'),
-      leading: Icon(
-        switch (n.kind) {
-          NotificationKind.timetableAdded => Icons.event_available_outlined,
-          NotificationKind.chatMessage => Icons.chat_bubble_outline,
-          NotificationKind.timetableUpdated => Icons.edit_calendar_outlined,
-          NotificationKind.classPostCreated => Icons.campaign_outlined,
-          NotificationKind.classPostEdited => Icons.edit_note_outlined,
-          NotificationKind.classPostComment => Icons.comment_outlined,
-          NotificationKind.classReplyReply => Icons.reply_outlined,
-          NotificationKind.classReaction => Icons.add_reaction_outlined,
-        },
-        color: unread ? theme.colorScheme.primary : theme.colorScheme.outline,
-      ),
-      title: Text(
-        n.title,
-        style: TextStyle(fontWeight: unread ? FontWeight.bold : FontWeight.normal),
-      ),
-      subtitle: Text(
-        '${n.body}\n${_formatTime(n.createdAt)}',
-        maxLines: 4,
-        overflow: TextOverflow.ellipsis,
-      ),
-      isThreeLine: true,
-      trailing: unread
-          ? Icon(Icons.circle, size: 10, color: theme.colorScheme.primary)
-          : null,
       onTap: () => _open(n),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        child: Row(
+          children: [
+            Container(
+              width: 42,
+              height: 42,
+              decoration: BoxDecoration(
+                color: kAppSoft,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Icon(_iconFor(n.kind), color: kAppInk, size: 21),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    n.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontWeight: unread ? FontWeight.bold : FontWeight.w500,
+                      color: kAppInk,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    n.body,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 13, color: kAppGrey),
+                  ),
+                  const SizedBox(height: 5),
+                  Text(
+                    _formatTime(n.createdAt),
+                    style: const TextStyle(fontSize: 12, color: kAppGrey),
+                  ),
+                ],
+              ),
+            ),
+            if (unread) ...[
+              const SizedBox(width: 8),
+              Container(
+                width: 8,
+                height: 8,
+                decoration: const BoxDecoration(
+                  color: kAppInk,
+                  shape: BoxShape.circle,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
     );
   }
+
+  static IconData _iconFor(NotificationKind kind) => switch (kind) {
+    NotificationKind.timetableAdded => Icons.event_available_outlined,
+    NotificationKind.chatMessage => Icons.chat_bubble_outline,
+    NotificationKind.timetableUpdated => Icons.edit_calendar_outlined,
+    NotificationKind.classPostCreated => Icons.campaign_outlined,
+    NotificationKind.classPostEdited => Icons.edit_note_outlined,
+    NotificationKind.classPostComment => Icons.comment_outlined,
+    NotificationKind.classReplyReply => Icons.reply_outlined,
+    NotificationKind.classReaction => Icons.add_reaction_outlined,
+  };
 
   static String _formatTime(DateTime t) {
     final hh = t.hour.toString().padLeft(2, '0');
     final mm = t.minute.toString().padLeft(2, '0');
     return '${t.month}/${t.day} $hh:$mm';
+  }
+}
+
+class _CountBadge extends StatelessWidget {
+  const _CountBadge({required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+      decoration: BoxDecoration(
+        color: kAppSoft,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        label,
+        style: const TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+          color: kAppInk,
+        ),
+      ),
+    );
   }
 }
