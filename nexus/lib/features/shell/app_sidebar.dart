@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 
-/// サイドバーの背景に使う水色
-const Color kSidebarColor = Color(0xFFC1E4F5);
+import '../auth/mono_form_theme.dart';
 
-/// サイドバーで、今開いている項目の背景に使う、少し濃い水色
-const Color kSidebarSelectedColor = Color(0xFF93CBE6);
+/// サイドバーの背景（白）。申請画面などと同じモノトーン
+const Color kSidebarColor = Colors.white;
+
+/// サイドバーで、今開いている項目の背景に使う薄いグレー
+const Color kSidebarSelectedColor = kMonoSoft;
 
 /// この幅以上ならサイドバーを常時表示し、未満ならドロワー（または非表示）にする
 const double kSidebarWideBreakpoint = 700;
@@ -55,11 +57,12 @@ class AppSidebar extends StatelessWidget {
         position: PopupMenuPosition.over,
         offset: Offset(constraints.maxWidth + 4, 0),
         padding: EdgeInsets.zero,
-        elevation: 6,
+        elevation: 4,
         color: Colors.white,
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(10),
+          side: const BorderSide(color: kMonoLine),
         ),
         constraints: const BoxConstraints(minWidth: 180),
         onSelected: (action) => action.onTap(),
@@ -72,9 +75,12 @@ class AppSidebar extends StatelessWidget {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(action.icon, size: 20, color: Colors.black87),
+                  Icon(action.icon, size: 18, color: kMonoInk),
                   const SizedBox(width: 12),
-                  Text(action.label, style: const TextStyle(fontSize: 16)),
+                  Text(
+                    action.label,
+                    style: const TextStyle(fontSize: 14, color: kMonoInk),
+                  ),
                 ],
               ),
             ),
@@ -87,28 +93,37 @@ class AppSidebar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      color: kSidebarColor,
+      decoration: const BoxDecoration(
+        color: kSidebarColor,
+        border: Border(right: BorderSide(color: kMonoLine)),
+      ),
       child: SafeArea(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Expanded(
               child: SingleChildScrollView(
-                padding: const EdgeInsets.only(top: 32),
+                padding: const EdgeInsets.only(top: 20, bottom: 8),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: children,
                 ),
               ),
             ),
+            const Divider(height: 1, color: kMonoLine),
             _accountTile(
               context,
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(12, 8, 12, 16),
+                padding: const EdgeInsets.fromLTRB(16, 12, 12, 14),
                 child: Row(
                   children: [
-                    accountAvatar ?? const Icon(Icons.account_circle, size: 40),
-                    const SizedBox(width: 8),
+                    accountAvatar ??
+                        const Icon(
+                          Icons.account_circle,
+                          size: 36,
+                          color: kMonoGrey,
+                        ),
+                    const SizedBox(width: 10),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -118,7 +133,11 @@ class AppSidebar extends StatelessWidget {
                             accountName,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 18),
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                              color: kMonoInk,
+                            ),
                           ),
                           if (accountRole != null)
                             Text(
@@ -127,7 +146,7 @@ class AppSidebar extends StatelessWidget {
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
                                 fontSize: 12,
-                                color: Colors.black54,
+                                color: kMonoGrey,
                               ),
                             ),
                         ],
@@ -135,7 +154,11 @@ class AppSidebar extends StatelessWidget {
                     ),
                     // メニューが横に開くことを示す
                     if (accountMenu.isNotEmpty)
-                      const Icon(Icons.chevron_right, color: Colors.black54),
+                      const Icon(
+                        Icons.chevron_right,
+                        size: 20,
+                        color: kMonoGrey,
+                      ),
                   ],
                 ),
               ),
@@ -189,50 +212,59 @@ class SidebarItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // 今開いている項目は、サイドバーの幅いっぱいに少し濃い背景を敷いて示す
-    return SizedBox(
-      width: double.infinity,
+    // 今開いている項目は、薄いグレーの角丸の背景と太めの文字で示す
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 1),
       child: Material(
         color: selected ? kSidebarSelectedColor : Colors.transparent,
+        borderRadius: BorderRadius.circular(8),
+        clipBehavior: Clip.antiAlias,
         child: InkWell(
-      onTap: onTap,
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(
-          compact ? 68 : 52,
-          compact ? 8 : 12,
-          16,
-          compact ? 8 : 12,
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Flexible(
-              child: Text(
-                label,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: compact ? 17 : 20,
-                  fontWeight: selected ? FontWeight.w600 : null,
-                ),
-              ),
+          onTap: onTap,
+          hoverColor: kMonoSoft,
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(
+              compact ? 28 : 12,
+              compact ? 8 : 10,
+              12,
+              compact ? 8 : 10,
             ),
-            if (badge > 0) ...[
-              const SizedBox(width: 12),
-              Container(
-                width: 26,
-                height: 26,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: Colors.white,
-                  border: Border.all(color: Colors.black),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    label,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                      color: selected || !compact ? kMonoInk : const Color(0xFF3A3A3A),
+                    ),
+                  ),
                 ),
-                child: Text('$badge', style: const TextStyle(fontSize: 12)),
-              ),
-            ],
-          ],
-        ),
-      ),
+                if (badge > 0) ...[
+                  const SizedBox(width: 8),
+                  Container(
+                    constraints: const BoxConstraints(minWidth: 20),
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: kMonoInk,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      '$badge',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
         ),
       ),
     );
@@ -292,27 +324,35 @@ class _SidebarAccordionState extends State<SidebarAccordion> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        InkWell(
-          key: widget.headerKey,
-          onTap: _toggle,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(52, 12, 16, 12),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Flexible(
-                  child: Text(
-                    widget.label,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 20),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 1),
+          child: InkWell(
+            key: widget.headerKey,
+            onTap: _toggle,
+            borderRadius: BorderRadius.circular(8),
+            hoverColor: kMonoSoft,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      widget.label,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w500,
+                        color: kMonoInk,
+                      ),
+                    ),
                   ),
-                ),
-                const SizedBox(width: 8),
-                Icon(
-                  _expanded ? Icons.expand_less : Icons.expand_more,
-                  size: 24,
-                ),
-              ],
+                  Icon(
+                    _expanded ? Icons.expand_less : Icons.expand_more,
+                    size: 20,
+                    color: kMonoGrey,
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -339,12 +379,12 @@ class SidebarDots extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.only(left: 56),
+      padding: const EdgeInsets.only(left: 28),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           for (var i = 0; i < 4; i++)
-            const Text('•', style: TextStyle(fontSize: 16)),
+            const Text('•', style: TextStyle(fontSize: 14, color: kMonoGrey)),
         ],
       ),
     );
