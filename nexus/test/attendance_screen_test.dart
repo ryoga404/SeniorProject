@@ -10,6 +10,7 @@ import 'package:nexus/features/school_class/course.dart';
 import 'package:nexus/features/school_class/school_class.dart';
 import 'package:nexus/features/subject/subject.dart';
 import 'package:nexus/features/subject/subject_repository.dart';
+import 'package:nexus/features/settings/academic_config.dart';
 import 'package:nexus/features/timetable/timetable_entry.dart';
 import 'package:nexus/features/timetable/timetable_repository.dart';
 
@@ -40,6 +41,7 @@ const _subject = Subject(
 Future<InMemoryAcademicRecordsRepository> _pumpAttendanceScreen(
   WidgetTester tester, {
   required bool addTeacherToClass,
+  List<Subject> subjectSeed = const [_subject],
 }) async {
   final schoolClass = SchoolClass(
     id: 'IS1A',
@@ -53,7 +55,7 @@ Future<InMemoryAcademicRecordsRepository> _pumpAttendanceScreen(
     courses: [_course],
     classes: [schoolClass],
   );
-  final subjects = InMemorySubjectRepository(seed: [_subject]);
+  final subjects = InMemorySubjectRepository(seed: subjectSeed);
   final classRooms = InMemoryClassRoomRepository(classRepository: classes);
   await classRooms.addMember(
     classId: schoolClass.id,
@@ -74,14 +76,15 @@ Future<InMemoryAcademicRecordsRepository> _pumpAttendanceScreen(
     classRepository: classes,
     subjectRepository: subjects,
     seed: [
-      TimetableEntry(
-        classId: schoolClass.id,
-        date: date,
-        period: 1,
-        subjectId: _subject.id,
-        subjectName: _subject.name,
-        teacher: _teacher.displayName,
-      ),
+      for (var index = 0; index < subjectSeed.length; index++)
+        TimetableEntry(
+          classId: schoolClass.id,
+          date: date,
+          period: index + 1,
+          subjectId: subjectSeed[index].id,
+          subjectName: subjectSeed[index].name,
+          teacher: _teacher.displayName,
+        ),
     ],
   );
   final records = InMemoryAcademicRecordsRepository();
@@ -102,6 +105,14 @@ Future<InMemoryAcademicRecordsRepository> _pumpAttendanceScreen(
 }
 
 void main() {
+  setUp(() {
+    AcademicSettings.shared = AcademicSettings();
+  });
+
+  tearDown(() {
+    AcademicSettings.shared = AcademicSettings();
+  });
+
   testWidgets('時間割科目を表示し、クラス作成教員はHR・担当科目の一括出席を使える', (tester) async {
     final records = await _pumpAttendanceScreen(
       tester,
@@ -151,5 +162,66 @@ void main() {
     expect(attendance, hasLength(1));
     expect(attendance.single.subjectId, 'HR');
     expect(attendance.single.period, 0);
+  });
+
+  testWidgets('成績入力は選択中の学期の科目だけを表示し、3学期制にも対応する', (tester) async {
+    AcademicSettings.shared = AcademicSettings(
+      config: const AcademicConfig(
+        terms: [
+          AcademicTerm(id: 'term1', label: '1学期'),
+          AcademicTerm(id: 'term2', label: '2学期'),
+          AcademicTerm(id: 'term3', label: '3学期'),
+        ],
+      ),
+    );
+    final subjects = [
+      _subject,
+      Subject(
+        id: 'ENG',
+        name: '英語',
+        term: Term.fromKey('term2'),
+        grade: 1,
+        department: '情報システム科',
+        teacherNumbers: [_teacher.number!],
+      ),
+      Subject(
+        id: 'CHEM',
+        name: '化学',
+        term: Term.fromKey('term3'),
+        grade: 1,
+        department: '情報システム科',
+        teacherNumbers: [_teacher.number!],
+      ),
+    ];
+    await _pumpAttendanceScreen(
+      tester,
+      addTeacherToClass: false,
+      subjectSeed: subjects,
+    );
+    await tester.tap(find.text('成績入力'));
+    await tester.pumpAndSettle();
+
+    DropdownButton<String> gradeSubjectDropdown() =>
+        tester.widget(find.byKey(const ValueKey('grade_subject_dropdown')));
+    final termDropdownFinder = find.byKey(
+      const ValueKey('grade_term_dropdown'),
+    );
+    expect(gradeSubjectDropdown().items!.map((item) => item.value), ['MATH']);
+
+    await tester.tap(termDropdownFinder);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('3学期').last);
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<DropdownButton<String>>(termDropdownFinder).value,
+      'term3',
+    );
+    expect(gradeSubjectDropdown().items!.map((item) => item.value), ['CHEM']);
+
+    await tester.tap(termDropdownFinder);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('2学期').last);
+    await tester.pumpAndSettle();
+    expect(gradeSubjectDropdown().items!.map((item) => item.value), ['ENG']);
   });
 }

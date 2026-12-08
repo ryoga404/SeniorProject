@@ -124,6 +124,9 @@ class _AttendanceManagementScreenState
   /// 出席簿のPDFを作成・保存中（二重操作を防ぐ）
   bool _exporting = false;
 
+  String get _activeGradeTerm =>
+      kGradeTerms.contains(_term) ? _term : kGradeTerms.first;
+
   @override
   void initState() {
     super.initState();
@@ -206,6 +209,19 @@ class _AttendanceManagementScreenState
                 s.department == kCommonDepartment))
           s,
     ];
+  }
+
+  List<Subject> get _gradeSubjects => [
+    for (final subject in _classSubjects)
+      if (sameGradeTerm(subject.term.name, _activeGradeTerm)) subject,
+  ];
+
+  String? get _gradeSubjectId {
+    final id = _subjectId;
+    if (id == null || !_gradeSubjects.any((subject) => subject.id == id)) {
+      return null;
+    }
+    return id;
   }
 
   /// クラスを変えたとき、選んでいた科目がそのクラスの科目に無ければ選択を外す（HR はそのまま）
@@ -425,13 +441,13 @@ class _AttendanceManagementScreenState
 
   GradeRecord? _grade(String studentId) {
     final selected = _class;
-    final subjectId = _subjectId;
-    if (selected == null || subjectId == null || subjectId == 'HR') return null;
+    final subjectId = _gradeSubjectId;
+    if (selected == null || subjectId == null) return null;
     for (final grade in _grades) {
       if (grade.classId == selected.id &&
           grade.studentId == studentId &&
           grade.subjectId == subjectId &&
-          sameGradeTerm(grade.term, _term)) {
+          sameGradeTerm(grade.term, _activeGradeTerm)) {
         return grade;
       }
     }
@@ -441,8 +457,8 @@ class _AttendanceManagementScreenState
   /// 点数（0〜100）を入力して成績を保存する
   Future<void> _editGrade(ClassMember student) async {
     final selected = _class;
-    final subjectId = _subjectId;
-    if (selected == null || subjectId == null || subjectId == 'HR') return;
+    final subjectId = _gradeSubjectId;
+    if (selected == null || subjectId == null) return;
     if (_isBlocked(student.userId)) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -462,7 +478,9 @@ class _AttendanceManagementScreenState
         String? error;
         return StatefulBuilder(
           builder: (context, setDialogState) => AlertDialog(
-            title: Text('${student.displayName} の成績（${gradeTermLabel(_term)}）'),
+            title: Text(
+              '${student.displayName} の成績（${gradeTermLabel(_activeGradeTerm)}）',
+            ),
             content: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -503,7 +521,7 @@ class _AttendanceManagementScreenState
                       classId: selected.id,
                       studentId: student.userId,
                       subjectId: subjectId,
-                      term: _term,
+                      term: _activeGradeTerm,
                       score: score,
                       recordedBy: widget.user.id,
                       note: noteController.text.trim(),
@@ -737,28 +755,11 @@ class _AttendanceManagementScreenState
   }
 
   Widget _gradeEntry() {
-    final subjectId = _subjectId;
-    final ready = _class != null && subjectId != null && subjectId != 'HR';
+    final subjectId = _gradeSubjectId;
+    final ready = _class != null && subjectId != null;
     return Column(
       children: [
-        _controls(),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          child: Align(
-            alignment: Alignment.centerLeft,
-            child: SegmentedButton<String>(
-              segments: [
-                for (final term in kGradeTerms)
-                  ButtonSegment<String>(
-                      value: term, label: Text(gradeTermLabel(term))),
-              ],
-              selected: {_term},
-              onSelectionChanged: (selection) =>
-                  setState(() => _term = selection.first),
-            ),
-          ),
-        ),
-        const SizedBox(height: 8),
+        _gradeControls(),
         if (!ready)
           const Expanded(
             child: Center(child: Text('クラスと科目を選択してください（HRは成績の対象外です）')),
@@ -814,6 +815,64 @@ class _AttendanceManagementScreenState
       ],
     );
   }
+
+  Widget _gradeControls() => Padding(
+    padding: const EdgeInsets.all(12),
+    child: Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        DropdownButton<SchoolClass>(
+          value: _class,
+          hint: const Text('クラス'),
+          items: [
+            for (final item in _classes)
+              DropdownMenuItem(value: item, child: Text(item.name)),
+          ],
+          onChanged: (value) async {
+            setState(() => _class = value);
+            _keepSubjectIfAvailable();
+            await _loadStudents();
+          },
+        ),
+        DropdownButton<String>(
+          key: const ValueKey('grade_subject_dropdown'),
+          value: _gradeSubjectId,
+          hint: const Text('科目'),
+          items: [
+            for (final subject in _gradeSubjects)
+              DropdownMenuItem(
+                value: subject.id,
+                child: Text('${subject.name}（${subject.id}）'),
+              ),
+          ],
+          onChanged: (value) => setState(() => _subjectId = value),
+        ),
+        DropdownButton<String>(
+          key: const ValueKey('grade_term_dropdown'),
+          value: _activeGradeTerm,
+          items: [
+            for (final term in kGradeTerms)
+              DropdownMenuItem(value: term, child: Text(gradeTermLabel(term))),
+          ],
+          onChanged: (value) {
+            if (value == null) return;
+            setState(() {
+              _term = value;
+              if (!_classSubjects.any(
+                (subject) =>
+                    subject.id == _subjectId &&
+                    sameGradeTerm(subject.term.name, value),
+              )) {
+                _subjectId = null;
+              }
+            });
+          },
+        ),
+      ],
+    ),
+  );
 
   /// 選択中のクラス・科目の出席簿をPDFにして保存する。
   /// 所属学生が縦、開講日が横、いちばん右に各合計を出す
