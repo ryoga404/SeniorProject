@@ -691,6 +691,7 @@ class _TimetableScreenState extends State<TimetableScreen>
                 left: BorderSide(color: _kLine, width: 1),
               ),
             ),
+            position: DecorationPosition.foreground,
             child: Column(
               children: [
                 SizedBox(

@@ -25,10 +25,20 @@ class ClassroomStatusScreen extends StatefulWidget {
 
 class _ClassroomStatusScreenState extends State<ClassroomStatusScreen> {
   static const _weekRange = 520;
-  static const _firstHour = 8;
-  static const _lastHour = 20;
+  static const _defaultFirstHour = 8;
+  static const _lastHour = 24;
+  static const _timeColumnWidth = 56.0;
+  static const _dayColumnWidth = 112.0;
+  static const _headerHeight = 44.0;
+  static const _hourRowHeight = 56.0;
+  static const _timeLabelHeight = 20.0;
+  static const _gridWidth = _timeColumnWidth + 7 * _dayColumnWidth;
   final PageController _weekController = PageController(
     initialPage: _weekRange,
+  );
+  final ScrollController _hourScrollController = ScrollController(
+    initialScrollOffset:
+        _defaultFirstHour * _hourRowHeight - _timeLabelHeight / 2,
   );
   List<ApplicationClassroom> _classrooms = const [];
   List<StudentApplication> _approved = const [];
@@ -48,6 +58,7 @@ class _ClassroomStatusScreenState extends State<ClassroomStatusScreen> {
   @override
   void dispose() {
     _weekController.dispose();
+    _hourScrollController.dispose();
     super.dispose();
   }
 
@@ -66,6 +77,16 @@ class _ClassroomStatusScreenState extends State<ClassroomStatusScreen> {
       _selectedClassroomId ??= classrooms.isEmpty ? null : classrooms.first.id;
       _loading = false;
     });
+  }
+
+  Future<void> _reloadAndShowCurrentTime() async {
+    await _load();
+    if (!mounted || !_hourScrollController.hasClients) return;
+    await _hourScrollController.animateTo(
+      DateTime.now().hour * _hourRowHeight - _timeLabelHeight / 2,
+      duration: const Duration(milliseconds: 300),
+      curve: Curves.easeInOut,
+    );
   }
 
   Future<void> _addClassroom() async {
@@ -142,25 +163,6 @@ class _ClassroomStatusScreenState extends State<ClassroomStatusScreen> {
             .showSnackBar(SnackBar(content: Text(error.message)));
       }
     }
-  }
-
-  StudentApplication? _applicationAt(DateTime date, int hour) {
-    final classroomId = _selectedClassroomId;
-    if (classroomId == null) return null;
-    for (final application in _approved) {
-      final payload = application.payload;
-      final start = _startMinute(payload);
-      final end = _endMinute(payload);
-      if (payload['classroomId'] == classroomId &&
-          payload['usageDate'] == _dateKey(date) &&
-          start != null &&
-          end != null &&
-          hour * 60 < end &&
-          (hour + 1) * 60 > start) {
-        return application;
-      }
-    }
-    return null;
   }
 
   @override
@@ -243,7 +245,7 @@ class _ClassroomStatusScreenState extends State<ClassroomStatusScreen> {
               IconButton(
                 key: const ValueKey('classroom_status_reload'),
                 tooltip: '再読み込み',
-                onPressed: _load,
+                onPressed: _reloadAndShowCurrentTime,
                 icon: const Icon(Icons.refresh),
               ),
             ],
@@ -282,63 +284,173 @@ class _ClassroomStatusScreenState extends State<ClassroomStatusScreen> {
   }
 
   Widget _buildWeekGrid() {
-    return SingleChildScrollView(
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Table(
-          defaultColumnWidth: const FixedColumnWidth(112),
-          border: TableBorder.all(color: kAppLine),
-          children: [
-            TableRow(
-              decoration: const BoxDecoration(color: kAppSoft),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        return SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: SizedBox(
+            width: _gridWidth,
+            height: constraints.maxHeight,
+            child: Column(
               children: [
-                const SizedBox(
-                  width: 56,
-                  height: 44,
-                  child: Center(child: Text('時間')),
-                ),
-                for (var day = 0; day < 7; day++)
-                  SizedBox(
-                    height: 44,
-                    child: Center(
-                      child: Text(
-                        _dayLabel(_weekStart.add(Duration(days: day))),
+                _buildGridHeader(),
+                Expanded(
+                  child: SingleChildScrollView(
+                    key: const ValueKey('classroom_hour_scroll'),
+                    controller: _hourScrollController,
+                    child: SizedBox(
+                      width: _gridWidth,
+                      height: _lastHour * _hourRowHeight,
+                      child: Stack(
+                        children: [
+                          _buildHourRows(),
+                          ..._buildTimeLabels(),
+                          ..._buildReservationCells(),
+                        ],
                       ),
                     ),
                   ),
+                ),
               ],
             ),
-            for (var hour = _firstHour; hour < _lastHour; hour++)
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildGridHeader() {
+    return Table(
+      defaultColumnWidth: const FixedColumnWidth(_dayColumnWidth),
+      columnWidths: const {0: FixedColumnWidth(_timeColumnWidth)},
+      border: const TableBorder(
+        top: BorderSide(color: kAppLine),
+        left: BorderSide(color: kAppLine),
+        right: BorderSide(color: kAppLine),
+        bottom: BorderSide(color: kAppLine),
+        verticalInside: BorderSide(color: kAppLine),
+      ),
+      children: [
+        TableRow(
+          decoration: const BoxDecoration(color: kAppSoft),
+          children: [
+            const SizedBox(
+              height: _headerHeight,
+              child: Center(child: Text('時間')),
+            ),
+            for (var day = 0; day < 7; day++)
+              SizedBox(
+                height: _headerHeight,
+                child: Center(
+                  child: Text(_dayLabel(_weekStart.add(Duration(days: day)))),
+                ),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildHourRows() {
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        Table(
+          defaultColumnWidth: const FixedColumnWidth(_dayColumnWidth),
+          columnWidths: const {0: FixedColumnWidth(_timeColumnWidth)},
+          border: const TableBorder(
+            left: BorderSide(color: kAppLine),
+            right: BorderSide(color: kAppLine),
+            bottom: BorderSide(color: kAppLine),
+            verticalInside: BorderSide(color: kAppLine),
+          ),
+          children: [
+            for (var hour = 0; hour < _lastHour; hour++)
               TableRow(
                 children: [
-                  SizedBox(height: 56, child: Center(child: Text('$hour:00'))),
+                  const SizedBox(height: _hourRowHeight),
                   for (var day = 0; day < 7; day++)
-                    _buildCell(_weekStart.add(Duration(days: day)), hour),
+                    const SizedBox(height: _hourRowHeight),
                 ],
               ),
           ],
         ),
-      ),
+        for (var hour = 0; hour < _lastHour; hour++)
+          Positioned(
+            top: hour * _hourRowHeight,
+            left: _timeColumnWidth,
+            right: 0,
+            height: 1,
+            child: const ColoredBox(color: kAppLine),
+          ),
+      ],
     );
   }
 
-  Widget _buildCell(DateTime date, int hour) {
-    final application = _applicationAt(date, hour);
-    if (application == null) return const SizedBox(height: 56);
-    return Container(
-      height: 56,
-      margin: const EdgeInsets.all(2),
-      padding: const EdgeInsets.all(6),
-      decoration: BoxDecoration(
-        color: kAppInk,
-        borderRadius: BorderRadius.circular(8),
+  List<Widget> _buildTimeLabels() => [
+    for (var hour = 1; hour < _lastHour; hour++)
+      Positioned(
+        top: hour * _hourRowHeight - _timeLabelHeight / 2,
+        left: 0,
+        width: _timeColumnWidth,
+        height: _timeLabelHeight,
+        child: Center(child: Text('$hour:00')),
       ),
-      child: Text(
-        application.payload['applicantName'] ?? '使用中',
-        overflow: TextOverflow.ellipsis,
-        style: const TextStyle(fontSize: 12, color: Colors.white),
-      ),
-    );
+  ];
+
+  List<Widget> _buildReservationCells() {
+    final classroomId = _selectedClassroomId;
+    if (classroomId == null) return const [];
+
+    final cells = <Widget>[];
+    for (var day = 0; day < 7; day++) {
+      final date = _weekStart.add(Duration(days: day));
+      final dateKey = _dateKey(date);
+      for (final application in _approved) {
+        final payload = application.payload;
+        if (payload['classroomId'] != classroomId ||
+            payload['usageDate'] != dateKey) {
+          continue;
+        }
+        final start = _startMinute(payload);
+        final end = _endMinute(payload);
+        if (start == null || end == null || end <= start) continue;
+
+        final firstHour = start ~/ 60;
+        final lastHour = (end + 59) ~/ 60;
+        final clippedStart = firstHour < 0 ? 0 : firstHour;
+        final clippedEnd = lastHour > _lastHour ? _lastHour : lastHour;
+        if (clippedStart >= clippedEnd) continue;
+
+        cells.add(
+          Positioned(
+            left: _timeColumnWidth + day * _dayColumnWidth,
+            top: clippedStart * _hourRowHeight,
+            width: _dayColumnWidth,
+            height: (clippedEnd - clippedStart) * _hourRowHeight,
+            child: Container(
+              key: ValueKey('classroom_reservation_${application.id}'),
+              margin: const EdgeInsets.all(2),
+              padding: const EdgeInsets.all(6),
+              decoration: BoxDecoration(
+                color: kAppInk,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Center(
+                child: Text(
+                  payload['applicantName'] ?? '使用中',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 12, color: Colors.white),
+                ),
+              ),
+            ),
+          ),
+        );
+      }
+    }
+    return cells;
   }
 
   DateTime _monday(DateTime date) =>
