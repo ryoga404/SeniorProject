@@ -10,6 +10,7 @@ import '../school_class/course.dart' show kMixedCourseId;
 import '../school_class/school_class.dart';
 import '../subject/subject.dart';
 import '../subject/subject_repository.dart';
+import '../timetable/timetable_entry.dart';
 import '../timetable/timetable_repository.dart';
 import 'attendance_pdf.dart';
 import 'attendance_rules.dart';
@@ -21,6 +22,35 @@ import 'records_repository.dart';
 
 /// 出席を「未登録」に戻す選択肢を示す目印
 const Object _kClearAttendance = Object();
+
+class _AttendanceColumn {
+  const _AttendanceColumn._({
+    required this.period,
+    required this.subjectId,
+    required this.subjectName,
+    this.entry,
+  });
+
+  const _AttendanceColumn.hr()
+    : this._(period: 0, subjectId: 'HR', subjectName: 'HR');
+
+  const _AttendanceColumn.lesson({
+    required int period,
+    required String subjectId,
+    required String subjectName,
+    required TimetableEntry entry,
+  }) : this._(
+         period: period,
+         subjectId: subjectId,
+         subjectName: subjectName,
+         entry: entry,
+       );
+
+  final int period;
+  final String subjectId;
+  final String subjectName;
+  final TimetableEntry? entry;
+}
 
 class AttendanceManagementScreen extends StatefulWidget {
   const AttendanceManagementScreen({
@@ -83,7 +113,9 @@ class _AttendanceManagementScreenState
   /// 学科ID→学科名（クラスの学科の科目を絞り込むため）
   Map<String, String> _courseNames = const {};
   List<ClassMember> _students = const [];
+  List<ClassMember> _classMembers = const [];
   List<AttendanceRecord> _records = const [];
+  List<TimetableEntry> _timetableEntries = const [];
   SchoolClass? _class;
   String? _subjectId;
   DateTime _date = DateTime.now();
@@ -91,8 +123,6 @@ class _AttendanceManagementScreenState
 
   /// 出席簿のPDFを作成・保存中（二重操作を防ぐ）
   bool _exporting = false;
-
-  static const _periods = ['HR', '1', '2', '3', '4', '5'];
 
   @override
   void initState() {
@@ -115,15 +145,15 @@ class _AttendanceManagementScreenState
     final allSubjects = await widget.subjects.search(const SubjectQuery());
     final timetableEntries = await widget.timetable.findAll();
     final assignedSubjectIds = timetableEntries
-      .where((entry) => entry.teacher.contains(widget.user.displayName))
-      .map((entry) => entry.subjectId)
-      .toSet();
+        .where((entry) => entry.teacher.contains(widget.user.displayName))
+        .map((entry) => entry.subjectId)
+        .toSet();
     final subjects = assignedSubjectIds.isEmpty
-      ? allSubjects
-      : [
-        for (final subject in allSubjects)
-          if (assignedSubjectIds.contains(subject.id)) subject,
-        ];
+        ? allSubjects
+        : [
+            for (final subject in allSubjects)
+              if (assignedSubjectIds.contains(subject.id)) subject,
+          ];
     final records = await widget.records.attendance(
       userId: widget.user.id,
       role: widget.user.role,
@@ -150,6 +180,7 @@ class _AttendanceManagementScreenState
       _allSubjectsById = {for (final s in allSubjects) s.id: s};
       _courseNames = courseNames;
       _records = records;
+      _timetableEntries = timetableEntries;
       _grades = grades;
       _class = selected;
       _loading = false;
@@ -187,10 +218,19 @@ class _AttendanceManagementScreenState
 
   Future<void> _loadStudents() async {
     final selected = _class;
-    if (selected == null) return;
+    if (selected == null) {
+      if (mounted) {
+        setState(() {
+          _classMembers = const [];
+          _students = const [];
+        });
+      }
+      return;
+    }
     final students = await widget.classRooms.members(selected.id);
-    if (!mounted) return;
+    if (!mounted || selected.id != _class?.id) return;
     setState(() {
+      _classMembers = students;
       _students = [
         for (final member in students)
           if (member.role == UserRole.student) member,
@@ -225,25 +265,68 @@ class _AttendanceManagementScreenState
   bool _isBlocked(String studentId) =>
       isEvaluationBlocked(_subject, _tally(studentId));
 
-  AttendanceRecord? _record(String studentId, String period) {
+  AttendanceRecord? _record(String studentId, _AttendanceColumn column) {
     final selected = _class;
-    if (selected == null || _subjectId == null) return null;
-    final periodNumber = period == 'HR' ? 0 : int.parse(period);
+    if (selected == null) return null;
     for (final record in _records) {
       if (record.classId == selected.id &&
           record.studentId == studentId &&
           dateKey(record.date) == dateKey(_date) &&
-          record.subjectId == _subjectId &&
-          record.period == periodNumber) {
+          record.subjectId == column.subjectId &&
+          record.period == column.period) {
         return record;
       }
     }
     return null;
   }
 
-  Future<void> _chooseStatus(String studentId, String period) async {
-    if (_subjectId == null) return;
-    final registered = _record(studentId, period) != null;
+  bool _canRecordAttendance(_AttendanceColumn column) {
+    if (!widget.user.role.isTeacher) return false;
+    if (column.period == 0) {
+      return column.subjectId == 'HR' &&
+          _classMembers.any(
+            (member) =>
+                member.classId == _class?.id &&
+                member.userId == widget.user.id &&
+                member.role.isTeacher,
+          );
+    }
+    final entry = column.entry;
+    final teacherNumber = widget.user.number;
+    if (entry == null || teacherNumber == null) return false;
+    return _allSubjectsById[entry.subjectId]?.teacherNumbers.contains(
+          teacherNumber,
+        ) ??
+        false;
+  }
+
+  List<_AttendanceColumn> get _registrationColumns {
+    final selected = _class;
+    if (selected == null) return const [];
+    final entries =
+        _timetableEntries
+            .where(
+              (entry) =>
+                  entry.classId == selected.id &&
+                  dateKey(entry.date) == dateKey(_date),
+            )
+            .toList()
+          ..sort((a, b) => a.period.compareTo(b.period));
+    return [
+      const _AttendanceColumn.hr(),
+      for (final entry in entries)
+        _AttendanceColumn.lesson(
+          period: entry.period,
+          subjectId: entry.subjectId,
+          subjectName: entry.subjectName,
+          entry: entry,
+        ),
+    ];
+  }
+
+  Future<void> _chooseStatus(String studentId, _AttendanceColumn column) async {
+    if (!_canRecordAttendance(column)) return;
+    final registered = _record(studentId, column) != null;
     final choice = await showModalBottomSheet<Object>(
       context: context,
       builder: (context) => SafeArea(
@@ -266,63 +349,70 @@ class _AttendanceManagementScreenState
         ),
       ),
     );
-    if (choice == null || _class == null) return;
-    final periodNumber = period == 'HR' ? 0 : int.parse(period);
-    if (choice == _kClearAttendance) {
-      await widget.records.deleteAttendance(
-        classId: _class!.id,
-        studentId: studentId,
-        date: _date,
-        subjectId: _subjectId!,
-        period: periodNumber,
-        actorRole: widget.user.role,
-      );
+    final selected = _class;
+    if (choice == null || selected == null) return;
+    try {
+      if (choice == _kClearAttendance) {
+        await widget.records.deleteAttendance(
+          classId: selected.id,
+          studentId: studentId,
+          date: _date,
+          subjectId: column.subjectId,
+          period: column.period,
+          actorRole: widget.user.role,
+        );
+      } else {
+        final status = choice as AttendanceStatus;
+        await widget.records.saveAttendance(
+          record: AttendanceRecord(
+            id: 0,
+            classId: selected.id,
+            studentId: studentId,
+            date: _date,
+            subjectId: column.subjectId,
+            period: column.period,
+            status: status,
+            recordedBy: widget.user.id,
+          ),
+          actorId: widget.user.id,
+          actorRole: widget.user.role,
+        );
+      }
       await _load();
-      return;
+    } on RecordsPermissionException {
+      _snack('この出席を登録・変更する権限がありません');
     }
-    final status = choice as AttendanceStatus;
-    await widget.records.saveAttendance(
-      record: AttendanceRecord(
-        id: 0,
-        classId: _class!.id,
-        studentId: studentId,
-        date: _date,
-        subjectId: _subjectId!,
-        period: periodNumber,
-        status: status,
-        recordedBy: widget.user.id,
-      ),
-      actorId: widget.user.id,
-      actorRole: widget.user.role,
-    );
-    await _load();
   }
 
-  /// 選択中のクラス・科目・日付で、指定した時限の「未登録」の学生をまとめて「出席」にする。
+  /// 選択中のクラス・日付で、指定した時間割の「未登録」の学生をまとめて「出席」にする。
   /// 登録済み（欠席など）の学生は上書きしない。
-  Future<void> _markAllPresent(String period) async {
+  Future<void> _markAllPresent(_AttendanceColumn column) async {
     final selected = _class;
-    final subjectId = _subjectId;
-    if (selected == null || subjectId == null) return;
-    final periodNumber = period == 'HR' ? 0 : int.parse(period);
+    if (selected == null || !_canRecordAttendance(column)) return;
     var count = 0;
-    for (final student in _students) {
-      if (_record(student.userId, period) != null) continue;
-      await widget.records.saveAttendance(
-        record: AttendanceRecord(
-          id: 0,
-          classId: selected.id,
-          studentId: student.userId,
-          date: _date,
-          subjectId: subjectId,
-          period: periodNumber,
-          status: AttendanceStatus.present,
-          recordedBy: widget.user.id,
-        ),
-        actorId: widget.user.id,
-        actorRole: widget.user.role,
-      );
-      count++;
+    try {
+      for (final student in _students) {
+        if (_record(student.userId, column) != null) continue;
+        await widget.records.saveAttendance(
+          record: AttendanceRecord(
+            id: 0,
+            classId: selected.id,
+            studentId: student.userId,
+            date: _date,
+            subjectId: column.subjectId,
+            period: column.period,
+            status: AttendanceStatus.present,
+            recordedBy: widget.user.id,
+          ),
+          actorId: widget.user.id,
+          actorRole: widget.user.role,
+        );
+        count++;
+      }
+    } on RecordsPermissionException {
+      _snack('この出席を登録する権限がありません');
+      await _load();
+      return;
     }
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
@@ -470,68 +560,115 @@ class _AttendanceManagementScreenState
   }
 
   Widget _controls() => Padding(
-        padding: const EdgeInsets.all(12),
-        child: Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            DropdownButton<SchoolClass>(
-              value: _class,
-              hint: const Text('クラス'),
-              items: [
-                for (final item in _classes)
-                  DropdownMenuItem(value: item, child: Text(item.name)),
-              ],
-              onChanged: (value) async {
-                setState(() => _class = value);
-                _keepSubjectIfAvailable();
-                await _loadStudents();
-              },
-            ),
-            DropdownButton<String>(
-              value: _subjectId,
-              hint: const Text('HR／科目'),
-              items: [
-                const DropdownMenuItem(value: 'HR', child: Text('HR')),
-                for (final item in _classSubjects)
-                  DropdownMenuItem(
-                    value: item.id,
-                    child: Text('${item.name}（${item.id}）'),
-                  ),
-              ],
-              onChanged: (value) => setState(() => _subjectId = value),
-            ),
-            OutlinedButton.icon(
-              onPressed: _pickDate,
-              icon: const Icon(Icons.calendar_today_outlined),
-              label: Text(dateKey(_date)),
-            ),
+    padding: const EdgeInsets.all(12),
+    child: Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        DropdownButton<SchoolClass>(
+          value: _class,
+          hint: const Text('クラス'),
+          items: [
+            for (final item in _classes)
+              DropdownMenuItem(value: item, child: Text(item.name)),
           ],
+          onChanged: (value) async {
+            setState(() => _class = value);
+            _keepSubjectIfAvailable();
+            await _loadStudents();
+          },
         ),
-      );
+        DropdownButton<String>(
+          value: _subjectId,
+          hint: const Text('HR／科目'),
+          items: [
+            const DropdownMenuItem(value: 'HR', child: Text('HR')),
+            for (final item in _classSubjects)
+              DropdownMenuItem(
+                value: item.id,
+                child: Text('${item.name}（${item.id}）'),
+              ),
+          ],
+          onChanged: (value) => setState(() => _subjectId = value),
+        ),
+        OutlinedButton.icon(
+          onPressed: _pickDate,
+          icon: const Icon(Icons.calendar_today_outlined),
+          label: Text(dateKey(_date)),
+        ),
+      ],
+    ),
+  );
+
+  Widget _registrationControls() => Padding(
+    padding: const EdgeInsets.all(12),
+    child: Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        DropdownButton<SchoolClass>(
+          value: _class,
+          hint: const Text('クラス'),
+          items: [
+            for (final item in _classes)
+              DropdownMenuItem(value: item, child: Text(item.name)),
+          ],
+          onChanged: (value) async {
+            setState(() => _class = value);
+            _keepSubjectIfAvailable();
+            await _loadStudents();
+          },
+        ),
+        OutlinedButton.icon(
+          onPressed: _pickDate,
+          icon: const Icon(Icons.calendar_today_outlined),
+          label: Text(dateKey(_date)),
+        ),
+      ],
+    ),
+  );
 
   Widget _registration() {
+    final columns = _registrationColumns;
     return Column(
       children: [
-        _controls(),
-        if (_subjectId == null)
-          const Expanded(child: Center(child: Text('クラスと科目またはHRを選択してください')))
+        _registrationControls(),
+        if (_class == null)
+          const Expanded(child: Center(child: Text('クラスを選択してください')))
+        else if (_students.isEmpty)
+          const Expanded(child: Center(child: Text('所属学生がいません')))
         else
           Expanded(
             child: SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               child: DataTable(
+                headingRowHeight: 96,
                 columns: [
                   const DataColumn(label: Text('学生')),
-                  // 見出しを押すと、その時限の未登録の学生をまとめて「出席」にする
-                  for (final period in _periods)
+                  for (final column in columns)
                     DataColumn(
-                      label: Tooltip(
-                        message: '未登録の学生をまとめて出席にする',
-                        child: TextButton(
-                          onPressed: () => _markAllPresent(period),
-                          child: Text('$period 一括出席'),
+                      label: SizedBox(
+                        width: 132,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              column.period == 0
+                                  ? 'HR'
+                                  : '${column.period}限\n${column.subjectName}',
+                              textAlign: TextAlign.center,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            TextButton(
+                              onPressed: _canRecordAttendance(column)
+                                  ? () => _markAllPresent(column)
+                                  : null,
+                              child: const Text('一括出席'),
+                            ),
+                          ],
                         ),
                       ),
                     ),
@@ -541,17 +678,19 @@ class _AttendanceManagementScreenState
                     DataRow(
                       cells: [
                         DataCell(Text(student.displayName)),
-                        for (final period in _periods)
+                        for (final column in columns)
                           DataCell(
                             InkWell(
-                              onTap: () => _chooseStatus(
-                                student.userId,
-                                period,
-                              ),
+                              onTap: _canRecordAttendance(column)
+                                  ? () => _chooseStatus(student.userId, column)
+                                  : null,
                               child: Padding(
                                 padding: const EdgeInsets.all(12),
                                 child: Text(
-                                  _record(student.userId, period)?.status.label ??
+                                  _record(
+                                        student.userId,
+                                        column,
+                                      )?.status.label ??
                                       '未登録',
                                 ),
                               ),
@@ -621,7 +760,7 @@ class _AttendanceManagementScreenState
                                 _grade(student.userId) == null
                                     ? '未入力'
                                     : '${_grade(student.userId)!.score}点'
-                                        '（${widget.gradeScale.evaluate(_grade(student.userId)!.score)}）',
+                                          '（${widget.gradeScale.evaluate(_grade(student.userId)!.score)}）',
                               ),
                               IconButton(
                                 key: ValueKey(
