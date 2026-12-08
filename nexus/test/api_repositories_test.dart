@@ -437,6 +437,57 @@ void main() {
       );
     });
 
+    test('parses isPersonal and maps TIMETABLE_CELL_LOCKED exception', () async {
+      final mock = MockClient((request) async {
+        if (request.url.path == '/timetable/entries' && request.method == 'GET') {
+          return _jsonResponse({
+            'entries': [
+              {
+                'classId': 'C1',
+                'date': '2026-12-08',
+                'period': 1,
+                'subjectId': 'NW',
+                'subjectName': 'ネットワーク',
+                'teacher': '',
+                'room': '自分用',
+                'notice': '',
+                'isExam': false,
+                'isPersonal': true,
+              },
+            ],
+          });
+        }
+        return _jsonResponse({
+          'code': 'TIMETABLE_CELL_LOCKED',
+          'message': '教員が設定したコマは編集できません',
+        }, 409);
+      });
+
+      final client = ApiClient(baseUrl: 'https://api.example.test', httpClient: mock);
+      final timetable = ApiTimetableRepository(client);
+
+      final entries = await timetable.findAll(classId: 'C1');
+      expect(entries.single.isPersonal, isTrue);
+      expect(entries.single.room, '自分用');
+
+      await expectLater(
+        () => timetable.save(
+          TimetableEntry(
+            classId: 'C1',
+            date: DateTime(2026, 12, 8),
+            period: 1,
+            subjectId: 'NW',
+            subjectName: 'ネットワーク',
+          ),
+        ),
+        throwsA(isA<TimetableCellLockedException>()),
+      );
+      await expectLater(
+        () => timetable.delete('C1', DateTime(2026, 12, 8), 1),
+        throwsA(isA<TimetableCellLockedException>()),
+      );
+    });
+
     test('sends credits on create and explicit null on update to clear credits', () async {
       final captured = <Map<String, dynamic>>[];
       final mock = MockClient((request) async {

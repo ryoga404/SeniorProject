@@ -242,6 +242,22 @@ CREATE TABLE IF NOT EXISTS timetable_entries (
 );
 CREATE INDEX IF NOT EXISTS idx_timetable_entries_date ON timetable_entries (date);
 
+CREATE TABLE IF NOT EXISTS student_timetable_entries (
+  student_id   TEXT NOT NULL REFERENCES users (user_id) ON DELETE CASCADE,
+  class_id     TEXT NOT NULL REFERENCES classes (class_id) ON DELETE CASCADE,
+  date         TEXT NOT NULL,
+  period       INTEGER NOT NULL CHECK (period >= 1),
+  subject_id   TEXT NOT NULL,
+  subject_name TEXT NOT NULL,
+  teacher      TEXT NOT NULL DEFAULT '',
+  room         TEXT NOT NULL DEFAULT '',
+  notice       TEXT NOT NULL DEFAULT '',
+  is_exam      BOOLEAN NOT NULL DEFAULT FALSE,
+  PRIMARY KEY (student_id, class_id, date, period)
+);
+CREATE INDEX IF NOT EXISTS idx_student_timetable_entries_lookup
+  ON student_timetable_entries (student_id, class_id, date);
+
 CREATE TABLE IF NOT EXISTS timetable_events (
   class_id TEXT NOT NULL REFERENCES classes (class_id) ON DELETE CASCADE,
   date     TEXT NOT NULL,

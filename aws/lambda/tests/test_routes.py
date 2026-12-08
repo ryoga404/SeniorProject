@@ -587,6 +587,136 @@ class SubjectAndTimetableRoutesTest(unittest.TestCase):
         self.assertEqual(ctx.exception.status_code, 400)
         self.assertEqual(ctx.exception.code, "INVALID_TIMETABLE_PERIOD")
 
+    def test_student_personal_timetable_crud_merge_and_lock(self) -> None:
+        student = {"user_id": "u-stu1", "role": "student"}
+        teacher = {"user_id": "u-teacher", "role": "teacher"}
+        shared: dict[tuple[str, str, int], dict[str, Any]] = {}
+        personal: dict[tuple[str, str, str, int], dict[str, Any]] = {}
+
+        def fake_query_one(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
+            p = params or {}
+            if "FROM subjects" in sql:
+                return {"subject_id": p["sid"]}
+            if "FROM classes" in sql:
+                return {"class_id": p["cid"]}
+            if "FROM timetable_entries" in sql:
+                key = (p["cid"], p["d"], int(p["p"]))
+                return {"?column?": 1} if key in shared else None
+            return None
+
+        def fake_query(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
+            p = params or {}
+            if "FROM student_timetable_entries" in sql:
+                uid = p["uid"]
+                return [row for (s_id, _, _, _), row in personal.items() if s_id == uid]
+            if "FROM timetable_entries" in sql:
+                return list(shared.values())
+            return []
+
+        def fake_exec(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None) -> int:
+            p = params or {}
+            if "INSERT INTO student_timetable_entries" in sql:
+                personal[(p["uid"], p["cid"], p["d"], int(p["p"]))] = {
+                    "student_id": p["uid"],
+                    "class_id": p["cid"],
+                    "date": p["d"],
+                    "period": int(p["p"]),
+                    "subject_id": p["sid"],
+                    "subject_name": p["sname"],
+                    "teacher": p["teacher"],
+                    "room": p["room"],
+                    "notice": p["notice"],
+                    "is_exam": p["exam"],
+                }
+                return 1
+            if "INSERT INTO timetable_entries" in sql:
+                shared[(p["cid"], p["d"], int(p["p"]))] = {
+                    "class_id": p["cid"],
+                    "date": p["d"],
+                    "period": int(p["p"]),
+                    "subject_id": p["sid"],
+                    "subject_name": p["sname"],
+                    "teacher": p["teacher"],
+                    "room": p["room"],
+                    "notice": p["notice"],
+                    "is_exam": p["exam"],
+                }
+                return 1
+            if "DELETE FROM student_timetable_entries" in sql:
+                removed = personal.pop((p["uid"], p["cid"], p["d"], int(p["p"])), None)
+                return 1 if removed is not None else 0
+            return 0
+
+        entry_body = {
+            "classId": "C1",
+            "date": "2026-12-08",
+            "period": 1,
+            "subjectId": "NW",
+            "subjectName": "ネットワーク",
+            "room": "自分用",
+        }
+        with mock.patch.object(db, "transaction", _fake_tx), \
+             mock.patch.object(db, "query_one", side_effect=fake_query_one), \
+             mock.patch.object(db, "query", side_effect=fake_query), \
+             mock.patch.object(db, "execute", side_effect=fake_exec):
+            # 1. Student registers personal entry -> visible to self only (isPersonal=True)
+            st, _ = timetable_routes.handle("PUT", "/timetable/entries", entry_body, {}, student)  # type: ignore[misc]
+            self.assertEqual(st, 200)
+            _, stu_get = timetable_routes.handle("GET", "/timetable/entries", {}, {}, student)  # type: ignore[misc]
+            self.assertEqual(len(stu_get["entries"]), 1)
+            self.assertTrue(stu_get["entries"][0]["isPersonal"])
+            self.assertEqual(stu_get["entries"][0]["room"], "自分用")
+
+            _, other_get = timetable_routes.handle("GET", "/timetable/entries", {}, {}, {"user_id": "u-stu2", "role": "student"})  # type: ignore[misc]
+            self.assertEqual(other_get["entries"], [])
+            _, staff_get = timetable_routes.handle("GET", "/timetable/entries", {}, {}, teacher)  # type: ignore[misc]
+            self.assertEqual(staff_get["entries"], [])
+
+            # 2. Student deletes own personal entry; deleting empty cell returns 404
+            st_del, _ = timetable_routes.handle(
+                "DELETE",
+                "/timetable/entries",
+                {},
+                {"classId": "C1", "date": "2026-12-08", "period": "1"},
+                student,
+            )  # type: ignore[misc]
+            self.assertEqual(st_del, 200)
+            with self.assertRaises(ApiError) as ctx_404:
+                timetable_routes.handle(
+                    "DELETE",
+                    "/timetable/entries",
+                    {},
+                    {"classId": "C1", "date": "2026-12-08", "period": "1"},
+                    student,
+                )
+            self.assertEqual(ctx_404.exception.status_code, 404)
+            self.assertEqual(ctx_404.exception.code, "TIMETABLE_ENTRY_NOT_FOUND")
+
+            # 3. Student re-adds personal entry, then teacher overwrites same cell -> teacher entry wins and locks cell
+            timetable_routes.handle("PUT", "/timetable/entries", entry_body, {}, student)
+            timetable_routes.handle("PUT", "/timetable/entries", {**entry_body, "room": "A101"}, {}, teacher)
+
+            _, merged_get = timetable_routes.handle("GET", "/timetable/entries", {}, {}, student)  # type: ignore[misc]
+            self.assertEqual(len(merged_get["entries"]), 1)
+            self.assertEqual(merged_get["entries"][0]["room"], "A101")
+            self.assertFalse(merged_get["entries"][0]["isPersonal"])
+
+            with self.assertRaises(ApiError) as ctx_put_lock:
+                timetable_routes.handle("PUT", "/timetable/entries", {**entry_body, "room": "上書き"}, {}, student)
+            self.assertEqual(ctx_put_lock.exception.status_code, 409)
+            self.assertEqual(ctx_put_lock.exception.code, "TIMETABLE_CELL_LOCKED")
+
+            with self.assertRaises(ApiError) as ctx_del_lock:
+                timetable_routes.handle(
+                    "DELETE",
+                    "/timetable/entries",
+                    {},
+                    {"classId": "C1", "date": "2026-12-08", "period": "1"},
+                    student,
+                )
+            self.assertEqual(ctx_del_lock.exception.status_code, 409)
+            self.assertEqual(ctx_del_lock.exception.code, "TIMETABLE_CELL_LOCKED")
+
 
 class ClassRoomRoutesTest(unittest.TestCase):
     def test_accessible_classes_grade_filter_includes_extra_grades(self) -> None:
