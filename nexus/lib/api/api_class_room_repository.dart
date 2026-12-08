@@ -132,6 +132,15 @@ class ApiClassRoomRepository implements ClassRoomRepository {
     List<ClassPostTag>? tags,
     List<String>? recipientIds,
   }) async {
+    // 投稿者名と既存の画像はここでは分からないので、仮の値を渡して
+    // タイトルと本文の長さを確認する（本文が空でよいかはサーバーが判断する）
+    validatePostInput(
+      author: kSystemUserName,
+      title: title,
+      body: body,
+      hasImages: true,
+    );
+    validatePostImages(addImages);
     try {
       final uploadedImages = <Map<String, String>>[];
       for (final img in addImages) {
@@ -252,6 +261,8 @@ class ApiClassRoomRepository implements ClassRoomRepository {
     UserRole? authorRole,
     int? parentReplyId,
   }) async {
+    validateAuthor(author);
+    validateReplyBody(body);
     try {
       final data = await _client.postJson(
         '/classroom/posts/$postId/replies',
@@ -274,6 +285,7 @@ class ApiClassRoomRepository implements ClassRoomRepository {
     required String userId,
     required String emoji,
   }) async {
+    validateReactionEmoji(emoji);
     try {
       final data = await _client.postJson(
         '/classroom/reactions/toggle',

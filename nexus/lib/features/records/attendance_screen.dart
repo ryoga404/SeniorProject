@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../auth/user.dart';
 import '../class_room/class_room.dart';
@@ -384,6 +385,9 @@ class _AttendanceManagementScreenState
                 ),
                 TextField(
                   controller: noteController,
+                  inputFormatters: [
+                    LengthLimitingTextInputFormatter(kMaxRecordNoteLength),
+                  ],
                   decoration: const InputDecoration(labelText: '備考'),
                 ),
               ],

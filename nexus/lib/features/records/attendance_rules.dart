@@ -99,38 +99,43 @@ class AttendanceTally {
   final int earlyLeave;
   final int excused;
 
+  /// リリースビルドでは assert が効かないため、不正な換算回数（0以下）が渡されても
+  /// 0除算にならないよう、換算に使う回数は [kMinAttendanceRuleCount] 以上にする
+  int get _lateEarlyRate => rules.lateEarlyPerShortage < kMinAttendanceRuleCount
+      ? kMinAttendanceRuleCount
+      : rules.lateEarlyPerShortage;
+
+  int get _shortageRate => rules.shortagePerAbsence < kMinAttendanceRuleCount
+      ? kMinAttendanceRuleCount
+      : rules.shortagePerAbsence;
+
   /// 遅刻・早退から換算された欠課の回数
-  int get shortageFromLateEarly =>
-      (late + earlyLeave) ~/ rules.lateEarlyPerShortage;
+  int get shortageFromLateEarly => (late + earlyLeave) ~/ _lateEarlyRate;
 
   /// 換算を含めた欠課の合計（記録された欠課 ＋ 遅刻・早退からの換算）
   int get totalShortage => shortage + shortageFromLateEarly;
 
   /// 欠課から換算された欠席の回数
-  int get absenceFromShortage => totalShortage ~/ rules.shortagePerAbsence;
+  int get absenceFromShortage => totalShortage ~/ _shortageRate;
 
   /// 換算を含めた欠席の合計（記録された欠席 ＋ 欠課からの換算）。公欠は含まない
   int get absences => absent + absenceFromShortage;
 
   /// 欠席に換算された分を引いた、残りの欠課
-  int get remainingShortage => totalShortage % rules.shortagePerAbsence;
+  int get remainingShortage => totalShortage % _shortageRate;
 
   /// 換算欠席日数（小数あり）。欠席 ＋ 欠課 ÷ 欠課→欠席の回数 ＋ 遅刻・早退 ÷ (遅早→欠課の回数 × 欠課→欠席の回数)。
   /// 端数は切り捨てず、そのまま小数で持つ（例: 遅刻・早退3回で1欠課、欠課3回で1欠席なら、遅刻1回は約0.11日）。公欠は含まない
   double get convertedAbsences =>
-      _convertedUnits / (rules.lateEarlyPerShortage * rules.shortagePerAbsence);
+      _convertedUnits / (_lateEarlyRate * _shortageRate);
 
   /// 換算欠席を「遅刻1回分」を1とした整数で持つ値（小数の誤差を避けて上限と比べるため）
   int get _convertedUnits =>
-      (absent * rules.shortagePerAbsence + shortage) *
-          rules.lateEarlyPerShortage +
-      late +
-      earlyLeave;
+      (absent * _shortageRate + shortage) * _lateEarlyRate + late + earlyLeave;
 
   /// 換算欠席日数が [days] 日以上か（小数の誤差なしで比べる）
   bool convertedAbsencesAtLeast(int days) =>
-      _convertedUnits >=
-      days * rules.lateEarlyPerShortage * rules.shortagePerAbsence;
+      _convertedUnits >= days * _lateEarlyRate * _shortageRate;
 }
 
 /// 日数を表示用の文字にする。小数第2位まで、末尾の0は省く（例: 2 → 「2」、1.5 → 「1.5」、0.111 → 「0.11」）
@@ -140,10 +145,12 @@ String formatAbsenceDays(double days) {
 }
 
 /// [subject] の「評価不可になる欠席日数」に [tally] の欠席が達していて、評価できないか。
-/// 科目が見つからない・上限が設定されていない・HR のときは false
+/// 科目が見つからない・上限が設定されていない（0以下の不正な値も含む）・HR のときは false
 bool isEvaluationBlocked(Subject? subject, AttendanceTally tally) {
   final limit = subject?.absenceLimit;
-  return limit != null && tally.convertedAbsencesAtLeast(limit);
+  return limit != null &&
+      limit >= 1 &&
+      tally.convertedAbsencesAtLeast(limit);
 }
 
 /// 集計の表示用の文章（例: 「出席 8　欠席 2　欠課 1　遅刻 2　早退 0　公欠 1　換算欠席 2.5」）。

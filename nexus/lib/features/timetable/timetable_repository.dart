@@ -18,6 +18,41 @@ class InvalidTimetablePeriodException extends TimetableRepositoryException {
       : super('時限は1〜$kPeriodCountの範囲で指定してください（指定値: $period）');
 }
 
+/// コマの入力が正しくない（長すぎる・日付が範囲外など）
+class InvalidTimetableEntryException extends TimetableRepositoryException {
+  const InvalidTimetableEntryException(super.message);
+}
+
+/// 教室・担当教員・連絡事項の最大文字数
+const int kMaxTimetableRoomLength = 50;
+const int kMaxTimetableTeacherLength = 400;
+const int kMaxTimetableNoticeLength = 500;
+
+/// コマの入力チェック。InMemory と API の両方のリポジトリが保存前に呼ぶ
+void validateTimetableEntry(TimetableEntry entry) {
+  if (entry.period < 1 || entry.period > kPeriodCount) {
+    throw InvalidTimetablePeriodException(entry.period);
+  }
+  if (entry.date.year < 2000 || entry.date.year > 2100) {
+    throw const InvalidTimetableEntryException('日付は2000〜2100年で指定してください');
+  }
+  if (entry.room.length > kMaxTimetableRoomLength) {
+    throw const InvalidTimetableEntryException(
+      '教室は$kMaxTimetableRoomLength文字以内で入力してください',
+    );
+  }
+  if (entry.teacher.length > kMaxTimetableTeacherLength) {
+    throw const InvalidTimetableEntryException(
+      '担当教員は$kMaxTimetableTeacherLength文字以内で入力してください',
+    );
+  }
+  if (entry.notice.length > kMaxTimetableNoticeLength) {
+    throw const InvalidTimetableEntryException(
+      '連絡事項は$kMaxTimetableNoticeLength文字以内で入力してください',
+    );
+  }
+}
+
 /// 対象のコマに授業が登録されていない
 class TimetableEntryNotFoundException extends TimetableRepositoryException {
   TimetableEntryNotFoundException(DateTime date, int period)
@@ -199,9 +234,7 @@ class InMemoryTimetableRepository implements TimetableRepository {
 
   @override
   Future<void> save(TimetableEntry entry) async {
-    if (entry.period < 1 || entry.period > kPeriodCount) {
-      throw InvalidTimetablePeriodException(entry.period);
-    }
+    validateTimetableEntry(entry);
     if (await _classRepository.findById(entry.classId) == null) {
       throw TimetableClassNotFoundException(entry.classId);
     }

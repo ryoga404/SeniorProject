@@ -1,8 +1,75 @@
 import '../auth/user.dart';
+import '../timetable/timetable_entry.dart' show kPeriodCount;
 import 'records.dart';
 
 class RecordsPermissionException implements Exception {
   const RecordsPermissionException();
+}
+
+/// 出欠・成績の入力が正しくない（範囲外の点数、存在しない学期、長すぎる備考など）。
+/// 権限エラー（[RecordsPermissionException]）とは区別する
+class RecordsInputException implements Exception {
+  const RecordsInputException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+void _requireRecordId(String value, String label) {
+  if (value.trim().isEmpty) {
+    throw RecordsInputException('$labelが指定されていません');
+  }
+}
+
+/// 出欠記録の入力チェック。問題があれば [RecordsInputException]。
+/// 画面を通らない経路でも守るため、InMemory と API の両方のリポジトリが呼ぶ。
+///
+/// 時限は 0（HR）か 1〜[kPeriodCount]。
+void validateAttendanceRecord(AttendanceRecord record) {
+  _requireRecordId(record.classId, 'クラス');
+  _requireRecordId(record.studentId, '学生');
+  _requireRecordId(record.subjectId, '科目');
+  if (record.period < 0 || record.period > kPeriodCount) {
+    throw RecordsInputException(
+      '時限はHR（0）か1〜$kPeriodCountで指定してください（指定値: ${record.period}）',
+    );
+  }
+  final year = record.date.year;
+  if (year < kMinRecordYear || year > kMaxRecordYear) {
+    throw RecordsInputException(
+      '日付は$kMinRecordYear〜$kMaxRecordYear年の範囲で指定してください',
+    );
+  }
+  if (record.note.length > kMaxRecordNoteLength) {
+    throw RecordsInputException(
+      '備考は$kMaxRecordNoteLength文字以内で入力してください',
+    );
+  }
+}
+
+/// 成績記録の入力チェック。問題があれば [RecordsInputException]。
+///
+/// 点数は $kMinGradeScore〜$kMaxGradeScore の整数、学期は設定した学期のどれか
+/// （旧データの「前期」「firstHalf」は、対応する学期として扱う）。
+void validateGradeRecord(GradeRecord record) {
+  _requireRecordId(record.classId, 'クラス');
+  _requireRecordId(record.studentId, '学生');
+  _requireRecordId(record.subjectId, '科目');
+  if (record.score < kMinGradeScore || record.score > kMaxGradeScore) {
+    throw const RecordsInputException(
+      '点数は$kMinGradeScore〜$kMaxGradeScoreの整数で入力してください',
+    );
+  }
+  if (!kGradeTerms.any((term) => sameGradeTerm(term, record.term))) {
+    throw const RecordsInputException('設定されていない学期には成績を登録できません');
+  }
+  if (record.note.length > kMaxRecordNoteLength) {
+    throw RecordsInputException(
+      '備考は$kMaxRecordNoteLength文字以内で入力してください',
+    );
+  }
 }
 
 abstract class AcademicRecordsRepository {
@@ -71,6 +138,7 @@ class InMemoryAcademicRecordsRepository implements AcademicRecordsRepository {
     if (actorRole == UserRole.student) {
       throw const RecordsPermissionException();
     }
+    validateAttendanceRecord(record);
     final index = _attendance.indexWhere(
       (item) =>
           item.classId == record.classId &&
@@ -137,9 +205,10 @@ class InMemoryAcademicRecordsRepository implements AcademicRecordsRepository {
     required String actorId,
     required UserRole actorRole,
   }) async {
-    if (actorRole == UserRole.student || record.score < 0 || record.score > 100) {
+    if (actorRole == UserRole.student) {
       throw const RecordsPermissionException();
     }
+    validateGradeRecord(record);
     final index = _grades.indexWhere(
       (item) =>
           item.classId == record.classId &&

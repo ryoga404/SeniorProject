@@ -203,6 +203,12 @@ void validateFileInput({
   if (name.trim().isEmpty) {
     throw const InvalidClassRoomInputException('ファイル名がありません');
   }
+  if (name.trim().length > 255) {
+    throw const InvalidClassRoomInputException('ファイル名は255文字以内にしてください');
+  }
+  if (size <= 0) {
+    throw InvalidClassRoomInputException('ファイル「$name」は空です');
+  }
   if (size > kMaxClassFileBytes) {
     throw InvalidClassRoomInputException(
       'ファイル「$name」は大きすぎます（上限 ${formatFileSize(kMaxClassFileBytes)}）',

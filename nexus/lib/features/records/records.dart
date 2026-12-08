@@ -13,6 +13,17 @@ bool sameGradeTerm(String a, String b) =>
     AcademicSettings.current.normalizeTermKey(a) ==
     AcademicSettings.current.normalizeTermKey(b);
 
+/// 点数の下限・上限
+const int kMinGradeScore = 0;
+const int kMaxGradeScore = 100;
+
+/// 出欠・成績の備考の最大文字数
+const int kMaxRecordNoteLength = 500;
+
+/// 出欠の日付に指定できる年の範囲
+const int kMinRecordYear = 2000;
+const int kMaxRecordYear = 2100;
+
 enum AttendanceStatus {
   present('出席'),
   absent('欠席'),

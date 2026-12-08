@@ -40,6 +40,7 @@ class ApiApplicationRepository implements ApplicationRepository {
     required String name,
     required String createdBy,
   }) async {
+    validateApplicationClassroomName(name);
     try {
       final data = await _client.postJson(
         '/applications/classrooms',
@@ -105,6 +106,7 @@ class ApiApplicationRepository implements ApplicationRepository {
     required Map<String, String> payload,
     String? applicationId,
   }) async {
+    validateApplicationPayload(payload);
     try {
       final data = await _client.postJson(
         '/applications',
@@ -199,6 +201,7 @@ class ApiApplicationRepository implements ApplicationRepository {
     required String reviewerUserId,
     String reason = '',
   }) async {
+    validateRejectionReason(reason);
     try {
       await _client.postJson(
         '/applications/${Uri.encodeComponent(applicationId)}/reject',

@@ -12,6 +12,55 @@ class ClassRepositoryException implements Exception {
   String toString() => message;
 }
 
+/// 学科・クラスのID・名前の最大文字数
+const int kMaxCourseIdLength = 30;
+const int kMaxCourseNameLength = 50;
+const int kMaxClassIdLength = 30;
+const int kMaxClassNameLength = 50;
+
+/// 学科・クラスの入力が正しくない（空・長すぎる・範囲外の数値など）
+class InvalidClassInputException extends ClassRepositoryException {
+  const InvalidClassInputException(super.message);
+}
+
+void _requireClassText(String value, String label, int max) {
+  if (value.trim().isEmpty) {
+    throw InvalidClassInputException('$labelを入力してください');
+  }
+  if (value.trim().length > max) {
+    throw InvalidClassInputException('$labelは$max文字以内で入力してください');
+  }
+}
+
+/// 学科の入力チェック。InMemory と API の両方のリポジトリが保存前に呼ぶ
+void validateCourse(Course course) {
+  _requireClassText(course.id, '学科ID', kMaxCourseIdLength);
+  _requireClassText(course.name, '学科名', kMaxCourseNameLength);
+  if (course.years < 1 || course.years > kMaxCourseYears) {
+    throw const InvalidClassInputException(
+      '修業年限は1〜$kMaxCourseYears年で入力してください',
+    );
+  }
+  // 学科混合のIDは予約済み
+  if (course.id == kMixedCourseId && course.name != kMixedCourseName) {
+    throw const InvalidClassInputException('学科ID「$kMixedCourseId」は使えません');
+  }
+}
+
+/// 新しく作るクラスの入力チェック（学年は学科の修業年限と照らして別に確認する）
+void validateNewSchoolClass(SchoolClass schoolClass) {
+  _requireClassText(schoolClass.id, 'クラスID', kMaxClassIdLength);
+  validateClassName(schoolClass.name);
+  if (schoolClass.year < kMinSchoolYear || schoolClass.year > kMaxSchoolYear) {
+    throw const InvalidClassInputException(
+      '年度は$kMinSchoolYear〜$kMaxSchoolYearの西暦で入力してください',
+    );
+  }
+}
+
+void validateClassName(String name) =>
+    _requireClassText(name, 'クラス名', kMaxClassNameLength);
+
 /// 同じ学科IDが既に存在する
 class DuplicateCourseException extends ClassRepositoryException {
   const DuplicateCourseException(String id)
@@ -185,6 +234,7 @@ class InMemoryClassRepository implements ClassRepository {
 
   @override
   Future<void> addCourse(Course course) async {
+    validateCourse(course);
     if (_courses.containsKey(course.id)) {
       throw DuplicateCourseException(course.id);
     }
@@ -208,6 +258,7 @@ class InMemoryClassRepository implements ClassRepository {
     if (creatorRole != null && !creatorRole.isTeacher) {
       throw const ClassCreationPermissionException();
     }
+    validateNewSchoolClass(schoolClass);
     final course = _courses[schoolClass.courseId];
     if (course == null) throw CourseNotFoundException(schoolClass.courseId);
     if (schoolClass.grades.any((g) => g < 1 || g > course.years)) {
@@ -247,6 +298,7 @@ class InMemoryClassRepository implements ClassRepository {
     if (!canManageClass(current, actorId: actorId, actorRole: actorRole)) {
       throw const ClassEditPermissionException();
     }
+    validateClassName(schoolClass.name);
     final course = _courses[current.courseId];
     if (course != null &&
         schoolClass.grades.any((g) => g < 1 || g > course.years)) {
@@ -290,10 +342,12 @@ class InMemoryClassRepository implements ClassRepository {
 
   @override
   Future<void> updateCourse(Course course) async {
+    validateCourse(course);
     if (!_courses.containsKey(course.id)) throw CourseNotFoundException(course.id);
     final maxGrade = _classes.values
         .where((c) => c.courseId == course.id)
-        .fold<int>(0, (m, c) => c.grade > m ? c.grade : m);
+        // 追加の学年（学科混合）も含めた最大の学年
+        .fold<int>(0, (m, c) => c.grades.last > m ? c.grades.last : m);
     if (course.years < maxGrade) {
       throw CourseYearsConflictException(course, maxGrade);
     }

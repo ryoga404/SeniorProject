@@ -90,6 +90,7 @@ class ApiTimetableRepository implements TimetableRepository {
 
   @override
   Future<void> save(TimetableEntry entry) async {
+    validateTimetableEntry(entry);
     try {
       await _client.putJson(
         '/timetable/entries',

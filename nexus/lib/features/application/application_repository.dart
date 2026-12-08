@@ -33,6 +33,73 @@ void validateApprovalRouteSteps(List<List<String>> stepRoles) {
   }
 }
 
+/// 申請の1項目、却下理由、教室名の最大文字数
+const int kMaxApplicationFieldLength = 1000;
+const int kMaxRejectionReasonLength = 500;
+const int kMaxApplicationClassroomNameLength = 50;
+
+/// 'yyyy-MM-dd' 形式の実在する日付（2000〜2100年）か
+bool _isRealDate(String value) {
+  final match = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$').firstMatch(value);
+  if (match == null) return false;
+  final year = int.parse(match[1]!);
+  final month = int.parse(match[2]!);
+  final day = int.parse(match[3]!);
+  // DateTime は 2月30日などを繰り上げるので、元の値と比べる
+  final date = DateTime.utc(year, month, day);
+  return year >= 2000 &&
+      year <= 2100 &&
+      date.month == month &&
+      date.day == day;
+}
+
+/// 申請内容の入力チェック。教室を指定した申請は、使用日と時間帯も確認する
+void validateApplicationPayload(Map<String, String> payload) {
+  if (payload.values.any((v) => v.length > kMaxApplicationFieldLength)) {
+    throw const ApplicationPermissionException(
+      '各項目は$kMaxApplicationFieldLength文字以内で入力してください',
+    );
+  }
+  if (payload['classroomId'] == null) return;
+  int? minutes(String minuteKey, String hourKey) {
+    final minute = int.tryParse(payload[minuteKey] ?? '');
+    if (minute != null) return minute;
+    final hour = int.tryParse(payload[hourKey] ?? '');
+    return hour == null ? null : hour * 60;
+  }
+
+  final start = minutes('startMinute', 'startHour');
+  final end = minutes('endMinute', 'endHour');
+  if (!_isRealDate(payload['usageDate'] ?? '') ||
+      start == null ||
+      end == null ||
+      start < 0 ||
+      end > 24 * 60 ||
+      end <= start) {
+    throw const ApplicationPermissionException('教室使用日時と時間帯を正しく入力してください');
+  }
+}
+
+void validateApplicationClassroomName(String name) {
+  final trimmed = name.trim();
+  if (trimmed.isEmpty) {
+    throw const ApplicationPermissionException('教室名を入力してください');
+  }
+  if (trimmed.length > kMaxApplicationClassroomNameLength) {
+    throw const ApplicationPermissionException(
+      '教室名は$kMaxApplicationClassroomNameLength文字以内で入力してください',
+    );
+  }
+}
+
+void validateRejectionReason(String reason) {
+  if (reason.length > kMaxRejectionReasonLength) {
+    throw const ApplicationPermissionException(
+      '却下理由は$kMaxRejectionReasonLength文字以内で入力してください',
+    );
+  }
+}
+
 abstract interface class ApplicationRepository {
   Future<List<ApplicationClassroom>> classrooms({bool enabledOnly = true});
 

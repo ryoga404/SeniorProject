@@ -50,6 +50,7 @@ class ApiAcademicRecordsRepository implements AcademicRecordsRepository {
     required UserRole actorRole,
   }) async {
     try {
+      validateAttendanceRecord(record);
       await _client.putJson(
         '/records/attendance',
         body: {
@@ -125,6 +126,7 @@ class ApiAcademicRecordsRepository implements AcademicRecordsRepository {
     required UserRole actorRole,
   }) async {
     try {
+      validateGradeRecord(record);
       await _client.putJson(
         '/records/grades',
         body: {

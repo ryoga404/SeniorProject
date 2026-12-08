@@ -65,6 +65,7 @@ class ApiClassRepository implements ClassRepository {
 
   @override
   Future<void> addCourse(Course course) async {
+    validateCourse(course);
     try {
       await _client.postJson(
         '/courses',
@@ -77,6 +78,7 @@ class ApiClassRepository implements ClassRepository {
 
   @override
   Future<void> updateCourse(Course course) async {
+    validateCourse(course);
     try {
       await _client.putJson(
         '/courses/${Uri.encodeComponent(course.id)}',
@@ -131,6 +133,7 @@ class ApiClassRepository implements ClassRepository {
     String? createdBy,
     UserRole? creatorRole,
   }) async {
+    validateNewSchoolClass(schoolClass);
     try {
       await _client.postJson(
         '/classes',
@@ -154,6 +157,7 @@ class ApiClassRepository implements ClassRepository {
     String? actorId,
     UserRole? actorRole,
   }) async {
+    validateClassName(schoolClass.name);
     try {
       await _client.putJson(
         '/classes/${Uri.encodeComponent(schoolClass.id)}',

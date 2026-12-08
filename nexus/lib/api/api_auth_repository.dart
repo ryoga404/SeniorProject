@@ -89,6 +89,7 @@ class ApiAuthRepository implements AuthRepository {
     required UserRole creatorRole,
     required NewUser user,
   }) async {
+    if (user.role.isStudent) validateCourseIds(user.courseIds);
     try {
       final data = await _client.postJson(
         '/users',
@@ -125,6 +126,7 @@ class ApiAuthRepository implements AuthRepository {
     required UserRole updaterRole,
     required UpdateUserData data,
   }) async {
+    if (data.role.isStudent) validateCourseIds(data.courseIds ?? const []);
     try {
       final resp = await _client.putJson(
         '/users/${Uri.encodeComponent(userId)}',
@@ -328,9 +330,7 @@ class ApiAuthRepository implements AuthRepository {
 
   @override
   Future<void> setUserIcon(String userId, Uint8List image) async {
-    if (image.isEmpty) {
-      throw const InvalidUserInputException('画像が空です');
-    }
+    validateIconBytes(image);
     try {
       final encodedId = Uri.encodeComponent(userId);
       final presign = await _client.postJson(

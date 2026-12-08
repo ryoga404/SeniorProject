@@ -52,6 +52,7 @@ class ApiSubjectRepository implements SubjectRepository {
   @override
   Future<void> create(Subject subject) async {
     try {
+      validateSubject(subject);
       await _client.postJson('/subjects', body: _toJson(subject));
     } on ApiException catch (e) {
       _rethrowSubject(e);
@@ -61,6 +62,7 @@ class ApiSubjectRepository implements SubjectRepository {
   @override
   Future<void> update(Subject subject) async {
     try {
+      validateSubject(subject);
       await _client.putJson(
         '/subjects/${Uri.encodeComponent(subject.id)}',
         body: _toJson(subject),

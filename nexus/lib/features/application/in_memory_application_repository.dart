@@ -67,10 +67,8 @@ class InMemoryApplicationRepository implements ApplicationRepository {
     required String name,
     required String createdBy,
   }) async {
+    validateApplicationClassroomName(name);
     final trimmed = name.trim();
-    if (trimmed.isEmpty) {
-      throw const ApplicationPermissionException('教室名を入力してください');
-    }
     if (_classrooms.any((classroom) => classroom.name == trimmed)) {
       throw ApplicationPermissionException('教室「$trimmed」は既に登録されています');
     }
@@ -157,6 +155,7 @@ class InMemoryApplicationRepository implements ApplicationRepository {
     String? applicationId,
   }) async {
     final now = DateTime.now();
+    validateApplicationPayload(payload);
     _ensureClassroomSlotAvailable(payload, applicationId);
     // 提出（再提出）の時点の承認ルートを、この申請に固定する
     final steps = _stepsFor(type);
@@ -260,7 +259,10 @@ class InMemoryApplicationRepository implements ApplicationRepository {
     required String applicationId,
     required String reviewerUserId,
     String reason = '',
-  }) => _review(applicationId, reviewerUserId, false, reason);
+  }) async {
+    validateRejectionReason(reason);
+    await _review(applicationId, reviewerUserId, false, reason);
+  }
 
   Future<void> _review(
     String id,

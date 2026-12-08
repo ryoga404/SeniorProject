@@ -2,6 +2,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import '../../util/HashingPassword.dart';
+import 'icon_image.dart' show kMaxIconSourceBytes;
 import 'otp.dart';
 import 'user.dart';
 
@@ -12,6 +13,7 @@ const int kMinPasswordLength = 8;
 const int kMaxNameLength = 50;
 const int kMaxNumberLength = 20;
 const int kMaxAddressLength = 200;
+const int kMaxEmailLength = 254;
 
 /// 性別の選択肢（必須。「未回答」「その他」は廃止）
 const List<String> kGenderOptions = ['男性', '女性'];
@@ -179,8 +181,37 @@ void validateEmail(String email) {
   if (value.isEmpty) {
     throw const InvalidUserInputException('メールアドレスを入力してください');
   }
+  if (value.length > kMaxEmailLength) {
+    throw const InvalidUserInputException(
+      'メールアドレスは$kMaxEmailLength文字以内で入力してください',
+    );
+  }
   if (!_emailPattern.hasMatch(value)) {
     throw const InvalidUserInputException('メールアドレスの形式が正しくありません');
+  }
+}
+
+/// 学籍番号・教員番号は半角の英数字・ハイフン・アンダースコアだけ
+void validateUserNumber(String value, String label) {
+  if (!RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(value.trim())) {
+    throw InvalidUserInputException('$labelは半角英数字（- _ 可）で入力してください');
+  }
+}
+
+/// 所属学科のIDに、空や重複がないか
+void validateCourseIds(List<String> ids) {
+  if (ids.any((id) => id.trim().isEmpty) || ids.toSet().length != ids.length) {
+    throw const InvalidUserInputException('所属学科が空か、重複しています');
+  }
+}
+
+/// アイコン画像のサイズチェック
+void validateIconBytes(Uint8List image) {
+  if (image.isEmpty) {
+    throw const InvalidUserInputException('画像が空です');
+  }
+  if (image.length > kMaxIconSourceBytes) {
+    throw const InvalidUserInputException('画像が大きすぎます');
   }
 }
 
@@ -207,6 +238,11 @@ void validateNewUser(NewUser user) {
     user.role == UserRole.student ? '学籍番号' : '教員番号',
     kMaxNumberLength,
   );
+  validateUserNumber(
+    user.number,
+    user.role == UserRole.student ? '学籍番号' : '教員番号',
+  );
+  if (user.role == UserRole.student) validateCourseIds(user.courseIds);
   validateKana(user.lastNameKana, 'せい（ふりがな）');
   validateKana(user.firstNameKana, 'めい（ふりがな）');
   validateGender(user.gender);
@@ -309,6 +345,13 @@ void validateUpdateUser(UpdateUserData user) {
     user.role == UserRole.student ? '学籍番号' : '教員番号',
     kMaxNumberLength,
   );
+  validateUserNumber(
+    user.number,
+    user.role == UserRole.student ? '学籍番号' : '教員番号',
+  );
+  if (user.role == UserRole.student) {
+    validateCourseIds(user.courseIds ?? const []);
+  }
   validateKana(user.lastNameKana, 'せい（ふりがな）');
   validateKana(user.firstNameKana, 'めい（ふりがな）');
   validateGender(user.gender);
@@ -424,7 +467,7 @@ String normalizePhone(String value) =>
 void validateOptionalEmail(String value, String label) {
   final text = value.trim();
   if (text.isEmpty) return;
-  if (!_emailPattern.hasMatch(text)) {
+  if (text.length > kMaxEmailLength || !_emailPattern.hasMatch(text)) {
     throw InvalidUserInputException('$labelの形式が正しくありません');
   }
 }
@@ -841,9 +884,7 @@ class InMemoryAuthRepository implements AuthRepository {
 
   @override
   Future<void> setUserIcon(String userId, Uint8List image) async {
-    if (image.isEmpty) {
-      throw const InvalidUserInputException('画像が空です');
-    }
+    validateIconBytes(image);
     if (!_users.containsKey(userId)) throw const InvalidCredentialsException();
     _icons[userId] = Uint8List.fromList(image);
   }
