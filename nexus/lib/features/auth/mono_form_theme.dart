@@ -26,9 +26,43 @@ ThemeData monoFormTheme(ThemeData base) {
     colorScheme: base.colorScheme.copyWith(
       primary: kMonoInk,
       onPrimary: Colors.white,
+      secondary: kMonoGrey,
+      onSecondary: Colors.white,
+      tertiary: kMonoGrey,
+      onTertiary: Colors.white,
+      surface: Colors.white,
+      onSurface: kMonoInk,
+      onSurfaceVariant: kMonoGrey,
+      outline: kMonoLine,
+      outlineVariant: kMonoLine,
+      primaryContainer: kMonoSoft,
+      onPrimaryContainer: kMonoInk,
+      tertiaryContainer: kMonoSoft,
+      onTertiaryContainer: kMonoInk,
       surfaceTint: Colors.transparent,
       secondaryContainer: kMonoSoft,
       onSecondaryContainer: kMonoInk,
+    ),
+    textTheme: base.textTheme.apply(
+      bodyColor: kMonoInk,
+      displayColor: kMonoInk,
+    ),
+    iconTheme: const IconThemeData(color: kMonoInk),
+    cardTheme: CardThemeData(
+      color: Colors.white,
+      surfaceTintColor: Colors.transparent,
+      elevation: 0,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: const BorderSide(color: kMonoLine),
+      ),
+    ),
+    listTileTheme: const ListTileThemeData(
+      iconColor: kMonoGrey,
+      textColor: kMonoInk,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.all(Radius.circular(10)),
+      ),
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
@@ -44,11 +78,50 @@ ThemeData monoFormTheme(ThemeData base) {
     textSelectionTheme: const TextSelectionThemeData(cursorColor: kMonoInk),
     progressIndicatorTheme: const ProgressIndicatorThemeData(color: kMonoInk),
     dividerTheme: const DividerThemeData(color: kMonoLine, space: 1),
+    snackBarTheme: SnackBarThemeData(
+      behavior: SnackBarBehavior.floating,
+      backgroundColor: kMonoInk,
+      contentTextStyle: const TextStyle(color: Colors.white),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+    ),
+    popupMenuTheme: PopupMenuThemeData(
+      color: Colors.white,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: const BorderSide(color: kMonoLine),
+      ),
+    ),
+    floatingActionButtonTheme: FloatingActionButtonThemeData(
+      backgroundColor: kMonoInk,
+      foregroundColor: Colors.white,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+    ),
+    tabBarTheme: const TabBarThemeData(
+      labelColor: kMonoInk,
+      unselectedLabelColor: kMonoGrey,
+      indicatorColor: kMonoInk,
+      dividerColor: kMonoLine,
+    ),
+    switchTheme: SwitchThemeData(
+      thumbColor: WidgetStateProperty.resolveWith(
+        (states) =>
+            states.contains(WidgetState.selected) ? Colors.white : kMonoGrey,
+      ),
+      trackColor: WidgetStateProperty.resolveWith(
+        (states) =>
+            states.contains(WidgetState.selected) ? kMonoInk : kMonoSoft,
+      ),
+      trackOutlineColor: const WidgetStatePropertyAll(kMonoLine),
+    ),
+    radioTheme: RadioThemeData(
+      fillColor: const WidgetStatePropertyAll(kMonoInk),
+    ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
         backgroundColor: kMonoInk,
         foregroundColor: Colors.white,
-        minimumSize: const Size.fromHeight(48),
+        minimumSize: const Size(0, 48),
         shape: buttonShape,
       ),
     ),

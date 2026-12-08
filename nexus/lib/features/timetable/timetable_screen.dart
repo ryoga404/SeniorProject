@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 
+import '../auth/mono_form_theme.dart';
 import '../auth/user.dart';
 import '../school_class/class_repository.dart';
 import '../school_class/school_class.dart';
@@ -13,11 +14,11 @@ import 'timetable_entry.dart';
 import 'timetable_repository.dart';
 import 'timetable_viewer.dart';
 
-/// サイドバー・今日の列・選択中ボタンに使う水色
-const Color _kAccent = Color(0xFFC1E4F5);
+/// 今日の列・選択中ボタンに使う淡いグレー
+const Color _kAccent = kMonoSoft;
 
 /// 格子線の色
-const Color _kLine = Colors.black;
+const Color _kLine = kMonoLine;
 
 /// 休講・教室変更を表す文字色
 final Color _kChangedColor = Colors.deepOrange.shade700;
@@ -378,7 +379,7 @@ class _TimetableScreenState extends State<TimetableScreen>
     if (widget.embedded) {
       // 幅が狭いときは共通サイドバーが出ないので、上部バーの戻るボタンで戻る
       return Scaffold(
-        backgroundColor: Colors.white,
+        backgroundColor: kMonoBackground,
         appBar: wide ? null : AppBar(title: const Text('時間割')),
         body: _loading
             ? const Center(child: CircularProgressIndicator())
@@ -403,7 +404,7 @@ class _TimetableScreenState extends State<TimetableScreen>
     );
 
     return Scaffold(
-      backgroundColor: Colors.white,
+      backgroundColor: kMonoBackground,
       appBar: wide ? null : AppBar(title: const Text('時間割')),
       drawer: wide ? null : Drawer(child: sidebar),
       body: Row(
@@ -636,7 +637,7 @@ class _TimetableScreenState extends State<TimetableScreen>
     return date.year == now.year && date.month == now.month && date.day == now.day;
   }
 
-  /// 格子の1マス分の枠。右と下に線を引き、今日の列は水色にする
+  /// 格子の1マス分の枠。右と下に線を引き、今日の列は淡いグレーにする
   Widget _frame({required Widget child, bool highlight = false}) {
     const side = BorderSide(color: _kLine, width: 1);
     return DecoratedBox(
@@ -648,7 +649,7 @@ class _TimetableScreenState extends State<TimetableScreen>
     );
   }
 
-  /// 曜日の見出し。曜日の下にその日の日付を出し、今日の列は水色にする
+  /// 曜日の見出し。曜日の下にその日の日付を出し、今日の列は淡いグレーにする
   Widget _buildDayHeader(TimetableDay day, DateTime date) {
     final theme = Theme.of(context);
     return _frame(
@@ -815,7 +816,7 @@ class _SquareButton extends StatelessWidget {
   }
 }
 
-/// 「週間 / 日別」の切り替え。選ばれている方を水色にする
+/// 「週間 / 日別」の切り替え。選ばれている方を淡いグレーにする
 class _ViewToggle extends StatelessWidget {
   const _ViewToggle({required this.dayView, required this.onChanged});
 
@@ -882,7 +883,7 @@ class _TimetableCell extends StatelessWidget {
     final scheme = theme.colorScheme;
     final entry = this.entry;
     final filled = entry != null;
-    // 科目試験は赤系、通常の授業は青系（テーマのプライマリ色）
+    // 科目試験は赤系、通常の授業はモノトーンのプライマリ色
     final isExam = entry?.isExam ?? false;
     final background = isExam ? scheme.errorContainer : scheme.primaryContainer;
     final baseForeground =
@@ -894,7 +895,7 @@ class _TimetableCell extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.all(2),
       child: Material(
-        // 空きマスは透明にして、今日の列の水色が見えるようにする
+        // 空きマスは透明にして、今日の列の淡いグレーが見えるようにする
         color: filled ? background : Colors.transparent,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(4),
@@ -967,7 +968,7 @@ class _TimetableCell extends StatelessWidget {
 }
 
 /// 行事のマス（クラス × 日付に1件）。行事があれば題名を、無ければ編集モードでだけ追加の目印を出す。
-/// 授業のマス（青系）と見分けがつくよう、テーマの第3の色（tertiary）で表示する。
+/// 授業のマスと見分けがつくよう、テーマの第3の色（tertiary）で表示する。
 class _TimetableEventCell extends StatelessWidget {
   const _TimetableEventCell({
     super.key,
@@ -990,7 +991,7 @@ class _TimetableEventCell extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.all(2),
       child: Material(
-        // 空きマスは透明にして、今日の列の水色が見えるようにする
+        // 空きマスは透明にして、今日の列の淡いグレーが見えるようにする
         color: filled ? scheme.tertiaryContainer : Colors.transparent,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
         clipBehavior: Clip.antiAlias,

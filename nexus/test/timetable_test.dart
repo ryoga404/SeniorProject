@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nexus/features/auth/mono_form_theme.dart';
 import 'package:nexus/features/school_class/class_repository.dart';
 import 'package:nexus/features/school_class/course.dart';
 import 'package:nexus/features/school_class/school_class.dart';
@@ -10,6 +11,7 @@ import 'package:nexus/features/timetable/timetable_entry.dart';
 import 'package:nexus/features/timetable/timetable_repository.dart';
 import 'package:nexus/features/timetable/timetable_screen.dart';
 import 'package:nexus/features/timetable/timetable_viewer.dart';
+import 'package:nexus/home_screen.dart';
 import 'package:nexus/main.dart';
 
 const infoSystem = Course(id: 'IS', name: '情報システム科', years: 3);
@@ -483,13 +485,20 @@ void main() {
       expect(toggle.value, isFalse);
     });
 
-    testWidgets('科目試験をオンにして登録すると、赤系で表示され、通常の授業は青系のまま',
+    testWidgets('科目試験は赤系、通常の授業はモノトーンで表示される',
         (tester) async {
       await openTimetable(tester, seed: [network]);
-      final context = tester.element(find.byType(Scaffold).first);
+      final context = tester.element(find.byType(TimetableScreen));
       final scheme = Theme.of(context).colorScheme;
 
-      // 通常の授業はプライマリ（青系）
+      // 機能画面では共通モノトーンテーマのプライマリ色を使う
+      expect(scheme.primary, kMonoInk);
+      expect(scheme.primaryContainer, kMonoSoft);
+      final homeContext = tester.element(find.byType(HomeScreen));
+      expect(
+        Theme.of(homeContext).colorScheme.primary,
+        isNot(kMonoInk),
+      );
       expect(cellColor(tester, cell('A', thisMonday, 1)), scheme.primaryContainer);
 
       await switchToEditMode(tester);
@@ -514,10 +523,10 @@ void main() {
       expect(find.text('科目試験'), findsOneWidget);
     });
 
-    testWidgets('登録済みの科目試験を編集すると、トグルがオンで開き、オフにすると青系に戻る',
+    testWidgets('登録済みの科目試験を編集すると、トグルがオンで開き、オフにするとモノトーンに戻る',
         (tester) async {
       await openTimetable(tester, seed: [examEntry]);
-      final context = tester.element(find.byType(Scaffold).first);
+      final context = tester.element(find.byType(TimetableScreen));
       final scheme = Theme.of(context).colorScheme;
       expect(cellColor(tester, cell('A', thisMonday, 2)), scheme.errorContainer);
 

@@ -36,6 +36,7 @@ import 'features/settings/feature_settings.dart';
 import 'features/settings/grade_settings.dart';
 import 'features/settings/settings_screen.dart';
 import 'features/shell/app_sidebar.dart';
+import 'features/shell/mono_list_widgets.dart';
 import 'features/subject/course_subject_screen.dart';
 import 'features/subject/subject.dart';
 import 'features/subject/subject_repository.dart';
@@ -548,6 +549,10 @@ class _HomeScreenState extends State<HomeScreen> {
     bool chat = false,
     SettingsSection? settingsSection,
   }) async {
+    final featureScreen = Theme(
+      data: monoScreenTheme(Theme.of(context)),
+      child: screen,
+    );
     // 設定の項目を開いたら「設定」を、その他の機能を開いたら「その他機能」を開いておく
     // （どちらか1つだけ開くので、もう一方は閉じる）
     final menu = settingsSection != null
@@ -568,13 +573,13 @@ class _HomeScreenState extends State<HomeScreen> {
       });
       // 重ねていくのではなく、ホーム以外を入れ替える（戻るとホーム）
       unawaited(navigator.pushAndRemoveUntil<void>(
-        _plainRoute(screen),
+        _plainRoute(featureScreen),
         (route) => route.isFirst,
       ));
       return;
     }
     await Navigator.of(context)
-        .push<void>(MaterialPageRoute(builder: (_) => screen));
+        .push<void>(MaterialPageRoute(builder: (_) => featureScreen));
     if (mounted) await _loadToday();
   }
 
