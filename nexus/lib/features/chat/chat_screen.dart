@@ -15,6 +15,9 @@ import 'chat_center.dart';
 import 'chat_group_avatar.dart';
 import 'chat_group_dialog.dart';
 
+/// この幅未満をスマホとみなす（Material の compact 幅。入力欄のショートカット案内を出さない）
+const double _kChatPhoneWidth = 600;
+
 /// テスト用のキー
 const Key kChatNewButtonKey = ValueKey('chat_new_button');
 const Key kChatInputKey = ValueKey('chat_input');
@@ -1277,6 +1280,8 @@ class _ChatConversationState extends State<_ChatConversation> {
     final editing = _editing != null;
     final hasImage = _pendingImage != null;
     final hasFile = _pendingFile != null;
+    // スマホの幅では、キーボードのショートカット（Shift+Enter）の案内は要らないので出さない
+    final isPhone = MediaQuery.sizeOf(context).width < _kChatPhoneWidth;
     return SafeArea(
       top: false,
       child: Padding(
@@ -1316,10 +1321,14 @@ class _ChatConversationState extends State<_ChatConversation> {
                       textInputAction: TextInputAction.newline,
                       decoration: InputDecoration(
                         hintText: editing
-                            ? 'メッセージを編集（Shift+Enter で保存）'
+                            ? (isPhone
+                                ? 'メッセージを編集'
+                                : 'メッセージを編集（Shift+Enter で保存）')
                             : hasImage || hasFile
                                 ? '${hasFile ? 'ファイル' : '画像'}に添えるメッセージ（省略できます）'
-                                : 'メッセージを入力（Shift+Enter で送信）',
+                                : (isPhone
+                                    ? 'メッセージを入力'
+                                    : 'メッセージを入力（Shift+Enter で送信）'),
                         border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(20),
                         ),
