@@ -1,4 +1,5 @@
 import 'dart:async' show unawaited;
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
@@ -507,18 +508,7 @@ class NexusApp extends StatelessWidget {
               listenable: auth,
               builder: (context, _) {
                 if (!auth.ready) {
-                  return const Scaffold(
-                    body: Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          CircularProgressIndicator(),
-                          SizedBox(height: 16),
-                          Text('サーバーに接続しています…'),
-                        ],
-                      ),
-                    ),
-                  );
+                  return const Scaffold(body: Center(child: _LoadingLetters()));
                 }
                 // ログインしていない間はログイン画面（ユーザーがいないときは初期管理者の作成）
                 if (auth.currentUser == null) {
@@ -527,6 +517,63 @@ class NexusApp extends StatelessWidget {
                 return homeFor();
               },
             ),
+    );
+  }
+}
+
+class _LoadingLetters extends StatefulWidget {
+  const _LoadingLetters();
+
+  @override
+  State<_LoadingLetters> createState() => _LoadingLettersState();
+}
+
+class _LoadingLettersState extends State<_LoadingLetters>
+    with SingleTickerProviderStateMixin {
+  static const _label = 'LOADING';
+
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1400),
+  )..repeat();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final style = Theme.of(context).textTheme.titleMedium?.copyWith(
+      color: Theme.of(context).colorScheme.primary,
+      fontWeight: FontWeight.w600,
+    );
+
+    return Semantics(
+      label: _label,
+      child: ExcludeSemantics(
+        child: AnimatedBuilder(
+          animation: _controller,
+          builder: (context, _) {
+            final cycle = _controller.value * _label.length;
+            return Row(
+              mainAxisSize: MainAxisSize.min,
+              children: List.generate(_label.length, (index) {
+                final phase = (cycle - index) % _label.length;
+                final lift = phase < 1 ? math.sin(phase * math.pi) * 7 : 0.0;
+                return Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 2),
+                  child: Transform.translate(
+                    offset: Offset(0, -lift),
+                    child: Text(_label[index], style: style),
+                  ),
+                );
+              }),
+            );
+          },
+        ),
+      ),
     );
   }
 }
