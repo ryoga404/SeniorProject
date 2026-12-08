@@ -283,13 +283,15 @@ class _AttendanceManagementScreenState
   bool _canRecordAttendance(_AttendanceColumn column) {
     if (!widget.user.role.isTeacher) return false;
     if (column.period == 0) {
+      final selected = _class;
       return column.subjectId == 'HR' &&
-          _classMembers.any(
-            (member) =>
-                member.classId == _class?.id &&
-                member.userId == widget.user.id &&
-                member.role.isTeacher,
-          );
+          (selected?.createdBy == widget.user.id ||
+              _classMembers.any(
+                (member) =>
+                    member.classId == selected?.id &&
+                    member.userId == widget.user.id &&
+                    member.role.isTeacher,
+              ));
     }
     final entry = column.entry;
     final teacherNumber = widget.user.number;
@@ -645,8 +647,17 @@ class _AttendanceManagementScreenState
               scrollDirection: Axis.horizontal,
               child: DataTable(
                 headingRowHeight: 96,
+                dataRowMinHeight: 56,
+                dataRowMaxHeight: 56,
+                horizontalMargin: 12,
+                columnSpacing: 16,
                 columns: [
-                  const DataColumn(label: Text('学生')),
+                  const DataColumn(
+                    label: SizedBox(
+                      width: 120,
+                      child: Text('学生', textAlign: TextAlign.center),
+                    ),
+                  ),
                   for (final column in columns)
                     DataColumn(
                       label: SizedBox(
@@ -677,21 +688,40 @@ class _AttendanceManagementScreenState
                   for (final student in _students)
                     DataRow(
                       cells: [
-                        DataCell(Text(student.displayName)),
+                        DataCell(
+                          SizedBox(
+                            width: 120,
+                            child: Text(
+                              student.displayName.replaceAll(
+                                RegExp(r'\s+'),
+                                '',
+                              ),
+                              maxLines: 1,
+                              softWrap: false,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ),
                         for (final column in columns)
                           DataCell(
-                            InkWell(
-                              onTap: _canRecordAttendance(column)
-                                  ? () => _chooseStatus(student.userId, column)
-                                  : null,
-                              child: Padding(
-                                padding: const EdgeInsets.all(12),
-                                child: Text(
-                                  _record(
-                                        student.userId,
-                                        column,
-                                      )?.status.label ??
-                                      '未登録',
+                            SizedBox(
+                              width: 132,
+                              child: InkWell(
+                                onTap: _canRecordAttendance(column)
+                                    ? () =>
+                                          _chooseStatus(student.userId, column)
+                                    : null,
+                                child: Center(
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(12),
+                                    child: Text(
+                                      _record(
+                                            student.userId,
+                                            column,
+                                          )?.status.label ??
+                                          '未登録',
+                                    ),
+                                  ),
                                 ),
                               ),
                             ),

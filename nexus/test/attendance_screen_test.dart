@@ -24,18 +24,10 @@ const _student = AppUser(
   id: 'student-1',
   email: 'student@example.test',
   role: UserRole.student,
-  displayName: '学生A',
+  displayName: '久能 俊輔',
   number: 'S001',
 );
 const _course = Course(id: 'IS', name: '情報システム科', years: 3);
-const _schoolClass = SchoolClass(
-  id: 'IS1A',
-  year: 2026,
-  courseId: 'IS',
-  grade: 1,
-  name: '1年A組',
-  createdBy: 'teacher-1',
-);
 const _subject = Subject(
   id: 'MATH',
   name: '数学',
@@ -49,21 +41,29 @@ Future<InMemoryAcademicRecordsRepository> _pumpAttendanceScreen(
   WidgetTester tester, {
   required bool addTeacherToClass,
 }) async {
+  final schoolClass = SchoolClass(
+    id: 'IS1A',
+    year: 2026,
+    courseId: 'IS',
+    grade: 1,
+    name: '1年A組',
+    createdBy: addTeacherToClass ? 'class-owner' : _teacher.id,
+  );
   final classes = InMemoryClassRepository(
     courses: [_course],
-    classes: [_schoolClass],
+    classes: [schoolClass],
   );
   final subjects = InMemorySubjectRepository(seed: [_subject]);
   final classRooms = InMemoryClassRoomRepository(classRepository: classes);
   await classRooms.addMember(
-    classId: _schoolClass.id,
+    classId: schoolClass.id,
     userId: _student.id,
     displayName: _student.displayName,
     role: UserRole.student,
   );
   if (addTeacherToClass) {
     await classRooms.addMember(
-      classId: _schoolClass.id,
+      classId: schoolClass.id,
       userId: _teacher.id,
       displayName: _teacher.displayName,
       role: _teacher.role,
@@ -75,7 +75,7 @@ Future<InMemoryAcademicRecordsRepository> _pumpAttendanceScreen(
     subjectRepository: subjects,
     seed: [
       TimetableEntry(
-        classId: _schoolClass.id,
+        classId: schoolClass.id,
         date: date,
         period: 1,
         subjectId: _subject.id,
@@ -102,18 +102,19 @@ Future<InMemoryAcademicRecordsRepository> _pumpAttendanceScreen(
 }
 
 void main() {
-  testWidgets('時間割科目を表示し、担当教員のみその列の一括出席を使える', (tester) async {
+  testWidgets('時間割科目を表示し、クラス作成教員はHR・担当科目の一括出席を使える', (tester) async {
     final records = await _pumpAttendanceScreen(
       tester,
       addTeacherToClass: false,
     );
 
+    expect(find.text('久能俊輔'), findsOneWidget);
     expect(find.text('1限\n数学'), findsOneWidget);
     final bulkButtons = tester
         .widgetList<TextButton>(find.widgetWithText(TextButton, '一括出席'))
         .toList();
     expect(bulkButtons, hasLength(2));
-    expect(bulkButtons.first.onPressed, isNull);
+    expect(bulkButtons.first.onPressed, isNotNull);
     expect(bulkButtons.last.onPressed, isNotNull);
 
     await tester.tap(find.widgetWithText(TextButton, '一括出席').last);
