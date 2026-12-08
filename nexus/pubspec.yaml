@@ -34,6 +34,9 @@ dependencies:
   shared_preferences: ^2.5.3
   # クラスルームでローカルファイルを選んでアップロード・保存する
   file_picker: ^10.3.0
+  # iPhone の Safari（Web）で、file_picker の画像選択が謎の丸（ダークは黒・ライトは白）を出す不具合の回避。
+  # iOS の Web だけ、押したボタンの位置にファイル選択のメニューを出すために使う
+  flutter_web_file_selector: ^0.3.1
   # 認証コードのメールを、アプリから SMTP（Gmail）へ直接送る
   mailer: ^6.1.2
   # Web では SMTP に直接繋げないので、メール送信サーバー（server/）を HTTP で呼ぶ

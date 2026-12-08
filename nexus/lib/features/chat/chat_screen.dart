@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_web_file_selector/flutter_web_file_selector.dart';
 
 import '../auth/image_picker_service.dart';
 import '../auth/user.dart';
@@ -906,9 +907,14 @@ class _ChatConversationState extends State<_ChatConversation> {
   // ---- 画像・装飾 ----
 
   Future<void> _pickImage() async {
+    await _attachImage(widget.imagePicker.pickImage);
+  }
+
+  /// [pick] で選ばれた画像を、送る前の状態にする（選び方は端末ごとに違うので、呼び出し側が渡す）
+  Future<void> _attachImage(Future<PickedLocalFile?> Function() pick) async {
     if (_editing != null || _sending) return;
     try {
-      final picked = await widget.imagePicker.pickImage();
+      final picked = await pick();
       if (picked == null) return;
       // 大きすぎる画像は、読み込む前に断る
       if (picked.size > kMaxChatImageBytes) {
@@ -1346,17 +1352,40 @@ class _ChatConversationState extends State<_ChatConversation> {
   }
 
   Widget _buildToolbar() {
+    final canPick = _editing == null && !_sending;
+    Widget imageButton = IconButton(
+      key: kChatImageButtonKey,
+      tooltip: '画像を添付',
+      iconSize: 20,
+      visualDensity: VisualDensity.compact,
+      icon: const Icon(Icons.image_outlined),
+      // 編集では画像を差し替えられない。
+      // iOS の Web では下の WebFileSelector がタップを受けて選択を開くので、押せる見た目にするだけ
+      onPressed: !canPick
+          ? null
+          : (WebFileSelector.isIOSWeb ? () {} : _pickImage),
+    );
+    // iPhone の Safari では file_picker のメニューが謎の丸で出てしまうので、
+    // ボタンの位置に出る WebFileSelector で選ぶ（押せないときは包まない）
+    if (WebFileSelector.isIOSWeb && canPick) {
+      imageButton = WebFileSelector(
+        accept: 'image/*',
+        multiple: false,
+        onData: (files) => _attachImage(() async {
+          if (files.isEmpty) return null;
+          final file = files.first;
+          return PickedLocalFile(
+            name: file.name,
+            size: await file.length(),
+            readBytes: file.readAsBytes,
+          );
+        }),
+        child: imageButton,
+      );
+    }
     return Row(
       children: [
-        IconButton(
-          key: kChatImageButtonKey,
-          tooltip: '画像を添付',
-          iconSize: 20,
-          visualDensity: VisualDensity.compact,
-          icon: const Icon(Icons.image_outlined),
-          // 編集では画像を差し替えられない
-          onPressed: _editing != null || _sending ? null : _pickImage,
-        ),
+        imageButton,
         IconButton(
           key: kChatFileButtonKey,
           tooltip: 'ファイルを添付',
