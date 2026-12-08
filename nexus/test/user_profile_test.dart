@@ -355,6 +355,11 @@ void main() {
     }
 
     testWidgets('学生は氏名・個人情報・ロール・学籍番号を確認できる', (tester) async {
+      tester.view.physicalSize = const Size(800, 1200);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
       final repo = InMemoryAuthRepository();
       final user = await createUser(tester, repo, _student());
       await pumpProfile(tester, repo: repo, user: user);
@@ -369,9 +374,30 @@ void main() {
       expect(find.text('S001'), findsOneWidget);
       expect(find.text('男性'), findsOneWidget);
       expect(find.text('2005年4月1日'), findsOneWidget);
-      expect(find.text('群馬県太田市あいう町1-2-3'), findsOneWidget);
-      expect(find.text('09012345678'), findsOneWidget);
-      expect(find.text('taro@example.com'), findsOneWidget);
+      expect(find.text('群馬県太田市あいう町1-2-3'), findsNothing);
+      expect(find.text('09012345678'), findsNothing);
+      expect(find.text('taro@example.com'), findsNothing);
+      expect(find.text('****'), findsWidgets);
+
+      Future<void> checkToggle(String label, String value) async {
+        final show = find.byTooltip('$labelを表示');
+        await tester.ensureVisible(show);
+        await tester.pumpAndSettle();
+        await tester.tap(show);
+        await tester.pumpAndSettle();
+        expect(find.text(value), findsOneWidget);
+
+        final hide = find.byTooltip('$labelを非表示');
+        await tester.ensureVisible(hide);
+        await tester.tap(hide);
+        await tester.pumpAndSettle();
+        expect(find.text(value), findsNothing);
+      }
+
+      await checkToggle('住所', '群馬県太田市あいう町1-2-3');
+      await checkToggle('電話番号②', '09012345678');
+      await checkToggle('ログイン用', 'taro@example.com');
+
       expect(find.text('作成できるユーザー'), findsOneWidget);
       expect(find.text('なし'), findsOneWidget);
     });
@@ -425,7 +451,8 @@ void main() {
 
       expect(tester.widget<Text>(find.byKey(kProfileRoleKey)).data, '管理者');
       expect(find.text('基本情報'), findsNothing);
-      expect(find.text('admin@example.com'), findsWidgets);
+      expect(find.text('admin@example.com'), findsNothing);
+      expect(find.text('****'), findsOneWidget);
     });
 
     testWidgets('画像を選ぶとアイコンが保存され、削除ボタンが出る。削除すると戻る', (tester) async {

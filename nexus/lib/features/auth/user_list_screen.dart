@@ -4,6 +4,7 @@ import '../school_class/class_repository.dart';
 import '../school_class/course.dart';
 import 'auth_repository.dart';
 import 'icon_image.dart';
+import 'sensitive_info_value.dart';
 import 'user.dart';
 import 'user_avatar.dart';
 import 'user_create_screen.dart';
@@ -347,6 +348,7 @@ class _UserListCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final displayName = user.role.isAdmin ? '管理者' : user.displayName;
 
     Color badgeColor;
     Color badgeTextColor;
@@ -373,7 +375,7 @@ class _UserListCard extends StatelessWidget {
         contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
         leading: UserAvatar(
           userId: user.id,
-          name: user.displayName,
+          name: displayName,
           cache: icons,
           radius: 22,
         ),
@@ -381,7 +383,7 @@ class _UserListCard extends StatelessWidget {
           children: [
             Expanded(
               child: Text(
-                user.displayName,
+                displayName,
                 style: theme.textTheme.titleMedium?.copyWith(
                   fontWeight: FontWeight.bold,
                 ),
@@ -415,12 +417,14 @@ class _UserListCard extends StatelessWidget {
                   '${user.role.isStudent ? '学籍番号' : '教員番号'}: ${user.number}',
                   style: theme.textTheme.bodySmall,
                 ),
-              Text(
-                user.email,
+              SensitiveInfoValue(
+                value: user.email,
+                label: 'ログイン用メールアドレス',
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: scheme.outline,
                 ),
-                overflow: TextOverflow.ellipsis,
+                compact: true,
+                maxLines: 1,
               ),
             ],
           ),
@@ -474,6 +478,9 @@ class _UserDetailSheet extends StatelessWidget {
             if (profile == null) {
               return const Center(child: Text('情報が見つかりません'));
             }
+            final profileName = user.role.isAdmin
+                ? '管理者'
+                : profile.fullName;
 
             return SelectionArea(
               child: ListView(
@@ -511,7 +518,7 @@ class _UserDetailSheet extends StatelessWidget {
                   Center(
                     child: UserAvatar(
                       userId: user.id,
-                      name: user.displayName,
+                      name: profileName,
                       cache: icons,
                       radius: 36,
                     ),
@@ -519,7 +526,7 @@ class _UserDetailSheet extends StatelessWidget {
                   const SizedBox(height: 12),
                   Center(
                     child: Text(
-                      profile.fullName,
+                      profileName,
                       style: theme.textTheme.headlineSmall?.copyWith(
                         fontWeight: FontWeight.bold,
                       ),
@@ -564,11 +571,19 @@ class _UserDetailSheet extends StatelessWidget {
                     if (profile.birthDateLabel.isNotEmpty)
                       _buildInfoTile('生年月日', profile.birthDateLabel),
                     if (profile.address.isNotEmpty)
-                      _buildInfoTile('住所', profile.address),
+                      _buildInfoTile('住所', profile.address, sensitive: true),
                     if (profile.phone2.isNotEmpty)
-                      _buildInfoTile('電話番号（携帯）', profile.phone2),
+                      _buildInfoTile(
+                        '電話番号（携帯）',
+                        profile.phone2,
+                        sensitive: true,
+                      ),
                     if (profile.phone1.isNotEmpty)
-                      _buildInfoTile('電話番号（固定）', profile.phone1),
+                      _buildInfoTile(
+                        '電話番号（固定）',
+                        profile.phone1,
+                        sensitive: true,
+                      ),
                     // 所属学科（学生のみ、登録順。先頭が主となる学科）
                     if (user.role.isStudent && profile.courseIds.isNotEmpty)
                       FutureBuilder<List<Course>>(
@@ -595,7 +610,11 @@ class _UserDetailSheet extends StatelessWidget {
                   const SizedBox(height: 16),
                   _buildSectionHeader(context, '登録メールアドレス'),
                   for (final e in profile.emails)
-                    _buildInfoTile(e.kind.label, e.address),
+                    _buildInfoTile(
+                      e.kind.label,
+                      e.address,
+                      sensitive: e.kind == EmailKind.login,
+                    ),
 
                   const SizedBox(height: 24),
                   FilledButton.tonal(
@@ -624,7 +643,11 @@ class _UserDetailSheet extends StatelessWidget {
     );
   }
 
-  Widget _buildInfoTile(String label, String value) {
+  Widget _buildInfoTile(
+    String label,
+    String value, {
+    bool sensitive = false,
+  }) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(
@@ -638,10 +661,16 @@ class _UserDetailSheet extends StatelessWidget {
             ),
           ),
           Expanded(
-            child: Text(
-              value,
-              style: const TextStyle(fontWeight: FontWeight.w500),
-            ),
+            child: sensitive
+                ? SensitiveInfoValue(
+                    value: value,
+                    label: label,
+                    style: const TextStyle(fontWeight: FontWeight.w500),
+                  )
+                : Text(
+                    value,
+                    style: const TextStyle(fontWeight: FontWeight.w500),
+                  ),
           ),
         ],
       ),

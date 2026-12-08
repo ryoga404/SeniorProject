@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'auth_repository.dart';
 import 'icon_image.dart';
 import 'image_picker_service.dart';
+import 'sensitive_info_value.dart';
 import 'user.dart';
 import 'user_avatar.dart';
 
@@ -17,7 +18,7 @@ const Key kProfileRoleKey = ValueKey('profile_role');
 ///   再起動しても残る。クラスルームの投稿者名の横にも出る）
 /// - アカウント: ロール、学籍番号／教員番号、作れるユーザーの種類
 /// - 基本情報: 氏名・ふりがな・性別・生年月日・住所（管理者は個人情報を持たないので出ない）
-/// - 連絡先: 電話番号と、登録しているメールアドレス
+/// - 連絡先: 電話番号と、登録しているメールアドレス。住所・電話番号・ログイン用メールは初期状態で非表示
 ///
 /// 見られるのは本人の情報だけ。
 class UserProfileScreen extends StatefulWidget {
@@ -168,7 +169,7 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
               _Row(label: 'ふりがな', value: profile.fullNameKana),
               _Row(label: '性別', value: profile.gender),
               _Row(label: '生年月日', value: profile.birthDateLabel),
-              _Row(label: '住所', value: profile.address),
+              _Row(label: '住所', value: profile.address, sensitive: true),
             ],
           ),
         ],
@@ -176,10 +177,14 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
         _Section(
           title: '連絡先',
           rows: [
-            _Row(label: '電話番号①', value: profile.phone1),
-            _Row(label: '電話番号②', value: profile.phone2),
+            _Row(label: '電話番号①', value: profile.phone1, sensitive: true),
+            _Row(label: '電話番号②', value: profile.phone2, sensitive: true),
             for (final email in profile.emails)
-              _Row(label: email.kind.label, value: email.address),
+              _Row(
+                label: email.kind.label,
+                value: email.address,
+                sensitive: email.kind == EmailKind.login,
+              ),
           ],
         ),
         const SizedBox(height: 8),
@@ -196,17 +201,18 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
   Widget _buildHeader(BuildContext context, UserProfile profile) {
     final theme = Theme.of(context);
     final user = profile.user;
+    final name = user.role.isAdmin ? '管理者' : profile.fullName;
     return Column(
       children: [
         UserAvatar(
           userId: user.id,
-          name: profile.fullName,
+          name: name,
           cache: widget.icons,
           radius: 56,
         ),
         const SizedBox(height: 12),
         Text(
-          profile.fullName,
+          name,
           style: theme.textTheme.headlineSmall
               ?.copyWith(fontWeight: FontWeight.bold),
           textAlign: TextAlign.center,
@@ -280,11 +286,17 @@ class _Section extends StatelessWidget {
 }
 
 class _Row extends StatelessWidget {
-  const _Row({required this.label, required this.value, this.valueKey});
+  const _Row({
+    required this.label,
+    required this.value,
+    this.valueKey,
+    this.sensitive = false,
+  });
 
   final String label;
   final String value;
   final Key? valueKey;
+  final bool sensitive;
 
   @override
   Widget build(BuildContext context) {
@@ -302,7 +314,11 @@ class _Row extends StatelessWidget {
                   ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
             ),
           ),
-          Expanded(child: Text(value, key: valueKey)),
+          Expanded(
+            child: sensitive
+                ? SensitiveInfoValue(value: value, label: label)
+                : Text(value, key: valueKey),
+          ),
         ],
       ),
     );

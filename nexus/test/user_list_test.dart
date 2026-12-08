@@ -143,7 +143,8 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('ユーザー一覧'), findsOneWidget);
-      expect(find.text('admin@example.com'), findsAtLeastNWidgets(1));
+      expect(find.text('admin@example.com'), findsNothing);
+      expect(find.text('****'), findsNWidgets(3));
       expect(find.text('佐藤 先生'), findsOneWidget);
       expect(find.text('山田 太郎'), findsOneWidget);
       expect(find.text('教員番号: T001'), findsOneWidget);
@@ -200,12 +201,18 @@ void main() {
       await tester.tap(find.byKey(kUserListCategoryAdminKey));
       await tester.pumpAndSettle();
 
-      expect(find.text('admin@example.com'), findsAtLeastNWidgets(1));
+      expect(find.text('admin@example.com'), findsNothing);
+      expect(find.text('****'), findsOneWidget);
       expect(find.text('佐藤 先生'), findsNothing);
       expect(find.text('山田 太郎'), findsNothing);
     });
 
     testWidgets('ユーザーカードをタップすると詳細シートが表示され、閉じるボタンで閉じる', (tester) async {
+      tester.view.physicalSize = const Size(800, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
       await tester.pumpWidget(createScreen(currentUser: admin));
       await tester.pumpAndSettle();
 
@@ -218,8 +225,34 @@ void main() {
       expect(find.text('アカウント情報'), findsOneWidget);
       expect(find.text('S001'), findsOneWidget);
       expect(find.text('やまだ たろう'), findsOneWidget);
+      expect(find.text('群馬県太田市1-2-3'), findsNothing);
+      expect(find.text('09012345678'), findsNothing);
+      expect(find.text('yamada@example.com'), findsNothing);
+
+      final detailScrollable = find
+          .descendant(
+            of: find.byType(DraggableScrollableSheet),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      Future<void> reveal(String label, String value) async {
+        final button = find.byTooltip('$labelを表示');
+        await tester.scrollUntilVisible(
+          button,
+          100,
+          scrollable: detailScrollable,
+        );
+        await tester.tap(button);
+        await tester.pumpAndSettle();
+        expect(find.text(value), findsOneWidget);
+      }
+
+      await reveal('住所', '群馬県太田市1-2-3');
+      await reveal('ログイン用', 'yamada@example.com');
 
       // 閉じるボタンをタップ
+      await tester.drag(detailScrollable, const Offset(0, 1000));
+      await tester.pumpAndSettle();
       await tester.tap(find.byIcon(Icons.close));
       await tester.pumpAndSettle();
 
