@@ -717,12 +717,11 @@ void main() {
       await tester.tap(cell('A', thisMonday, 2));
       await tester.pumpAndSettle();
 
-      expect(
-        tester
-            .widget<SwitchListTile>(find.byKey(const ValueKey('exam_switch')))
-            .value,
-        isTrue,
-      );
+      final examSwitch =
+          tester.widget<SwitchListTile>(find.byKey(const ValueKey('exam_switch')));
+      expect(examSwitch.value, isTrue);
+      expect(examSwitch.selected, isTrue);
+      expect(examSwitch.selectedTileColor, const Color(0xFFDCEBFF));
 
       await tester.ensureVisible(find.byKey(const ValueKey('exam_switch')));
       await tester.tap(find.byKey(const ValueKey('exam_switch')));

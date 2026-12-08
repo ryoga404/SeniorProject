@@ -598,6 +598,12 @@ class _TimetableEditDialogState extends State<_TimetableEditDialog> {
               SwitchListTile(
                 key: const ValueKey('exam_switch'),
                 contentPadding: EdgeInsets.zero,
+                tileColor: Colors.transparent,
+                selected: _isExam,
+                selectedTileColor: const Color(0xFFDCEBFF),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
                 title: const Text('科目試験'),
                 subtitle: const Text('青文字・青いマスで表示されます'),
                 value: _isExam,
