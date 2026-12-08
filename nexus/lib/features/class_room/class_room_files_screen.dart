@@ -2,8 +2,10 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
+import '../auth/mono_form_theme.dart';
 import '../auth/user.dart';
 import '../school_class/school_class.dart';
+import '../shell/mono_list_widgets.dart';
 import 'class_room.dart';
 import 'class_room_repository.dart';
 import 'file_preview.dart';
@@ -180,18 +182,21 @@ class _ClassRoomFilesScreenState extends State<ClassRoomFilesScreen> {
     }
     Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (_) => Scaffold(
-          appBar: AppBar(
-            title: Text(file.name),
-            actions: [
-              IconButton(
-                tooltip: 'ダウンロード',
-                icon: const Icon(Icons.download_outlined),
-                onPressed: () => _download(file),
-              ),
-            ],
+        builder: (routeContext) => Theme(
+          data: monoScreenTheme(Theme.of(routeContext)),
+          child: Scaffold(
+            appBar: AppBar(
+              title: Text(file.name),
+              actions: [
+                IconButton(
+                  tooltip: 'ダウンロード',
+                  icon: const Icon(Icons.download_outlined),
+                  onPressed: () => _download(file),
+                ),
+              ],
+            ),
+            body: _previewBody(file, bytes),
           ),
-          body: _previewBody(file, bytes),
         ),
       ),
     );
@@ -207,7 +212,7 @@ class _ClassRoomFilesScreenState extends State<ClassRoomFilesScreen> {
           return const Center(child: CircularProgressIndicator());
         }
         if (snapshot.hasError || !snapshot.hasData) {
-          return const Center(child: Text('ファイルを開けませんでした'));
+          return const MonoMessage('ファイルを開けませんでした');
         }
         return FilePreview(
           name: file.name,
@@ -221,27 +226,30 @@ class _ClassRoomFilesScreenState extends State<ClassRoomFilesScreen> {
   /// 右のビュー（ファイル未選択のときは案内）
   Widget _buildPreviewPane() {
     final file = _selected;
-    final theme = Theme.of(context);
     if (file == null) {
-      return const Center(child: Text('ファイルを選ぶと、ここで開きます'));
+      return const MonoMessage('ファイルを選ぶと、ここで開きます');
     }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+          padding: const EdgeInsets.fromLTRB(16, 6, 8, 6),
           child: Row(
             children: [
               Expanded(
                 child: Text(
                   file.name,
-                  style: theme.textTheme.titleMedium,
                   overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                    color: kMonoInk,
+                  ),
                 ),
               ),
               IconButton(
                 tooltip: '閉じる',
-                icon: const Icon(Icons.close),
+                icon: const Icon(Icons.close, color: kMonoGrey),
                 onPressed: () => setState(() {
                   _selected = null;
                   _selectedBytes = null;
@@ -257,7 +265,7 @@ class _ClassRoomFilesScreenState extends State<ClassRoomFilesScreen> {
   }
 
   Future<void> _delete(ClassFile file) async {
-    final ok = await showDialog<bool>(
+    final ok = await showMonoDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('ファイルを削除'),
@@ -293,89 +301,134 @@ class _ClassRoomFilesScreenState extends State<ClassRoomFilesScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: Text('ファイル ・ ${widget.schoolClass.name}'),
-        bottom: _busy
-            ? const PreferredSize(
-                preferredSize: Size.fromHeight(2),
-                child: LinearProgressIndicator(minHeight: 2),
-              )
-            : null,
-      ),
-      floatingActionButton: FloatingActionButton.extended(
-        key: kUploadButtonKey,
-        onPressed: _busy ? null : _upload,
-        icon: const Icon(Icons.upload_file),
-        label: const Text('アップロード'),
-      ),
-      body: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
-            child: Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _search,
-                    decoration: const InputDecoration(
-                      labelText: 'ファイルを検索',
-                      prefixIcon: Icon(Icons.search),
-                      border: OutlineInputBorder(),
-                    ),
-                    onChanged: (_) => _load(),
+    return Theme(
+      data: monoScreenTheme(Theme.of(context)),
+      child: Scaffold(
+        appBar: AppBar(
+          title: Text('ファイル ・ ${widget.schoolClass.name}'),
+          bottom: _busy
+              ? const PreferredSize(
+                  preferredSize: Size.fromHeight(2),
+                  child: LinearProgressIndicator(
+                    minHeight: 2,
+                    backgroundColor: kMonoLine,
                   ),
-                ),
-                const SizedBox(width: 8),
-                DropdownButton<ClassFileSort>(
-                  value: _sort,
-                  onChanged: _busy
-                      ? null
-                      : (value) {
-                          if (value == null) return;
-                          setState(() => _sort = value);
-                          _load();
-                        },
-                  items: const [
-                    DropdownMenuItem(
-                      value: ClassFileSort.newest,
-                      child: Text('新しい順'),
-                    ),
-                    DropdownMenuItem(
-                      value: ClassFileSort.oldest,
-                      child: Text('古い順'),
-                    ),
-                    DropdownMenuItem(
-                      value: ClassFileSort.nameAscending,
-                      child: Text('名前順'),
-                    ),
-                    DropdownMenuItem(
-                      value: ClassFileSort.sizeDescending,
-                      child: Text('サイズ順'),
-                    ),
-                  ],
+                )
+              : null,
+        ),
+        body: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+          child: MonoPanel(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _buildToolbar(),
+                const Divider(height: 1),
+                Expanded(
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final split = constraints.maxWidth >= kFilesSplitMinWidth;
+                      if (!split) return _buildBody(split: false);
+                      // 左に一覧、右にその場で開いたファイル
+                      return Row(
+                        children: [
+                          SizedBox(
+                            width: (constraints.maxWidth * 0.4)
+                                .clamp(320.0, 480.0)
+                                .toDouble(),
+                            child: _buildBody(split: true),
+                          ),
+                          const VerticalDivider(width: 1),
+                          Expanded(child: _buildPreviewPane()),
+                        ],
+                      );
+                    },
+                  ),
                 ),
               ],
             ),
           ),
-          Expanded(
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final split = constraints.maxWidth >= kFilesSplitMinWidth;
-                if (!split) return _buildBody(split: false);
-                // 左に一覧、右にその場で開いたファイル
-                return Row(
-                  children: [
-                    SizedBox(
-                      width: (constraints.maxWidth * 0.4).clamp(320.0, 480.0).toDouble(),
-                      child: _buildBody(split: true),
-                    ),
-                    const VerticalDivider(width: 1),
-                    Expanded(child: _buildPreviewPane()),
-                  ],
-                );
-              },
+        ),
+      ),
+    );
+  }
+
+  Widget _buildToolbar() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 220, maxWidth: 360),
+            child: SizedBox(
+              height: 40,
+              child: TextField(
+                controller: _search,
+                decoration: const InputDecoration(
+                  hintText: 'ファイル名で検索',
+                  prefixIcon: Icon(Icons.search, size: 20),
+                  isDense: true,
+                  contentPadding: EdgeInsets.symmetric(horizontal: 12),
+                ),
+                onChanged: (_) => _load(),
+              ),
             ),
+          ),
+          SizedBox(
+            width: 140,
+            child: DropdownButtonFormField<ClassFileSort>(
+              initialValue: _sort,
+              isExpanded: true,
+              dropdownColor: Colors.white,
+              borderRadius: BorderRadius.circular(10),
+              focusColor: Colors.transparent,
+              icon: const Icon(Icons.expand_more, color: kMonoGrey),
+              style: const TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w400,
+                color: kMonoInk,
+              ),
+              decoration: const InputDecoration(
+                isDense: true,
+                contentPadding:
+                    EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              ),
+              onChanged: _busy
+                  ? null
+                  : (value) {
+                      if (value == null) return;
+                      setState(() => _sort = value);
+                      _load();
+                    },
+              items: const [
+                DropdownMenuItem(
+                  value: ClassFileSort.newest,
+                  child: Text('新しい順'),
+                ),
+                DropdownMenuItem(
+                  value: ClassFileSort.oldest,
+                  child: Text('古い順'),
+                ),
+                DropdownMenuItem(
+                  value: ClassFileSort.nameAscending,
+                  child: Text('名前順'),
+                ),
+                DropdownMenuItem(
+                  value: ClassFileSort.sizeDescending,
+                  child: Text('サイズ順'),
+                ),
+              ],
+            ),
+          ),
+          FilledButton.icon(
+            key: kUploadButtonKey,
+            style: kMonoCompactFilled,
+            onPressed: _busy ? null : _upload,
+            icon: const Icon(Icons.upload_file_outlined, size: 18),
+            label: const Text('アップロード'),
           ),
         ],
       ),
@@ -388,38 +441,45 @@ class _ClassRoomFilesScreenState extends State<ClassRoomFilesScreen> {
     }
     final error = _loadError;
     if (error != null) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Text(error, textAlign: TextAlign.center),
-        ),
-      );
+      return MonoMessage(error);
     }
     if (_files.isEmpty) {
-      return const Center(
-        child: Padding(
-          padding: EdgeInsets.all(24),
-          child: Text(
-            'まだファイルがありません\n「アップロード」から追加できます',
-            textAlign: TextAlign.center,
-          ),
-        ),
-      );
+      return const MonoMessage('まだファイルがありません\n「アップロード」から追加できます');
     }
 
     return ListView.separated(
-      padding: const EdgeInsets.only(bottom: 88),
       itemCount: _files.length,
       separatorBuilder: (_, __) => const Divider(height: 1),
       itemBuilder: (context, index) {
         final file = _files[index];
         return ListTile(
           selected: split && _selected?.id == file.id,
-          leading: Icon(_iconFor(file.name)),
-          title: Text(file.name, maxLines: 2, overflow: TextOverflow.ellipsis),
+          selectedTileColor: kMonoSoft,
+          selectedColor: kMonoInk,
+          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
+          leading: Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              color: kMonoSoft,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Icon(_iconFor(file.name), size: 20, color: kMonoInk),
+          ),
+          title: Text(
+            file.name,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
+              color: kMonoInk,
+            ),
+          ),
           subtitle: Text(
             '${formatFileSize(file.size)} ・ ${file.uploader} ・ '
             '${formatClassRoomDateTime(file.uploadedAt)}',
+            style: const TextStyle(fontSize: 12, color: kMonoGrey),
           ),
           onTap: _busy ? null : () => _open(file, split: split),
           trailing: Row(
@@ -427,7 +487,8 @@ class _ClassRoomFilesScreenState extends State<ClassRoomFilesScreen> {
             children: [
               IconButton(
                 tooltip: 'ダウンロード',
-                icon: const Icon(Icons.download_outlined),
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.download_outlined, color: kMonoGrey),
                 onPressed: _busy ? null : () => _download(file),
               ),
               if (canManageClassRoomContent(
@@ -438,7 +499,8 @@ class _ClassRoomFilesScreenState extends State<ClassRoomFilesScreen> {
               ))
                 IconButton(
                   tooltip: '削除',
-                  icon: const Icon(Icons.delete_outline),
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.delete_outline, color: kMonoGrey),
                   onPressed: _busy ? null : () => _delete(file),
                 ),
             ],

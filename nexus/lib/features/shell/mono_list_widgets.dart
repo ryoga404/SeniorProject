@@ -19,6 +19,20 @@ final ButtonStyle kMonoCompactOutlined = OutlinedButton.styleFrom(
   padding: const EdgeInsets.symmetric(horizontal: 14),
 );
 
+/// 画面全体用のモノトーンテーマ。フォーム用のテーマに、背景と同じ色の上部バー（AppBar）を足す。
+/// 画面ごとに Navigator で開く画面（アプリのテーマが当たってしまう画面）の一番外側に使う
+ThemeData monoScreenTheme(ThemeData base) {
+  return monoFormTheme(base).copyWith(
+    appBarTheme: const AppBarTheme(
+      backgroundColor: kMonoBackground,
+      foregroundColor: kMonoInk,
+      surfaceTintColor: Colors.transparent,
+      elevation: 0,
+      scrolledUnderElevation: 0,
+    ),
+  );
+}
+
 /// ダイアログ用のモノトーンテーマ。フォーム用のテーマに、白い角丸のダイアログと
 /// 幅いっぱいにならないボタンを足す
 ThemeData monoDialogTheme(ThemeData base) {

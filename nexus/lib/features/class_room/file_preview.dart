@@ -4,6 +4,9 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:printing/printing.dart';
 
+import '../auth/mono_form_theme.dart';
+import '../shell/mono_list_widgets.dart';
+
 /// ファイルをその場で開いて見せるときの種類
 enum FilePreviewKind { image, pdf, text, unsupported }
 
@@ -99,7 +102,12 @@ class FilePreview extends StatelessWidget {
           padding: const EdgeInsets.all(16),
           child: SelectableText(
             clipped ? '$text\n…（以降は省略しました）' : text,
-            style: const TextStyle(fontFamily: 'monospace'),
+            style: const TextStyle(
+              fontFamily: 'monospace',
+              fontSize: 13,
+              height: 1.5,
+              color: kMonoInk,
+            ),
           ),
         );
       case FilePreviewKind.unsupported:
@@ -108,9 +116,10 @@ class FilePreview extends StatelessWidget {
           'この種類のファイルはここでは開けません',
           action: onDownload == null
               ? null
-              : FilledButton.tonalIcon(
+              : FilledButton.icon(
+                  style: kMonoCompactFilled,
                   onPressed: onDownload,
-                  icon: const Icon(Icons.download_outlined),
+                  icon: const Icon(Icons.download_outlined, size: 18),
                   label: const Text('ダウンロード'),
                 ),
         );
@@ -122,7 +131,7 @@ class FilePreview extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(text),
+          Text(text, style: const TextStyle(color: kMonoGrey)),
           if (action != null) ...[const SizedBox(height: 12), action],
         ],
       ),

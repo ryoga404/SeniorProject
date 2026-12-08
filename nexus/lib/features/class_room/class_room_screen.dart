@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../auth/auth_repository.dart';
 import '../auth/image_picker_service.dart';
+import '../auth/mono_form_theme.dart';
 import '../auth/user.dart';
 import '../auth/user_avatar.dart';
 import '../auth/user_profile_dialog.dart';
@@ -9,6 +10,7 @@ import '../chat/chat.dart' show stripChatMarkup;
 import '../chat/chat_markup.dart';
 import '../notification/class_room_notifier.dart';
 import '../school_class/school_class.dart';
+import '../shell/mono_list_widgets.dart';
 import 'class_room.dart';
 import 'class_room_files_screen.dart';
 import 'class_room_post_widgets.dart';
@@ -34,6 +36,9 @@ Key kPostRecipientKey(String userId) =>
 const Key kFilesButtonKey = ValueKey('class_room_files_button');
 const Key kMembersButtonKey = ValueKey('class_room_members_button');
 const Key kTimetableButtonKey = ValueKey('class_room_timetable_button');
+
+/// 掲示板の中身の最大幅（広い画面で投稿が横に伸びすぎないように）
+const double _kBoardMaxWidth = 900;
 
 /// クラスルーム画面。
 ///
@@ -176,7 +181,7 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
     final candidates =
         canRestrict ? await _loadRecipientCandidates() : const <ClassMember>[];
     if (!mounted) return;
-    final input = await showDialog<_PostInput>(
+    final input = await showMonoDialog<_PostInput>(
       context: context,
       builder: (_) => _PostComposeDialog(
         existing: existing,
@@ -226,7 +231,7 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
   }
 
   Future<void> _delete(ClassPost post) async {
-    final ok = await showDialog<bool>(
+    final ok = await showMonoDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('投稿を削除'),
@@ -258,7 +263,7 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
 
   /// 投稿にコメントする。[parent] を渡すと、そのコメントへの返信になる
   Future<void> _comment(ClassPost post, [ClassReply? parent]) async {
-    final body = await showDialog<String>(
+    final body = await showMonoDialog<String>(
       context: context,
       builder: (_) => _ReplyDialog(replyTo: parent),
     );
@@ -327,7 +332,7 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
       classId: widget.schoolClass.id,
     );
     if (!mounted) return;
-    await showDialog<void>(
+    await showMonoDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('既読者'),
@@ -337,10 +342,20 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('${summary.readers.length} / ${summary.memberCount}人が既読'),
+              Text(
+                '${summary.readers.length} / ${summary.memberCount}人が既読',
+                style: const TextStyle(color: kMonoGrey),
+              ),
+              const SizedBox(height: 8),
               const Divider(),
               if (summary.readers.isEmpty)
-                const Text('まだ既読者はいません')
+                const Padding(
+                  padding: EdgeInsets.only(top: 8),
+                  child: Text(
+                    'まだ既読者はいません',
+                    style: TextStyle(color: kMonoGrey),
+                  ),
+                )
               else
                 Flexible(
                   child: ListView.builder(
@@ -350,14 +365,21 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
                       final reader = summary.readers[index];
                       return ListTile(
                         dense: true,
+                        contentPadding: EdgeInsets.zero,
                         leading: UserAvatar(
                           userId: reader.userId,
                           name: reader.displayName,
                           cache: widget.iconCache,
                           radius: 14,
                         ),
-                        title: Text(reader.displayName),
-                        subtitle: Text(formatClassRoomDateTime(reader.readAt)),
+                        title: Text(
+                          reader.displayName,
+                          style: const TextStyle(color: kMonoInk),
+                        ),
+                        subtitle: Text(
+                          formatClassRoomDateTime(reader.readAt),
+                          style: const TextStyle(color: kMonoGrey),
+                        ),
                       );
                     },
                   ),
@@ -382,7 +404,7 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
     final current = await widget.repository.members(widget.schoolClass.id);
     if (!mounted) return;
     final selected = current.map((member) => member.userId).toSet();
-    await showDialog<void>(
+    await showMonoDialog<void>(
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setDialogState) => AlertDialog(
@@ -391,14 +413,22 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
             width: 420,
             height: 420,
             child: students.isEmpty
-                ? const Center(child: Text('登録済みの学生がいません'))
+                ? const MonoMessage('登録済みの学生がいません')
                 : ListView(
                     children: [
                       for (final student in students)
                         CheckboxListTile(
                           value: selected.contains(student.id),
-                          title: Text(student.displayName),
-                          subtitle: Text(student.number ?? student.email),
+                          contentPadding: EdgeInsets.zero,
+                          controlAffinity: ListTileControlAffinity.leading,
+                          title: Text(
+                            student.displayName,
+                            style: const TextStyle(color: kMonoInk),
+                          ),
+                          subtitle: Text(
+                            student.number ?? student.email,
+                            style: const TextStyle(color: kMonoGrey),
+                          ),
                           onChanged: (value) async {
                             if (value == true) {
                               await widget.repository.addMember(
@@ -464,6 +494,7 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
   Widget _memberTile(ClassMember member) {
     return ListTile(
       dense: true,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 4),
       leading: UserAvatarButton(
         userId: member.userId,
         name: member.displayName,
@@ -472,8 +503,14 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
         icons: widget.iconCache,
         radius: 14,
       ),
-      title: Text(member.displayName),
-      subtitle: Text(member.role.label),
+      title: Text(
+        member.displayName,
+        style: const TextStyle(color: kMonoInk),
+      ),
+      subtitle: Text(
+        member.role.label,
+        style: const TextStyle(color: kMonoGrey),
+      ),
     );
   }
 
@@ -482,7 +519,7 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
     if (!mounted) return;
     final canInvite = widget.actorRole?.isStaff ?? false;
     final email = TextEditingController();
-    await showDialog<void>(
+    await showMonoDialog<void>(
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setDialogState) => AlertDialog(
@@ -506,7 +543,10 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
                       ),
                       IconButton(
                         tooltip: '招待',
-                        icon: const Icon(Icons.person_add_outlined),
+                        icon: const Icon(
+                          Icons.person_add_outlined,
+                          color: kMonoInk,
+                        ),
                         onPressed: () async {
                           try {
                             await widget.repository.inviteMemberByEmail(
@@ -526,7 +566,7 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
                 if (canInvite) const Divider(),
                 Expanded(
                   child: members.isEmpty
-                      ? const Center(child: Text('参加メンバーがいません'))
+                      ? const MonoMessage('参加メンバーがいません')
                       : ListView(
                           children: [
                             ..._memberSection(
@@ -566,15 +606,10 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
   /// 見出しつきのメンバー一覧（誰もいない章は出さない）
   List<Widget> _memberSection(String title, List<ClassMember> people) {
     if (people.isEmpty) return const [];
-    final theme = Theme.of(context);
     return [
       Padding(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-        child: Text(
-          '$title（${people.length}人）',
-          style: theme.textTheme.labelLarge
-              ?.copyWith(color: theme.colorScheme.primary),
-        ),
+        padding: const EdgeInsets.fromLTRB(4, 12, 4, 4),
+        child: Text('$title（${people.length}人）', style: kMonoColumnStyle),
       ),
       for (final member in people) _memberTile(member),
     ];
@@ -597,34 +632,41 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('クラスルーム'),
-        actions: [
-          if (widget.authRepository != null &&
-              (widget.actorRole?.isStaff ?? false))
-            IconButton(
-              tooltip: 'クラス所属',
-              icon: const Icon(Icons.group_outlined),
-              onPressed: _manageMembers,
+    return Theme(
+      data: monoScreenTheme(Theme.of(context)),
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('クラスルーム'),
+          actions: [
+            if (widget.authRepository != null &&
+                (widget.actorRole?.isStaff ?? false))
+              IconButton(
+                tooltip: 'クラス所属',
+                icon: const Icon(Icons.group_outlined),
+                onPressed: _manageMembers,
+              ),
+          ],
+        ),
+        body: Align(
+          alignment: Alignment.topCenter,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: _kBoardMaxWidth),
+            child: Column(
+              children: [
+                _buildHeader(),
+                _buildBoardHeader(),
+                Expanded(child: _buildBoard()),
+              ],
             ),
-        ],
+          ),
+        ),
+        bottomNavigationBar: _buildBottomBar(),
       ),
-      body: Column(
-        children: [
-          _buildHeader(),
-          const Divider(height: 1),
-          _buildBoardHeader(),
-          Expanded(child: _buildBoard()),
-        ],
-      ),
-      bottomNavigationBar: _buildBottomBar(),
     );
   }
 
-  /// クラス名
+  /// クラス名と、年度・学科・学年
   Widget _buildHeader() {
-    final theme = Theme.of(context);
     final c = widget.schoolClass;
     final detail = [
       '${c.year}年度',
@@ -632,46 +674,61 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
       '${c.grade}年',
     ].join(' ・ ');
 
-    return Container(
-      width: double.infinity,
-      color: theme.colorScheme.primaryContainer,
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            c.name,
-            style: theme.textTheme.headlineSmall?.copyWith(
-              fontWeight: FontWeight.bold,
-              color: theme.colorScheme.onPrimaryContainer,
-            ),
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      child: MonoPanel(
+        child: Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                c.name,
+                style: const TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.bold,
+                  color: kMonoInk,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                detail,
+                style: const TextStyle(fontSize: 13, color: kMonoGrey),
+              ),
+            ],
           ),
-          const SizedBox(height: 2),
-          Text(
-            detail,
-            style: theme.textTheme.bodyMedium
-                ?.copyWith(color: theme.colorScheme.onPrimaryContainer),
-          ),
-        ],
+        ),
       ),
     );
   }
 
   /// 「掲示板」の見出しと投稿ボタン
   Widget _buildBoardHeader() {
-    final theme = Theme.of(context);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 8, 12, 0),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
       child: Row(
         children: [
-          Icon(Icons.forum_outlined, color: theme.colorScheme.primary),
-          const SizedBox(width: 8),
-          Text('掲示板', style: theme.textTheme.titleMedium),
+          const Text(
+            '掲示板',
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w700,
+              color: kMonoInk,
+            ),
+          ),
+          const SizedBox(width: 10),
+          if (!_loading && _loadError == null)
+            Text(
+              '${_posts.length}件',
+              style: const TextStyle(fontSize: 13, color: kMonoGrey),
+            ),
           const Spacer(),
-          FilledButton.tonalIcon(
+          FilledButton.icon(
             key: kPostButtonKey,
+            style: kMonoCompactFilled,
             onPressed: _compose,
-            icon: const Icon(Icons.edit_outlined),
+            icon: const Icon(Icons.edit_outlined, size: 18),
             label: const Text('新しい投稿'),
           ),
         ],
@@ -685,20 +742,15 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
     }
     final error = _loadError;
     if (error != null) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Text(error, textAlign: TextAlign.center),
-        ),
-      );
+      return MonoMessage(error);
     }
     if (_posts.isEmpty) {
-      return const Center(child: Text('まだ投稿がありません'));
+      return const MonoMessage('まだ投稿がありません');
     }
     return ListView.separated(
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
       itemCount: _posts.length,
-      separatorBuilder: (_, __) => const SizedBox(height: 8),
+      separatorBuilder: (_, __) => const SizedBox(height: 12),
       itemBuilder: (context, index) {
         final post = _posts[index];
         final actorRole = widget.actorRole ?? UserRole.admin;
@@ -732,8 +784,6 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
 
   /// 下部の「ファイル｜メンバー｜時間割」
   Widget _buildBottomBar() {
-    final scheme = Theme.of(context).colorScheme;
-
     Widget item(Key key, IconData icon, String label, VoidCallback onTap) {
       return Expanded(
         child: InkWell(
@@ -742,55 +792,59 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(icon),
-              const SizedBox(height: 2),
-              Text(label, style: Theme.of(context).textTheme.labelMedium),
+              Icon(icon, size: 22, color: kMonoInk),
+              const SizedBox(height: 3),
+              Text(
+                label,
+                style: const TextStyle(fontSize: 12, color: kMonoInk),
+              ),
             ],
           ),
         ),
       );
     }
 
+    const divider = VerticalDivider(
+      width: 1,
+      indent: 14,
+      endIndent: 14,
+      color: kMonoLine,
+    );
+
     return Material(
-      color: scheme.surfaceContainer,
-      elevation: 3,
-      child: SafeArea(
-        top: false,
-        child: SizedBox(
-          height: 64,
-          child: Row(
-            children: [
-              item(
-                kFilesButtonKey,
-                Icons.folder_outlined,
-                'ファイル',
-                _openFiles,
-              ),
-              VerticalDivider(
-                width: 1,
-                indent: 12,
-                endIndent: 12,
-                color: scheme.outlineVariant,
-              ),
-              item(
-                kMembersButtonKey,
-                Icons.group_outlined,
-                'メンバー',
-                _openMembers,
-              ),
-              VerticalDivider(
-                width: 1,
-                indent: 12,
-                endIndent: 12,
-                color: scheme.outlineVariant,
-              ),
-              item(
-                kTimetableButtonKey,
-                Icons.calendar_month_outlined,
-                '時間割',
-                widget.onOpenTimetable,
-              ),
-            ],
+      color: Colors.white,
+      child: DecoratedBox(
+        decoration: const BoxDecoration(
+          border: Border(top: BorderSide(color: kMonoLine)),
+        ),
+        child: SafeArea(
+          top: false,
+          child: SizedBox(
+            height: 60,
+            child: Row(
+              children: [
+                item(
+                  kFilesButtonKey,
+                  Icons.folder_outlined,
+                  'ファイル',
+                  _openFiles,
+                ),
+                divider,
+                item(
+                  kMembersButtonKey,
+                  Icons.group_outlined,
+                  'メンバー',
+                  _openMembers,
+                ),
+                divider,
+                item(
+                  kTimetableButtonKey,
+                  Icons.calendar_month_outlined,
+                  '時間割',
+                  widget.onOpenTimetable,
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -930,6 +984,32 @@ class _PostComposeDialogState extends State<_PostComposeDialog> {
     }
   }
 
+  /// タグの選択肢。選んでいるものは黒地に白文字
+  Widget _tagChip(ClassPostTag tag) {
+    final selected = _tags.contains(tag);
+    return FilterChip(
+      key: kPostTagKey(tag),
+      label: Text(tag.label),
+      selected: selected,
+      showCheckmark: false,
+      visualDensity: VisualDensity.compact,
+      backgroundColor: Colors.white,
+      selectedColor: kMonoInk,
+      side: BorderSide(color: selected ? kMonoInk : kMonoLine),
+      labelStyle: TextStyle(
+        fontSize: 13,
+        color: selected ? Colors.white : kMonoInk,
+      ),
+      onSelected: (value) => setState(() {
+        if (value) {
+          _tags.add(tag);
+        } else {
+          _tags.remove(tag);
+        }
+      }),
+    );
+  }
+
   /// 「特定の学生だけに公開」の設定（教員だけに出す）。オフならクラスの全員に公開
   List<Widget> _buildRestrictSection(ThemeData theme) {
     if (!widget.canRestrict) return const [];
@@ -938,9 +1018,13 @@ class _PostComposeDialogState extends State<_PostComposeDialog> {
       SwitchListTile(
         key: kPostRestrictKey,
         contentPadding: EdgeInsets.zero,
-        title: const Text('特定の学生だけに公開'),
+        title: const Text(
+          '特定の学生だけに公開',
+          style: TextStyle(fontSize: 14, color: kMonoInk),
+        ),
         subtitle: Text(
           _restricted ? '選んだ学生・自分・管理者だけが見られます' : 'オフならクラスの全員に公開します',
+          style: const TextStyle(fontSize: 12, color: kMonoGrey),
         ),
         value: _restricted,
         onChanged: (value) => setState(() {
@@ -950,11 +1034,11 @@ class _PostComposeDialogState extends State<_PostComposeDialog> {
       ),
       if (_restricted) ...[
         if (candidates.isEmpty)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
+          const Padding(
+            padding: EdgeInsets.only(bottom: 8),
             child: Text(
               'このクラスに所属する学生がいません。先に「クラス所属」で学生を追加してください',
-              style: theme.textTheme.bodySmall,
+              style: TextStyle(fontSize: 12, color: kMonoGrey),
             ),
           )
         else ...[
@@ -962,7 +1046,7 @@ class _PostComposeDialogState extends State<_PostComposeDialog> {
             children: [
               Text(
                 '公開する学生（${_recipients.length}/${candidates.length}人）',
-                style: theme.textTheme.labelLarge,
+                style: kMonoColumnStyle,
               ),
               const Spacer(),
               TextButton(
@@ -986,7 +1070,10 @@ class _PostComposeDialogState extends State<_PostComposeDialog> {
                     dense: true,
                     contentPadding: EdgeInsets.zero,
                     controlAffinity: ListTileControlAffinity.leading,
-                    title: Text(member.displayName),
+                    title: Text(
+                      member.displayName,
+                      style: const TextStyle(color: kMonoInk),
+                    ),
                     value: _recipients.contains(member.userId),
                     onChanged: (checked) => setState(() {
                       if (checked == true) {
@@ -1059,10 +1146,7 @@ class _PostComposeDialogState extends State<_PostComposeDialog> {
                   autofocus: true,
                   textInputAction: TextInputAction.next,
                   maxLength: kMaxPostTitleLength,
-                  decoration: const InputDecoration(
-                    labelText: 'タイトル',
-                    border: OutlineInputBorder(),
-                  ),
+                  decoration: const InputDecoration(labelText: 'タイトル'),
                   validator: (value) =>
                       (value ?? '').trim().isEmpty ? 'タイトルを入力してください' : null,
                 ),
@@ -1072,20 +1156,8 @@ class _PostComposeDialogState extends State<_PostComposeDialog> {
                   spacing: 8,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    Text('タグ', style: theme.textTheme.labelLarge),
-                    for (final tag in ClassPostTag.values)
-                      FilterChip(
-                        key: kPostTagKey(tag),
-                        label: Text(tag.label),
-                        selected: _tags.contains(tag),
-                        onSelected: (selected) => setState(() {
-                          if (selected) {
-                            _tags.add(tag);
-                          } else {
-                            _tags.remove(tag);
-                          }
-                        }),
-                      ),
+                    const Text('タグ', style: kMonoColumnStyle),
+                    for (final tag in ClassPostTag.values) _tagChip(tag),
                   ],
                 ),
                 const SizedBox(height: 8),

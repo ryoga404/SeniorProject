@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../auth/mono_form_theme.dart';
 import '../auth/user_avatar.dart';
 import '../chat/chat_markup.dart';
+import '../shell/mono_list_widgets.dart';
 import 'class_room.dart';
 
 /// テスト用のキー
@@ -43,7 +45,8 @@ LogicalKeyboardKey _formatKey(ChatFormat format) => switch (format) {
 ///
 /// 装飾はチャットと同じ記号（`[b]太字[/b]` など）で本文に入る。入力欄の中でも、その場で装飾が見える
 /// （[ChatRichTextController]）。Ctrl+B / I / U（Mac は Command）でも装飾できる。
-/// [controller] は呼び出し側で [ChatRichTextController] として作って渡す
+/// [controller] は呼び出し側で [ChatRichTextController] として作って渡す。
+/// 入力欄の枠は、外側のテーマ（モノトーン）に任せる
 class ClassRoomMarkupField extends StatelessWidget {
   const ClassRoomMarkupField({
     super.key,
@@ -82,6 +85,7 @@ class ClassRoomMarkupField extends StatelessWidget {
         key: key,
         tooltip: tooltip,
         iconSize: 20,
+        color: kMonoGrey,
         visualDensity: VisualDensity.compact,
         icon: Icon(icon),
         onPressed: () => _toggle(f),
@@ -113,6 +117,7 @@ class ClassRoomMarkupField extends StatelessWidget {
             ),
           ],
         ),
+        const SizedBox(height: 4),
         CallbackShortcuts(
           bindings: {
             for (final format in ChatFormat.values) ...{
@@ -133,7 +138,6 @@ class ClassRoomMarkupField extends StatelessWidget {
             decoration: InputDecoration(
               labelText: label,
               alignLabelWithHint: true,
-              border: const OutlineInputBorder(),
             ),
             validator: validator,
           ),
@@ -156,9 +160,15 @@ class _Thumb extends StatelessWidget {
     return Stack(
       clipBehavior: Clip.none,
       children: [
-        ClipRRect(
-          borderRadius: BorderRadius.circular(8),
-          child: SizedBox(width: 72, height: 72, child: child),
+        DecoratedBox(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: kMonoLine),
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: SizedBox(width: 72, height: 72, child: child),
+          ),
         ),
         Positioned(
           top: -8,
@@ -177,7 +187,9 @@ class _Thumb extends StatelessWidget {
   }
 }
 
-Widget _brokenImage() => const Center(child: Icon(Icons.broken_image_outlined));
+Widget _brokenImage() => const Center(
+      child: Icon(Icons.broken_image_outlined, color: kMonoGrey),
+    );
 
 /// 投稿を書く・編集するときの、添付画像の一覧（小さな画像と取り消しボタン）。
 ///
@@ -295,9 +307,10 @@ class _ClassPostImageGalleryState extends State<ClassPostImageGallery> {
       _futures.putIfAbsent(id, () => widget.loader(id));
 
   void _showFull(ClassPostImage image) {
-    showDialog<void>(
+    showMonoDialog<void>(
       context: context,
       builder: (dialogContext) => Dialog(
+        clipBehavior: Clip.antiAlias,
         child: Stack(
           children: [
             InteractiveViewer(
@@ -347,27 +360,43 @@ class _ClassPostImageGalleryState extends State<ClassPostImageGallery> {
                 return const SizedBox(
                   width: 160,
                   height: 80,
-                  child: Center(child: Text('画像を表示できません')),
+                  child: Center(
+                    child: Text(
+                      '画像を表示できません',
+                      style: TextStyle(color: kMonoGrey),
+                    ),
+                  ),
                 );
               }
               return GestureDetector(
                 key: classPostImageKey(id),
                 onTap: () => _showFull(image),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(10),
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(
-                      maxWidth: 240,
-                      maxHeight: 240,
-                    ),
-                    child: Image.memory(
-                      image.bytes,
-                      fit: BoxFit.contain,
-                      gaplessPlayback: true,
-                      errorBuilder: (_, __, ___) => const SizedBox(
-                        width: 160,
-                        height: 80,
-                        child: Center(child: Text('画像を表示できません')),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: kMonoLine),
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(
+                        maxWidth: 240,
+                        maxHeight: 240,
+                      ),
+                      child: Image.memory(
+                        image.bytes,
+                        fit: BoxFit.contain,
+                        gaplessPlayback: true,
+                        errorBuilder: (_, __, ___) => const SizedBox(
+                          width: 160,
+                          height: 80,
+                          child: Center(
+                            child: Text(
+                              '画像を表示できません',
+                              style: TextStyle(color: kMonoGrey),
+                            ),
+                          ),
+                        ),
                       ),
                     ),
                   ),
@@ -382,6 +411,7 @@ class _ClassPostImageGalleryState extends State<ClassPostImageGallery> {
 
 /// 投稿・コメントのリアクション。付いている絵文字と人数を並べ、押すと自分のリアクションを付け外しする。
 /// 右端の「＋」から、使える絵文字（[kClassReactionEmojis]）を選んで付ける。
+/// 自分が付けたものは、薄いグレー地に黒い枠で示す。
 ///
 /// [targetKey] は、投稿なら `post-3`、コメントなら `reply-5` のような、画面の中で一意な名前
 class ClassReactionBar extends StatelessWidget {
@@ -402,8 +432,6 @@ class ClassReactionBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
     return Wrap(
       spacing: 6,
       runSpacing: 4,
@@ -413,20 +441,18 @@ class ClassReactionBar extends StatelessWidget {
           Builder(
             builder: (context) {
               final mine = entry.value.contains(currentUserId);
+              final shape = RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(8),
+                side: BorderSide(color: mine ? kMonoInk : kMonoLine),
+              );
               return Tooltip(
                 message: '${entry.value.length}人',
                 child: Material(
-                  color: mine
-                      ? scheme.primaryContainer
-                      : scheme.surfaceContainerHighest,
-                  shape: StadiumBorder(
-                    side: BorderSide(
-                      color: mine ? scheme.primary : scheme.outlineVariant,
-                    ),
-                  ),
+                  color: mine ? kMonoSoft : Colors.white,
+                  shape: shape,
                   child: InkWell(
                     key: classReactionKey(targetKey, entry.key),
-                    customBorder: const StadiumBorder(),
+                    customBorder: shape,
                     onTap: () => onToggle(entry.key),
                     child: Padding(
                       padding: const EdgeInsets.symmetric(
@@ -435,7 +461,7 @@ class ClassReactionBar extends StatelessWidget {
                       ),
                       child: Text(
                         '${entry.key} ${entry.value.length}',
-                        style: theme.textTheme.labelLarge,
+                        style: const TextStyle(fontSize: 13, color: kMonoInk),
                       ),
                     ),
                   ),
@@ -447,10 +473,16 @@ class ClassReactionBar extends StatelessWidget {
           key: classReactionAddKey(targetKey),
           tooltip: 'リアクションを追加',
           padding: EdgeInsets.zero,
-          icon: Icon(
+          color: Colors.white,
+          surfaceTintColor: Colors.transparent,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+            side: const BorderSide(color: kMonoLine),
+          ),
+          icon: const Icon(
             Icons.add_reaction_outlined,
             size: 20,
-            color: scheme.outline,
+            color: kMonoGrey,
           ),
           onSelected: onToggle,
           itemBuilder: (_) => [
@@ -562,17 +594,15 @@ class _CommentTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
     return Padding(
       padding: EdgeInsets.only(top: 10, right: 12, left: indent),
       child: DecoratedBox(
         decoration: BoxDecoration(
-          color: scheme.surfaceContainerHighest,
-          borderRadius: BorderRadius.circular(8),
+          color: kMonoBackground,
+          borderRadius: BorderRadius.circular(10),
         ),
         child: Padding(
-          padding: const EdgeInsets.all(10),
+          padding: const EdgeInsets.fromLTRB(12, 10, 8, 6),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -585,13 +615,18 @@ class _CommentTile extends StatelessWidget {
                     radius: 10,
                   ),
                   const SizedBox(width: 6),
-                  Text(reply.author, style: theme.textTheme.labelMedium),
+                  Text(
+                    reply.author,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: kMonoInk,
+                    ),
+                  ),
                   const SizedBox(width: 8),
                   Text(
                     formatClassRoomDateTime(reply.createdAt),
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: scheme.onSurfaceVariant,
-                    ),
+                    style: const TextStyle(fontSize: 12, color: kMonoGrey),
                   ),
                 ],
               ),
@@ -600,14 +635,19 @@ class _CommentTile extends StatelessWidget {
                   padding: const EdgeInsets.only(top: 2),
                   child: Text(
                     '$replyToさんへの返信',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: scheme.onSurfaceVariant,
-                    ),
+                    style: const TextStyle(fontSize: 12, color: kMonoGrey),
                   ),
                 ),
               const SizedBox(height: 4),
               Text.rich(
-                chatMessageSpan(reply.body, style: theme.textTheme.bodyMedium),
+                chatMessageSpan(
+                  reply.body,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    height: 1.5,
+                    color: kMonoInk,
+                  ),
+                ),
               ),
               const SizedBox(height: 4),
               Row(
@@ -622,6 +662,10 @@ class _CommentTile extends StatelessWidget {
                   ),
                   TextButton(
                     key: classReplyButtonKey(reply.id),
+                    style: TextButton.styleFrom(
+                      foregroundColor: kMonoGrey,
+                      visualDensity: VisualDensity.compact,
+                    ),
                     onPressed: onReply,
                     child: const Text('返信'),
                   ),
@@ -635,15 +679,16 @@ class _CommentTile extends StatelessWidget {
   }
 }
 
-/// 投稿のタグ（重要・締切）の小さな札。重要は赤系、締切はオレンジ系で、色だけに頼らず文字も出す
+/// 投稿のタグ（重要・締切）の小さな札。申請の状態バッジと同じく、色ではなく濃淡・枠線・アイコンで区別する
+/// （重要は黒地に白文字、締切は白地に黒い枠）。色に頼らず文字も出す
 class ClassPostTagChips extends StatelessWidget {
   const ClassPostTagChips({super.key, required this.tags});
 
   final List<ClassPostTag> tags;
 
-  static Color colorFor(ClassPostTag tag) => switch (tag) {
-        ClassPostTag.important => const Color(0xFFC62828),
-        ClassPostTag.deadline => const Color(0xFFE65100),
+  static IconData _iconFor(ClassPostTag tag) => switch (tag) {
+        ClassPostTag.important => Icons.priority_high,
+        ClassPostTag.deadline => Icons.schedule,
       };
 
   @override
@@ -653,22 +698,35 @@ class ClassPostTagChips extends StatelessWidget {
       runSpacing: 4,
       children: [
         for (final tag in tags)
-          Container(
-            key: ValueKey('class_post_tag_${tag.dbValue}'),
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-            decoration: BoxDecoration(
-              color: colorFor(tag).withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: colorFor(tag)),
-            ),
-            child: Text(
-              tag.label,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.bold,
-                color: colorFor(tag),
-              ),
-            ),
+          Builder(
+            builder: (context) {
+              final filled = tag == ClassPostTag.important;
+              final foreground = filled ? Colors.white : kMonoInk;
+              return Container(
+                key: ValueKey('class_post_tag_${tag.dbValue}'),
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                decoration: BoxDecoration(
+                  color: filled ? kMonoInk : Colors.white,
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(color: kMonoInk),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(_iconFor(tag), size: 13, color: foreground),
+                    const SizedBox(width: 3),
+                    Text(
+                      tag.label,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: foreground,
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
           ),
       ],
     );
@@ -716,19 +774,25 @@ class ClassPostCard extends StatelessWidget {
   /// 投稿者・コメントした人の名前の横に出すアイコンの入れ物
   final UserIconCache? iconCache;
 
+  Widget _action(String tooltip, IconData icon, VoidCallback onPressed) {
+    return IconButton(
+      tooltip: tooltip,
+      visualDensity: VisualDensity.compact,
+      icon: Icon(icon, size: 20, color: kMonoGrey),
+      onPressed: onPressed,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
     // タイトルが無い古い投稿（タイトル追加前のデータ）は、本文だけを出す
     final hasTitle = post.title.isNotEmpty;
     final hasBody = post.body.trim().isNotEmpty;
 
-    return Card(
+    return MonoPanel(
       key: classPostCardKey(post.id),
-      margin: EdgeInsets.zero,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 4, 12),
+        padding: const EdgeInsets.fromLTRB(16, 12, 4, 8),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -745,35 +809,26 @@ class ClassPostCard extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(post.author, style: theme.textTheme.labelLarge),
+                      Text(
+                        post.author,
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                          color: kMonoInk,
+                        ),
+                      ),
                       Text(
                         post.isEdited
                             ? '${formatClassRoomDateTime(post.createdAt)} ・ 編集済み'
                             : formatClassRoomDateTime(post.createdAt),
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: scheme.onSurfaceVariant,
-                        ),
+                        style: const TextStyle(fontSize: 12, color: kMonoGrey),
                       ),
                     ],
                   ),
                 ),
-                if (canEdit)
-                  IconButton(
-                    tooltip: '編集',
-                    icon: const Icon(Icons.edit_outlined),
-                    onPressed: onEdit,
-                  ),
-                if (canDelete)
-                  IconButton(
-                    tooltip: '削除',
-                    icon: const Icon(Icons.delete_outline),
-                    onPressed: onDelete,
-                  ),
-                IconButton(
-                  tooltip: '既読者',
-                  icon: const Icon(Icons.visibility_outlined),
-                  onPressed: onRead,
-                ),
+                if (canEdit) _action('編集', Icons.edit_outlined, onEdit),
+                if (canDelete) _action('削除', Icons.delete_outline, onDelete),
+                _action('既読者', Icons.visibility_outlined, onRead),
               ],
             ),
             if (post.isRestricted) ...[
@@ -785,26 +840,27 @@ class ClassPostCard extends StatelessWidget {
                   child: Container(
                     key: classPostRestrictedKey(post.id),
                     padding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                        const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
                     decoration: BoxDecoration(
-                      color: scheme.secondaryContainer,
-                      borderRadius: BorderRadius.circular(10),
+                      color: kMonoSoft,
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: kMonoLine),
                     ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(
+                        const Icon(
                           Icons.lock_outline,
-                          size: 14,
-                          color: scheme.onSecondaryContainer,
+                          size: 13,
+                          color: kMonoInk,
                         ),
                         const SizedBox(width: 4),
                         Text(
                           '限定公開（${post.recipientIds.length}人）',
-                          style: TextStyle(
+                          style: const TextStyle(
                             fontSize: 12,
-                            fontWeight: FontWeight.bold,
-                            color: scheme.onSecondaryContainer,
+                            fontWeight: FontWeight.w600,
+                            color: kMonoInk,
                           ),
                         ),
                       ],
@@ -826,8 +882,10 @@ class ClassPostCard extends StatelessWidget {
                 padding: const EdgeInsets.only(right: 12),
                 child: Text(
                   post.title,
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.bold,
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    color: kMonoInk,
                   ),
                 ),
               ),
@@ -837,12 +895,19 @@ class ClassPostCard extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.only(right: 12),
                 child: Text.rich(
-                  chatMessageSpan(post.body, style: theme.textTheme.bodyMedium),
+                  chatMessageSpan(
+                    post.body,
+                    style: const TextStyle(
+                      fontSize: 14,
+                      height: 1.6,
+                      color: kMonoInk,
+                    ),
+                  ),
                 ),
               ),
             ],
             if (post.imageIds.isNotEmpty) ...[
-              const SizedBox(height: 8),
+              const SizedBox(height: 10),
               Padding(
                 padding: const EdgeInsets.only(right: 12),
                 child: ClassPostImageGallery(
@@ -851,7 +916,7 @@ class ClassPostCard extends StatelessWidget {
                 ),
               ),
             ],
-            const SizedBox(height: 8),
+            const SizedBox(height: 10),
             Padding(
               padding: const EdgeInsets.only(right: 12),
               child: ClassReactionBar(
@@ -873,7 +938,7 @@ class ClassPostCard extends StatelessWidget {
               child: TextButton.icon(
                 key: kPostCommentButtonKey,
                 onPressed: onComment,
-                icon: const Icon(Icons.mode_comment_outlined),
+                icon: const Icon(Icons.mode_comment_outlined, size: 18),
                 label: const Text('コメント'),
               ),
             ),
