@@ -140,7 +140,10 @@ class TimetableChangeNotifier {
       ..write(entry.subjectName);
     if (entry.room.isNotEmpty) buffer.write('（${entry.room}）');
     if (entry.isExam) buffer.write('【科目試験】');
-    final notice = entry.notice.trim();
+    final timetableNotice = TimetableNotice.fromStored(entry.notice);
+    if (timetableNotice.isCancelled) buffer.write('【休講】');
+    if (timetableNotice.isClassroomChanged) buffer.write('【教室変更】');
+    final notice = timetableNotice.message.trim();
     if (notice.isNotEmpty) {
       final shown = notice.length > maxNoticeLength
           ? '${notice.substring(0, maxNoticeLength)}…'

@@ -17,6 +17,7 @@ Future<void> showTimetableDetailDialog(
   BuildContext context,
   TimetableEntry entry,
 ) {
+  final notice = TimetableNotice.fromStored(entry.notice);
   return showDialog<void>(
     context: context,
     builder: (context) => AlertDialog(
@@ -30,7 +31,7 @@ Future<void> showTimetableDetailDialog(
             _InfoRow(label: '科目名', value: entry.subjectName),
             _InfoRow(label: '担当教員', value: entry.teacher),
             _InfoRow(label: '教室', value: entry.room),
-            _InfoRow(label: '連絡事項', value: entry.notice),
+            _InfoRow(label: '連絡事項', value: notice.message),
           ],
         ),
       ),
@@ -167,13 +168,12 @@ Future<bool?> showTimetableEventEditDialog(
   );
 }
 
-/// 科目試験のコマを示す赤系のバッジ
+/// 科目試験のコマを示す青系のバッジ
 class _ExamBadge extends StatelessWidget {
   const _ExamBadge();
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Align(
@@ -181,19 +181,22 @@ class _ExamBadge extends StatelessWidget {
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
           decoration: BoxDecoration(
-            color: scheme.errorContainer,
+            color: const Color(0xFFDCEBFF),
             borderRadius: BorderRadius.circular(12),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(Icons.assignment_outlined,
-                  size: 16, color: scheme.onErrorContainer),
+              const Icon(
+                Icons.assignment_outlined,
+                size: 16,
+                color: Color(0xFF174EA6),
+              ),
               const SizedBox(width: 4),
               Text(
                 '科目試験',
                 style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                      color: scheme.onErrorContainer,
+                      color: const Color(0xFF174EA6),
                       fontWeight: FontWeight.bold,
                     ),
               ),
@@ -267,6 +270,8 @@ class _TimetableEditDialogState extends State<_TimetableEditDialog> {
   late final TextEditingController _roomController;
   late final TextEditingController _noticeController;
   late bool _isExam;
+  late bool _isCancelled;
+  late bool _isClassroomChanged;
 
   /// 選択できる科目（科目機能に登録済みのもの）。読み込み中は null
   List<Subject>? _subjects;
@@ -289,9 +294,12 @@ class _TimetableEditDialogState extends State<_TimetableEditDialog> {
   void initState() {
     super.initState();
     final initial = widget.initial;
+    final notice = TimetableNotice.fromStored(initial?.notice ?? '');
     _roomController = TextEditingController(text: initial?.room ?? '');
-    _noticeController = TextEditingController(text: initial?.notice ?? '');
+    _noticeController = TextEditingController(text: notice.message);
     _isExam = initial?.isExam ?? false;
+    _isCancelled = notice.isCancelled;
+    _isClassroomChanged = notice.isClassroomChanged;
     _loadSubjects();
     if (widget.loadTeachers != null) _loadTeachers();
   }
@@ -425,6 +433,22 @@ class _TimetableEditDialogState extends State<_TimetableEditDialog> {
     final subject = _subjects?.where((s) => s.id == _subjectId).firstOrNull;
     if (subject == null) return;
 
+    final room = _roomController.text.trim();
+    final notice = _noticeController.text.trim();
+    final roomChanged =
+        widget.initial != null && widget.initial!.room.trim() != room;
+    final updatedNotice = TimetableNotice(
+      isCancelled: _isCancelled,
+      isClassroomChanged: _isClassroomChanged || roomChanged,
+      message: notice,
+    ).storedValue;
+    if (updatedNotice.length > kMaxTimetableNoticeLength) {
+      setState(() {
+        _error = '変更内容を表示するには、連絡事項を短くしてください';
+      });
+      return;
+    }
+
     final entry = TimetableEntry(
       classId: widget.classId,
       date: widget.date,
@@ -432,8 +456,8 @@ class _TimetableEditDialogState extends State<_TimetableEditDialog> {
       subjectId: subject.id,
       subjectName: subject.name,
       teacher: _teacherText,
-      room: _roomController.text.trim(),
-      notice: _noticeController.text.trim(),
+      room: room,
+      notice: updatedNotice,
       isExam: _isExam,
       isPersonal: widget.personal,
     );
@@ -552,13 +576,32 @@ class _TimetableEditDialogState extends State<_TimetableEditDialog> {
                 keyboardType: TextInputType.multiline,
               ),
               const SizedBox(height: 4),
+              CheckboxListTile(
+                key: const ValueKey('cancelled_switch'),
+                contentPadding: EdgeInsets.zero,
+                title: const Text('休講'),
+                value: _isCancelled,
+                onChanged: _busy ? null : (value) => setState(() {
+                  _isCancelled = value ?? false;
+                }),
+              ),
+              CheckboxListTile(
+                key: const ValueKey('classroom_changed_switch'),
+                contentPadding: EdgeInsets.zero,
+                title: const Text('教室変更'),
+                value: _isClassroomChanged,
+                onChanged: _busy ? null : (value) => setState(() {
+                  _isClassroomChanged = value ?? false;
+                }),
+              ),
+              const SizedBox(height: 4),
               SwitchListTile(
                 key: const ValueKey('exam_switch'),
                 contentPadding: EdgeInsets.zero,
                 title: const Text('科目試験'),
-                subtitle: const Text('オンにすると時間割で赤い色で表示されます'),
+                subtitle: const Text('青文字・青いマスで表示されます'),
                 value: _isExam,
-                activeThumbColor: theme.colorScheme.error,
+                activeThumbColor: const Color(0xFF174EA6),
                 onChanged: _busy ? null : (v) => setState(() => _isExam = v),
               ),
               if (_error != null) ...[

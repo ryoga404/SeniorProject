@@ -20,8 +20,8 @@ const Color _kAccent = kMonoSoft;
 /// 格子線の色
 const Color _kLine = kMonoLine;
 
-/// 休講・教室変更を表す文字色
-final Color _kChangedColor = Colors.deepOrange.shade700;
+const Color _kExamBackground = Color(0xFFDCEBFF);
+const Color _kExamForeground = Color(0xFF174EA6);
 
 /// この幅以上ならサイドバーを常時表示し、未満ならドロワーにする
 const double _kWideBreakpoint = 700;
@@ -463,7 +463,7 @@ class _TimetableScreenState extends State<TimetableScreen>
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 12),
             child: Text(
-              '※ オレンジ文字は休講・教室変更を表します。セルをタップすると詳細を表示します。',
+              '※ 休講は赤いマス・赤文字、教室変更は赤文字、科目試験は青いマス・青文字です。セルをタップすると詳細を表示します。',
               style: TextStyle(fontSize: 12, color: Colors.black54),
             ),
           ),
@@ -913,31 +913,26 @@ class _TimetableCell extends StatelessWidget {
   final bool editing;
   final VoidCallback onTap;
 
-  /// 授業・教室・連絡事項に休講や教室変更が記されているコマはオレンジ文字にする。
-  static final _classroomChangePattern = RegExp(r'教室(?:を|が|は|の)?変更');
-
-  static bool _isChanged(TimetableEntry entry) {
-    final text = '${entry.subjectName}${entry.room}${entry.notice}'.replaceAll(
-      RegExp(r'\s+'),
-      '',
-    );
-    return text.contains('休講') || _classroomChangePattern.hasMatch(text);
-  }
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final entry = this.entry;
     final filled = entry != null;
-    // 科目試験は赤系、通常の授業はモノトーンのプライマリ色
+    final notice = entry == null ? null : TimetableNotice.fromStored(entry.notice);
+    final isCancelled = notice?.isCancelled ?? false;
+    final isClassroomChanged = notice?.isClassroomChanged ?? false;
     final isExam = entry?.isExam ?? false;
-    final background = isExam ? scheme.errorContainer : scheme.primaryContainer;
-    final baseForeground =
-        isExam ? scheme.onErrorContainer : scheme.onPrimaryContainer;
-    final foreground = (entry != null && _isChanged(entry))
-        ? _kChangedColor
-        : baseForeground;
+    final background = isCancelled
+        ? scheme.errorContainer
+        : isExam
+            ? _kExamBackground
+            : scheme.primaryContainer;
+    final foreground = isCancelled || isClassroomChanged
+        ? scheme.error
+        : isExam
+            ? _kExamForeground
+            : scheme.onPrimaryContainer;
 
     return Padding(
       padding: const EdgeInsets.all(2),
@@ -946,7 +941,11 @@ class _TimetableCell extends StatelessWidget {
         color: filled ? background : Colors.transparent,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(4),
-          side: isExam ? BorderSide(color: scheme.error) : BorderSide.none,
+          side: isCancelled
+              ? BorderSide(color: scheme.error)
+              : isExam
+                  ? const BorderSide(color: _kExamForeground)
+                  : BorderSide.none,
         ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(

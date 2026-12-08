@@ -178,6 +178,25 @@ void main() {
       expect(body, contains('教科書を持参'));
     });
 
+    test('状態マーカーは通知で状態表示になり、メモ本文には出ない', () async {
+      await notifier.notifySaved(
+        entry: _entry(
+          notice: const TimetableNotice(
+            isCancelled: true,
+            isClassroomChanged: true,
+            message: '通常メモ',
+          ).storedValue,
+        ),
+      );
+
+      final body = (await notifications.forUser('u1')).single.body;
+      expect(body, contains('【休講】'));
+      expect(body, contains('【教室変更】'));
+      expect(body, contains('通常メモ'));
+      expect(body, isNot(contains('【状態:休講】')));
+      expect(body, isNot(contains('【状態:教室変更】')));
+    });
+
     test('更新すると「更新」の通知になる', () async {
       await notifier.notifySaved(
         entry: _entry(room: 'B202'),

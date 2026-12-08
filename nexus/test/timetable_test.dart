@@ -467,28 +467,148 @@ void main() {
       expect(textIn(cell('A', thisMonday, 3), '再読み込み後の授業'), findsOneWidget);
     });
 
-    testWidgets('休講・教室変更の授業名はオレンジ文字で表示される', (tester) async {
+    testWidgets('休講・教室変更・試験フラグで指定の色を表示し、メモは状態タグを隠す',
+        (tester) async {
       await openTimetable(
         tester,
         seed: [
-          network.copyWith(notice: '休講のお知らせ'),
+          network.copyWith(
+            notice: const TimetableNotice(
+              isCancelled: true,
+              message: '通常メモ',
+            ).storedValue,
+          ),
           TimetableEntry(
             classId: 'A',
             date: thisMonday,
             period: 2,
             subjectId: 'NW',
             subjectName: 'ネットワーク',
-            notice: '教室を変更しました',
+            notice: const TimetableNotice(
+              isClassroomChanged: true,
+              message: '教室変更メモ',
+            ).storedValue,
+          ),
+          TimetableEntry(
+            classId: 'A',
+            date: thisMonday,
+            period: 3,
+            subjectId: 'EX',
+            subjectName: '前期試験',
+            isExam: true,
           ),
         ],
       );
+
+      final context = tester.element(find.byType(TimetableScreen));
+      final scheme = Theme.of(context).colorScheme;
+      final canceledSubject = tester.widget<Text>(
+        textIn(cell('A', thisMonday, 1), 'ネットワーク'),
+      );
+      final changedSubject = tester.widget<Text>(
+        textIn(cell('A', thisMonday, 2), 'ネットワーク'),
+      );
+      final examSubject = tester.widget<Text>(
+        textIn(cell('A', thisMonday, 3), '前期試験'),
+      );
+      expect(cellColor(tester, cell('A', thisMonday, 1)), scheme.errorContainer);
+      expect(canceledSubject.style?.color, scheme.error);
+      expect(cellColor(tester, cell('A', thisMonday, 2)), scheme.primaryContainer);
+      expect(changedSubject.style?.color, scheme.error);
+      expect(cellColor(tester, cell('A', thisMonday, 3)), const Color(0xFFDCEBFF));
+      expect(examSubject.style?.color, const Color(0xFF174EA6));
+
+      await tester.tap(cell('A', thisMonday, 1));
+      await tester.pumpAndSettle();
+      expect(find.text('通常メモ'), findsOneWidget);
+      expect(find.text('【状態:休講】'), findsNothing);
+    });
+
+    testWidgets('教室を変更して保存すると自動的に赤文字になる', (tester) async {
+      await openTimetable(tester, seed: [network]);
+      await switchToEditMode(tester);
+      await tester.tap(cell('A', thisMonday, 1));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextFormField).at(0), 'A202');
+      await tester.ensureVisible(find.text('更新する'));
+      await tester.tap(find.text('更新する'));
+      await tester.pumpAndSettle();
+
+      final subject = tester.widget<Text>(
+        textIn(cell('A', thisMonday, 1), 'ネットワーク'),
+      );
+      expect(
+        subject.style?.color,
+        Theme.of(tester.element(find.byType(TimetableScreen))).colorScheme.error,
+      );
+    });
+
+    testWidgets('既存授業に休講・教室変更を指定して保存できる', (tester) async {
+      await openTimetable(
+        tester,
+        seed: [
+          network,
+          TimetableEntry(
+            classId: 'A',
+            date: thisMonday,
+            period: 2,
+            subjectId: 'NW',
+            subjectName: 'ネットワーク',
+            room: 'B201',
+          ),
+        ],
+      );
+      await switchToEditMode(tester);
+
+      await tester.tap(cell('A', thisMonday, 1));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(const ValueKey('cancelled_switch')));
+      await tester.tap(find.byKey(const ValueKey('cancelled_switch')));
+      await tester.ensureVisible(find.text('更新する'));
+      await tester.tap(find.text('更新する'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(cell('A', thisMonday, 2));
+      await tester.pumpAndSettle();
+      await tester
+          .ensureVisible(find.byKey(const ValueKey('classroom_changed_switch')));
+      await tester.tap(find.byKey(const ValueKey('classroom_changed_switch')));
+      await tester.ensureVisible(find.text('更新する'));
+      await tester.tap(find.text('更新する'));
+      await tester.pumpAndSettle();
 
       for (final period in [1, 2]) {
         final subject = tester.widget<Text>(
           textIn(cell('A', thisMonday, period), 'ネットワーク'),
         );
-        expect(subject.style?.color, Colors.deepOrange.shade700);
+        expect(
+          subject.style?.color,
+          Theme.of(tester.element(find.byType(TimetableScreen)))
+              .colorScheme
+              .error,
+        );
       }
+
+      await tester.tap(cell('A', thisMonday, 1));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<CheckboxListTile>(
+              find.byKey(const ValueKey('cancelled_switch')),
+            )
+            .value,
+        isTrue,
+      );
+      expect(
+        tester
+            .widget<TextFormField>(find.byType(TextFormField).at(1))
+            .controller
+            ?.text,
+        '初回は教科書を持参',
+      );
+      await tester.tap(find.text('キャンセル'));
+      await tester.pumpAndSettle();
     });
 
     testWidgets('マスをタップして登録し、閲覧モードのポップアップで確認できる', (tester) async {
@@ -535,7 +655,7 @@ void main() {
       expect(toggle.value, isFalse);
     });
 
-    testWidgets('科目試験は赤系、通常の授業はモノトーンで表示される',
+    testWidgets('科目試験は青系、通常の授業はモノトーンで表示される',
         (tester) async {
       await openTimetable(tester, seed: [network]);
       final context = tester.element(find.byType(TimetableScreen));
@@ -562,7 +682,17 @@ void main() {
       await tester.tap(find.text('登録する'));
       await tester.pumpAndSettle();
 
-      expect(cellColor(tester, cell('A', thisMonday, 2)), scheme.errorContainer);
+      expect(
+        cellColor(tester, cell('A', thisMonday, 2)),
+        const Color(0xFFDCEBFF),
+      );
+      expect(
+        tester
+            .widget<Text>(textIn(cell('A', thisMonday, 2), '前期試験'))
+            .style
+            ?.color,
+        const Color(0xFF174EA6),
+      );
       expect(cellColor(tester, cell('A', thisMonday, 1)), scheme.primaryContainer);
 
       // 閲覧モードのポップアップにも「科目試験」と出る
@@ -578,7 +708,10 @@ void main() {
       await openTimetable(tester, seed: [examEntry]);
       final context = tester.element(find.byType(TimetableScreen));
       final scheme = Theme.of(context).colorScheme;
-      expect(cellColor(tester, cell('A', thisMonday, 2)), scheme.errorContainer);
+      expect(
+        cellColor(tester, cell('A', thisMonday, 2)),
+        const Color(0xFFDCEBFF),
+      );
 
       await switchToEditMode(tester);
       await tester.tap(cell('A', thisMonday, 2));

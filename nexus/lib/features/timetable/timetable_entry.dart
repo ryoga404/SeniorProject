@@ -21,6 +21,66 @@ enum TimetableDay {
 DateTime timetableDateOnly(DateTime value) =>
     DateTime(value.year, value.month, value.day);
 
+/// 連絡事項に保存する状態マーカーと、画面に表示する通常メモ。
+class TimetableNotice {
+  const TimetableNotice({
+    this.isCancelled = false,
+    this.isClassroomChanged = false,
+    this.message = '',
+  });
+
+  static const _cancelledMarker = '【状態:休講】';
+  static const _classroomChangedMarker = '【状態:教室変更】';
+
+  final bool isCancelled;
+  final bool isClassroomChanged;
+  final String message;
+
+  factory TimetableNotice.fromStored(String value) {
+    var isCancelled = false;
+    var isClassroomChanged = false;
+    final messageLines = <String>[];
+
+    for (final line in value.split('\n')) {
+      final trimmed = line.trim();
+      if (trimmed == _cancelledMarker) {
+        isCancelled = true;
+      } else if (trimmed == _classroomChangedMarker) {
+        isClassroomChanged = true;
+      } else if (trimmed == '休講' || trimmed.startsWith('休講')) {
+        isCancelled = true;
+        final message = trimmed.substring('休講'.length).replaceFirst(
+              RegExp(r'^[：:　\s]+'),
+              '',
+            );
+        if (message.isNotEmpty) messageLines.add(message);
+      } else if (trimmed == '教室変更' || trimmed.startsWith('教室変更')) {
+        isClassroomChanged = true;
+        final message = trimmed.substring('教室変更'.length).replaceFirst(
+              RegExp(r'^[：:　\s]+'),
+              '',
+            );
+        if (message.isNotEmpty) messageLines.add(message);
+      } else {
+        messageLines.add(line);
+      }
+    }
+
+    final message = messageLines.join('\n').trim();
+    return TimetableNotice(
+      isCancelled: isCancelled,
+      isClassroomChanged: isClassroomChanged,
+      message: message,
+    );
+  }
+
+  String get storedValue => [
+        if (isCancelled) _cancelledMarker,
+        if (isClassroomChanged) _classroomChangedMarker,
+        if (message.trim().isNotEmpty) message.trim(),
+      ].join('\n');
+}
+
 /// [today] を含む週（月曜始まり）の、[day] にあたる日付を返す。
 DateTime timetableDateOf(DateTime today, TimetableDay day) {
   final monday =
@@ -81,7 +141,7 @@ class TimetableEntry {
   /// 連絡事項
   final String notice;
 
-  /// 科目試験か。true のコマは時間割で赤系の色で表示する
+  /// 科目試験か。true のコマは時間割で青系の色で表示する
   final bool isExam;
 
   /// 学生が自分用に登録したコマか（本人にだけ表示される）
