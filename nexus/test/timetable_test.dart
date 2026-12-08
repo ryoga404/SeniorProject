@@ -351,6 +351,8 @@ void main() {
       bool canEdit = true,
       bool withDefaultClasses = true,
       List<Subject> subjects = testSubjects,
+      void Function(InMemoryTimetableRepository repository)?
+          onRepositoryCreated,
     }) async {
       final classRepository = InMemoryClassRepository(
         courses: [infoSystem],
@@ -362,6 +364,7 @@ void main() {
         subjectRepository: subjectRepository,
         seed: seed,
       );
+      onRepositoryCreated?.call(repository);
       await tester.pumpWidget(
         NexusApp(
           subjectRepository: subjectRepository,
@@ -439,6 +442,53 @@ void main() {
 
       expect(find.text('クラスを追加'), findsNothing);
       expect(find.text('このクラスを削除'), findsNothing);
+    });
+
+    testWidgets('再読み込みボタンで表示中の時間割を取り直す', (tester) async {
+      late InMemoryTimetableRepository repository;
+      await openTimetable(
+        tester,
+        onRepositoryCreated: (value) => repository = value,
+      );
+
+      final refreshedEntry = TimetableEntry(
+        classId: 'A',
+        date: thisMonday,
+        period: 3,
+        subjectId: 'NW',
+        subjectName: '再読み込み後の授業',
+      );
+      expect(find.text('再読み込み後の授業'), findsNothing);
+      await repository.save(refreshedEntry);
+
+      await tester.tap(find.byTooltip('時間割を再読み込み'));
+      await tester.pumpAndSettle();
+
+      expect(textIn(cell('A', thisMonday, 3), '再読み込み後の授業'), findsOneWidget);
+    });
+
+    testWidgets('休講・教室変更の授業名はオレンジ文字で表示される', (tester) async {
+      await openTimetable(
+        tester,
+        seed: [
+          network.copyWith(notice: '休講のお知らせ'),
+          TimetableEntry(
+            classId: 'A',
+            date: thisMonday,
+            period: 2,
+            subjectId: 'NW',
+            subjectName: 'ネットワーク',
+            notice: '教室を変更しました',
+          ),
+        ],
+      );
+
+      for (final period in [1, 2]) {
+        final subject = tester.widget<Text>(
+          textIn(cell('A', thisMonday, period), 'ネットワーク'),
+        );
+        expect(subject.style?.color, Colors.deepOrange.shade700);
+      }
     });
 
     testWidgets('マスをタップして登録し、閲覧モードのポップアップで確認できる', (tester) async {

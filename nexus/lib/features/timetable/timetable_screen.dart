@@ -144,6 +144,7 @@ class _TimetableScreenState extends State<TimetableScreen>
   /// 表示中の週の行事（クラス × 日付で、1件）
   Map<(String, DateTime), TimetableEvent> _events = const {};
   bool _loading = true;
+  bool _refreshing = false;
   bool _editMode = false;
   bool _onlyMine = true;
 
@@ -281,6 +282,22 @@ class _TimetableScreenState extends State<TimetableScreen>
       _events = _eventMap(events);
       _syncTabs();
     });
+  }
+
+  Future<void> _refreshWeek() async {
+    if (_refreshing) return;
+    final page = _weekPage;
+    setState(() => _refreshing = true);
+    try {
+      await _loadWeekEntries(page);
+    } on Exception {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('時間割の再読み込みに失敗しました')));
+      }
+    } finally {
+      if (mounted) setState(() => _refreshing = false);
+    }
   }
 
   /// 表示するクラスが変わったら、TabController を作り直す（setState の中で呼ぶ）
@@ -582,9 +599,21 @@ class _TimetableScreenState extends State<TimetableScreen>
             ),
           ],
         ),
-        _ViewToggle(
-          dayView: _dayView,
-          onChanged: (value) => setState(() => _dayView = value),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _SquareButton(
+              tooltip: '時間割を再読み込み',
+              icon: Icons.refresh,
+              onTap: _refreshWeek,
+              loading: _refreshing,
+            ),
+            const SizedBox(width: 12),
+            _ViewToggle(
+              dayView: _dayView,
+              onChanged: (value) => setState(() => _dayView = value),
+            ),
+          ],
         ),
       ],
     );
@@ -790,11 +819,13 @@ class _SquareButton extends StatelessWidget {
     required this.tooltip,
     required this.icon,
     required this.onTap,
+    this.loading = false,
   });
 
   final String tooltip;
   final IconData icon;
   final VoidCallback onTap;
+  final bool loading;
 
   @override
   Widget build(BuildContext context) {
@@ -808,8 +839,17 @@ class _SquareButton extends StatelessWidget {
         ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          onTap: onTap,
-          child: SizedBox(width: 40, height: 36, child: Icon(icon, size: 22)),
+          onTap: loading ? null : onTap,
+          child: SizedBox(
+            width: 40,
+            height: 36,
+            child: loading
+                ? const Padding(
+                    padding: EdgeInsets.all(10),
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : Icon(icon, size: 22),
+          ),
         ),
       ),
     );
@@ -873,9 +913,16 @@ class _TimetableCell extends StatelessWidget {
   final bool editing;
   final VoidCallback onTap;
 
-  /// 連絡事項に「休講」「教室変更」とあるコマは、オレンジ文字で目立たせる
-  static bool _isChanged(TimetableEntry entry) =>
-      entry.notice.contains('休講') || entry.notice.contains('教室変更');
+  /// 授業・教室・連絡事項に休講や教室変更が記されているコマはオレンジ文字にする。
+  static final _classroomChangePattern = RegExp(r'教室(?:を|が|は|の)?変更');
+
+  static bool _isChanged(TimetableEntry entry) {
+    final text = '${entry.subjectName}${entry.room}${entry.notice}'.replaceAll(
+      RegExp(r'\s+'),
+      '',
+    );
+    return text.contains('休講') || _classroomChangePattern.hasMatch(text);
+  }
 
   @override
   Widget build(BuildContext context) {
