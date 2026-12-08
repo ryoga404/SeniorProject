@@ -22,6 +22,7 @@ import 'features/auth/login_screen.dart';
 import 'features/auth/native_otp_sender_factory.dart';
 import 'features/auth/otp.dart';
 import 'features/auth/session_store.dart';
+import 'features/auth/user.dart';
 import 'features/auth/web_otp_sender.dart';
 import 'features/application/application_repository.dart';
 import 'features/application/in_memory_application_repository.dart';
@@ -357,6 +358,10 @@ class NexusApp extends StatelessWidget {
           InMemoryTimetableRepository(
             classRepository: classes,
             subjectRepository: subjectRepository,
+            studentId: () {
+              final user = session?.currentUser;
+              return user != null && user.role.isStudent ? user.id : null;
+            },
           ),
       classRepository: classes,
       classRoomRepository: rooms,

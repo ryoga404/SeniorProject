@@ -208,6 +208,7 @@ class _HomeScreenState extends State<HomeScreen> {
           onEventSaved: _onTimetableEventSaved,
           embedded: true,
           loadTeachers: widget.session?.repository.allUsers,
+          personalEditing: !_isStaff,
         );
       },
     );
@@ -365,8 +366,8 @@ class _HomeScreenState extends State<HomeScreen> {
     return true;
   }
 
-  /// 時間割を編集できるか。画面の設定が許可していて、かつ学生以外のときだけ
-  bool get _canEditTimetable => widget.canEditTimetable && _isStaff;
+  /// 時間割を編集できるか。学生は自分用の登録だけ（[TimetableScreen.personalEditing]）
+  bool get _canEditTimetable => widget.canEditTimetable;
 
   /// ログイン中のアカウントの表示名（未ログインならデモ用の名前）
   String get _accountLabel {

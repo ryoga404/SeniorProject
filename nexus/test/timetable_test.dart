@@ -448,9 +448,8 @@ void main() {
 
       await selectSubject(tester, testSubjects[0]);
       final fields = find.byType(TextFormField);
-      await tester.enterText(fields.at(0), '山田太郎');
-      await tester.enterText(fields.at(1), 'A101');
-      await tester.enterText(fields.at(2), '初回は教科書を持参');
+      await tester.enterText(fields.at(0), 'A101');
+      await tester.enterText(fields.at(1), '初回は教科書を持参');
       await tester.ensureVisible(find.text('登録する'));
       await tester.tap(find.text('登録する'));
       await tester.pumpAndSettle();
@@ -463,7 +462,6 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text(timetableSlotLabel(thisMonday, 1)), findsOneWidget);
-      expect(find.text('山田太郎'), findsOneWidget);
       expect(find.text('初回は教科書を持参'), findsOneWidget);
       // 科目試験ではないのでバッジは出ない
       expect(find.text('科目試験'), findsNothing);
@@ -629,8 +627,8 @@ void main() {
       await tester.tap(cell('A', thisMonday, 1));
       await tester.pumpAndSettle();
 
-      // テキスト入力欄は「担当教員」「教室」「連絡事項」の3つだけ
-      expect(find.byType(TextFormField), findsNWidgets(3));
+      // テキスト入力欄は「教室」「連絡事項」の2つだけ（担当教員は科目から自動）
+      expect(find.byType(TextFormField), findsNWidgets(2));
 
       await tester.tap(find.byKey(const ValueKey('subject_field')));
       await tester.pumpAndSettle();
@@ -700,8 +698,7 @@ void main() {
       expect(find.byType(SegmentedButton<bool>), findsNothing);
     });
 
-    testWidgets('学生は所属クラスのタブだけ表示され、「自分に関連のみ」を外すと全クラスが出る',
-        (tester) async {
+    testWidgets('学生は所属クラスのタブだけ表示され、絞り込みは外せない', (tester) async {
       await openTimetable(
         tester,
         withDefaultClasses: false,
@@ -712,13 +709,7 @@ void main() {
       expect(find.text(tabLabel(classB)), findsOneWidget);
       expect(find.text(tabLabel(classA)), findsNothing);
       expect(find.text(tabLabel(classC)), findsNothing);
-
-      await tester.tap(find.text('自分に関連のみ'));
-      await tester.pumpAndSettle();
-
-      expect(find.text(tabLabel(classA)), findsOneWidget);
-      expect(find.text(tabLabel(classB)), findsOneWidget);
-      expect(find.text(tabLabel(classC)), findsOneWidget);
+      expect(find.text('自分に関連のみ'), findsNothing);
     });
 
     testWidgets('教員は自分が担当する授業のあるクラスのタブだけ表示される', (tester) async {
@@ -738,7 +729,7 @@ void main() {
         viewer: const TimetableViewer.student(classIds: {}),
       );
 
-      expect(find.textContaining('自分に関連する時間割がありません'), findsOneWidget);
+      expect(find.textContaining('所属しているクラスの時間割がありません'), findsOneWidget);
     });
 
     testWidgets('クラスが1つも登録されていないときは、クラス機能での作成を促すメッセージが出る',

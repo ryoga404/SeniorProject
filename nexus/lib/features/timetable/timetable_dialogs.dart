@@ -98,8 +98,9 @@ const Set<UserRole> kTimetableTeacherRoles = {
 /// 登録・編集用ダイアログ。[initial] があれば編集（削除も可能）、なければ新規登録。
 ///
 /// 科目は、[subjectRepository]（科目機能）に登録済みのものから選ぶ。自由入力はできない。
-/// 担当教員も、[loadTeachers]（DBのユーザー）の教員（[kTimetableTeacherRoles]）から選ぶ。
-/// [loadTeachers] を渡さないときだけ、担当教員は自由入力になる。
+/// 担当教員は手で選ばず、選んだ科目に登録された教員番号を [loadTeachers]（DBのユーザー）の
+/// 教員（[kTimetableTeacherRoles]）と照らして自動で入れる。
+/// [personal] が true なら、学生の自分用の登録であることを表示する。
 ///
 /// 保存または削除に成功したら `true` を返して閉じる。
 /// 保存（追加・更新）に成功したときだけ [onSaved] を呼ぶ（削除では呼ばない）。
@@ -113,6 +114,7 @@ Future<bool?> showTimetableEditDialog(
   TimetableEntry? initial,
   TimetableSavedCallback? onSaved,
   Future<List<AppUser>> Function()? loadTeachers,
+  bool personal = false,
 }) {
   return showDialog<bool>(
     context: context,
@@ -125,6 +127,7 @@ Future<bool?> showTimetableEditDialog(
       initial: initial,
       onSaved: onSaved,
       loadTeachers: loadTeachers,
+      personal: personal,
     ),
   );
 }
@@ -242,8 +245,10 @@ class _TimetableEditDialog extends StatefulWidget {
     this.initial,
     this.onSaved,
     this.loadTeachers,
+    this.personal = false,
   });
 
+  final bool personal;
   final TimetableRepository repository;
   final SubjectRepository subjectRepository;
   final String classId;
@@ -259,7 +264,6 @@ class _TimetableEditDialog extends StatefulWidget {
 
 class _TimetableEditDialogState extends State<_TimetableEditDialog> {
   final _formKey = GlobalKey<FormState>();
-  late final TextEditingController _teacherController;
   late final TextEditingController _roomController;
   late final TextEditingController _noticeController;
   late bool _isExam;
@@ -270,18 +274,11 @@ class _TimetableEditDialogState extends State<_TimetableEditDialog> {
   /// 選択中の科目ID。未選択なら null
   String? _subjectId;
 
-  /// 選択できる担当教員（DBの教員のうち事務・広報以外）。読み込み中は null。
-  /// 教員の取得元が無いときは使わない（自由入力）
+  /// 授業を持つ教員（事務・広報以外）。読み込み中・取得できないときは null
   List<AppUser>? _teachers;
 
-  /// 選択中の担当教員のユーザーID（選んだ順、最大 [kMaxSubjectTeachers] 人）。未選択なら空
-  List<String> _teacherIds = [];
-
-  /// 担当教員をユーザーが手で変えたか。変えたあとは、科目を選び直しても担当教員を上書きしない
-  bool _teachersTouched = false;
-
-  /// 担当教員を、選んだ科目の担当教員から自動で入れた状態か（案内の表示に使う）
-  bool _teachersAutoFilled = false;
+  /// 教員の読み込み中か。読み込み中は保存させない
+  bool _loadingTeachers = false;
 
   bool _busy = false;
   String? _error;
@@ -292,7 +289,6 @@ class _TimetableEditDialogState extends State<_TimetableEditDialog> {
   void initState() {
     super.initState();
     final initial = widget.initial;
-    _teacherController = TextEditingController(text: initial?.teacher ?? '');
     _roomController = TextEditingController(text: initial?.room ?? '');
     _noticeController = TextEditingController(text: initial?.notice ?? '');
     _isExam = initial?.isExam ?? false;
@@ -301,174 +297,60 @@ class _TimetableEditDialogState extends State<_TimetableEditDialog> {
   }
 
   Future<void> _loadTeachers() async {
-    List<AppUser> users;
+    _loadingTeachers = true;
+    List<AppUser>? teachers;
     try {
-      users = await widget.loadTeachers!();
+      teachers = [
+        for (final u in await widget.loadTeachers!())
+          if (kTimetableTeacherRoles.contains(u.role)) u,
+      ];
     } catch (_) {
-      users = const [];
+      teachers = null;
     }
     if (!mounted) return;
-    final teachers = [
-      for (final u in users)
-        if (kTimetableTeacherRoles.contains(u.role)) u,
-    ];
     setState(() {
       _teachers = teachers;
-      // 編集時、登録されている教員名（「、」などで複数）が今の教員の中に無いものは外し、選び直させる
-      _teacherIds = _idsForNames(teachers, widget.initial?.teacher ?? '');
+      _loadingTeachers = false;
     });
   }
 
-  /// 担当教員欄の文字列（「山田太郎、佐藤花子」のように複数名のことがある）から、一致する教員のユーザーIDを順に返す
-  static List<String> _idsForNames(List<AppUser> teachers, String names) {
-    String normalize(String value) => value.replaceAll(RegExp(r'\s+'), '');
-    final ids = <String>[];
-    for (final name in names.split(RegExp(r'[、,，/／・]+'))) {
-      final key = normalize(name);
-      if (key.isEmpty) continue;
-      for (final t in teachers) {
-        if (normalize(t.displayName) == key && !ids.contains(t.id)) {
-          ids.add(t.id);
-          break;
-        }
-      }
-    }
-    return ids.take(kMaxSubjectTeachers).toList();
-  }
-
-  /// 科目を選んだとき、その科目に登録された担当教員を担当教員欄に入れる。
-  /// ユーザーが担当教員を手で変えているときや、教員の取得元が無いとき、
-  /// 科目に担当教員が未登録であるときは何もしない（これまでの担当教員を消さない）。
-  void _applySubjectTeachers(List<Subject> subjects) {
-    final teachers = _teachers;
-    if (teachers == null || _teachersTouched) return;
-    final subject = subjects.where((s) => s.id == _subjectId).firstOrNull;
-    if (subject == null) return;
-    final ids = <String>[];
-    for (final number in subject.teacherNumbers) {
-      for (final t in teachers) {
-        if (t.number == number && !ids.contains(t.id)) {
-          ids.add(t.id);
-          break;
-        }
-      }
-    }
-    if (ids.isEmpty) return;
-    _teacherIds = ids.take(kMaxSubjectTeachers).toList();
-    _teachersAutoFilled = true;
-  }
-
-  Widget _buildTeacherField(ThemeData theme) {
-    // 教員の取得元が無いときは、従来どおり自由入力
-    if (widget.loadTeachers == null) {
-      return TextFormField(
-        controller: _teacherController,
-        decoration: const InputDecoration(
-          labelText: '担当教員',
-          border: OutlineInputBorder(),
-        ),
-        textInputAction: TextInputAction.next,
-      );
-    }
+  /// 選択中の科目の担当教員名（複数は「、」区切り）。
+  /// 教員を取得できないときは、科目を変えていなければ登録済みの名前を保つ
+  String get _teacherText {
     final teachers = _teachers;
     if (teachers == null) {
+      final initial = widget.initial;
+      return initial != null && initial.subjectId == _subjectId
+          ? initial.teacher
+          : '';
+    }
+    final subject = _subjects?.where((s) => s.id == _subjectId).firstOrNull;
+    if (subject == null) return '';
+    return [
+      for (final number in subject.teacherNumbers)
+        ...teachers
+            .where((t) => t.number == number)
+            .take(1)
+            .map((t) => t.displayName),
+    ].join('、');
+  }
+
+  /// 担当教員の表示欄（科目から自動で決まるので、入力はできない）
+  Widget _buildTeacherField() {
+    if (_loadingTeachers) {
       return const Padding(
         padding: EdgeInsets.symmetric(vertical: 16),
         child: LinearProgressIndicator(),
       );
     }
-    final byId = {for (final t in teachers) t.id: t};
-    final selected = [
-      for (final id in _teacherIds)
-        if (byId[id] != null) byId[id]!,
-    ];
-    final candidates = [
-      for (final t in teachers)
-        if (!_teacherIds.contains(t.id)) t,
-    ];
-    final canAdd =
-        !_busy && selected.length < kMaxSubjectTeachers && candidates.isNotEmpty;
-    return FormField<List<String>>(
+    final teacher = _teacherText;
+    return InputDecorator(
       key: const ValueKey('teacher_field'),
-      validator: (_) => selected.isEmpty ? '担当教員を選択してください' : null,
-      builder: (state) => Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            '担当教員（最大$kMaxSubjectTeachers人）',
-            style: theme.textTheme.labelLarge,
-          ),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 4,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              for (final t in selected)
-                InputChip(
-                  key: ValueKey('teacher_chip_${t.id}'),
-                  label: Text(t.displayName),
-                  deleteButtonTooltipMessage: '${t.displayName}を外す',
-                  onDeleted: _busy
-                      ? null
-                      : () => setState(() {
-                            _teacherIds.remove(t.id);
-                            _teachersTouched = true;
-                            _teachersAutoFilled = false;
-                          }),
-                ),
-              PopupMenuButton<String>(
-                key: const ValueKey('teacher_add'),
-                enabled: canAdd,
-                tooltip: '教員を追加',
-                onSelected: (id) => setState(() {
-                  _teacherIds.add(id);
-                  _teachersTouched = true;
-                  _teachersAutoFilled = false;
-                }),
-                itemBuilder: (_) => [
-                  for (final t in candidates)
-                    PopupMenuItem<String>(
-                      value: t.id,
-                      child: Text('${t.displayName}  ・${t.role.label}'),
-                    ),
-                ],
-                child: const Chip(
-                  avatar: Icon(Icons.add, size: 18),
-                  label: Text('教員を追加'),
-                ),
-              ),
-            ],
-          ),
-          if (_teachersAutoFilled)
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Text(
-                '科目に登録された担当教員を入れました。変更もできます',
-                style: theme.textTheme.bodySmall
-                    ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-              ),
-            ),
-          if (state.hasError)
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Text(
-                state.errorText!,
-                style: theme.textTheme.bodySmall
-                    ?.copyWith(color: theme.colorScheme.error),
-              ),
-            ),
-          if (teachers.isEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Text(
-                '選べる教員がいません\nユーザー作成で教員を登録すると選べます',
-                style: theme.textTheme.bodySmall
-                    ?.copyWith(color: theme.colorScheme.error),
-              ),
-            ),
-        ],
+      decoration: const InputDecoration(
+        labelText: '担当教員（科目から自動で入ります）',
+        border: OutlineInputBorder(),
       ),
+      child: Text(teacher.isEmpty ? '—' : teacher),
     );
   }
 
@@ -514,10 +396,7 @@ class _TimetableEditDialogState extends State<_TimetableEditDialog> {
           ],
           onChanged: _busy || subjects.isEmpty
               ? null
-              : (id) => setState(() {
-                    _subjectId = id;
-                    _applySubjectTeachers(subjects);
-                  }),
+              : (id) => setState(() => _subjectId = id),
           validator: (v) => v == null ? '科目を選択してください' : null,
         ),
         if (subjects.isEmpty)
@@ -535,32 +414,16 @@ class _TimetableEditDialogState extends State<_TimetableEditDialog> {
 
   @override
   void dispose() {
-    _teacherController.dispose();
     _roomController.dispose();
     _noticeController.dispose();
     super.dispose();
   }
 
   Future<void> _save() async {
-    if (_busy) return;
+    if (_busy || _loadingTeachers) return;
     if (!(_formKey.currentState?.validate() ?? false)) return;
     final subject = _subjects?.where((s) => s.id == _subjectId).firstOrNull;
     if (subject == null) return;
-
-    // 担当教員は、取得元があるときは選んだ教員の名前、無いときは入力した文字
-    final String teacher;
-    if (widget.loadTeachers != null) {
-      final byId = {for (final t in _teachers ?? const <AppUser>[]) t.id: t};
-      final picked = [
-        for (final id in _teacherIds)
-          if (byId[id] != null) byId[id]!,
-      ];
-      if (picked.isEmpty) return;
-      // 複数の場合は「山田太郎、佐藤花子」のように「、」でつなぐ（TimetableViewer が名前を分けて判定する形）
-      teacher = picked.map((t) => t.displayName).join('、');
-    } else {
-      teacher = _teacherController.text.trim();
-    }
 
     final entry = TimetableEntry(
       classId: widget.classId,
@@ -568,10 +431,11 @@ class _TimetableEditDialogState extends State<_TimetableEditDialog> {
       period: widget.period,
       subjectId: subject.id,
       subjectName: subject.name,
-      teacher: teacher,
+      teacher: _teacherText,
       room: _roomController.text.trim(),
       notice: _noticeController.text.trim(),
       isExam: _isExam,
+      isPersonal: widget.personal,
     );
 
     setState(() {
@@ -655,9 +519,17 @@ class _TimetableEditDialogState extends State<_TimetableEditDialog> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (widget.personal)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Text(
+                    'ここで登録した内容は、あなたにだけ表示されます',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ),
               _buildSubjectField(theme),
               const SizedBox(height: 12),
-              _buildTeacherField(theme),
+              _buildTeacherField(),
               const SizedBox(height: 12),
               TextFormField(
                 controller: _roomController,

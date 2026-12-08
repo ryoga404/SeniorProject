@@ -34,6 +34,8 @@ class ApiTimetableRepository implements TimetableRepository {
         throw TimetableEventNotFoundException(
           dateStr != null ? parseApiDate(dateStr) : DateTime.now(),
         );
+      case 'TIMETABLE_CELL_LOCKED':
+        throw const TimetableCellLockedException();
       case 'INVALID_TIMETABLE_EVENT':
         throw InvalidTimetableEventException(e.message);
       default:
@@ -186,6 +188,7 @@ class ApiTimetableRepository implements TimetableRepository {
         room: (map['room'] as String?) ?? '',
         notice: (map['notice'] as String?) ?? '',
         isExam: map['isExam'] as bool? ?? false,
+        isPersonal: map['isPersonal'] as bool? ?? false,
       );
 
   static TimetableEvent _parseEvent(Map<String, dynamic> map) => TimetableEvent(

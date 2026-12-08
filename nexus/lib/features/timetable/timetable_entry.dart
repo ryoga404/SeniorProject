@@ -54,6 +54,7 @@ class TimetableEntry {
     this.room = '',
     this.notice = '',
     this.isExam = false,
+    this.isPersonal = false,
   });
 
   /// どのクラスの時間割か（クラス機能で登録済みのクラスのID）
@@ -83,6 +84,9 @@ class TimetableEntry {
   /// 科目試験か。true のコマは時間割で赤系の色で表示する
   final bool isExam;
 
+  /// 学生が自分用に登録したコマか（本人にだけ表示される）
+  final bool isPersonal;
+
   /// 日付から求めた曜日
   TimetableDay get day => TimetableDay.values[date.weekday - 1];
 
@@ -94,6 +98,7 @@ class TimetableEntry {
     String? room,
     String? notice,
     bool? isExam,
+    bool? isPersonal,
   }) {
     return TimetableEntry(
       classId: classId,
@@ -105,6 +110,7 @@ class TimetableEntry {
       room: room ?? this.room,
       notice: notice ?? this.notice,
       isExam: isExam ?? this.isExam,
+      isPersonal: isPersonal ?? this.isPersonal,
     );
   }
 
@@ -120,6 +126,7 @@ class TimetableEntry {
       room: room,
       notice: notice,
       isExam: isExam,
+      isPersonal: isPersonal,
     );
   }
 
@@ -135,7 +142,8 @@ class TimetableEntry {
             other.teacher == teacher &&
             other.room == room &&
             other.notice == notice &&
-            other.isExam == isExam;
+            other.isExam == isExam &&
+            other.isPersonal == isPersonal;
   }
 
   @override
@@ -149,6 +157,7 @@ class TimetableEntry {
         room,
         notice,
         isExam,
+        isPersonal,
       );
 
   @override

@@ -75,6 +75,7 @@ class TimetableScreen extends StatefulWidget {
     this.onEventSaved,
     this.embedded = false,
     this.loadTeachers,
+    this.personalEditing = false,
   });
 
   final TimetableRepository repository;
@@ -113,9 +114,12 @@ class TimetableScreen extends StatefulWidget {
   /// この画面独自のサイドバー・ドロワーは出さず、時間割本体だけを表示する。
   final bool embedded;
 
-  /// 担当教員の選択肢（DBのユーザー）の取得元。渡すと、登録ダイアログの担当教員は
-  /// 教員（事務・広報を除く）から選ぶ。省略すると自由入力
+  /// 教員（DBのユーザー）の取得元。科目の担当教員の名前を引くのに使う
   final Future<List<AppUser>> Function()? loadTeachers;
+
+  /// true なら学生の編集。教員が設定していないマスに自分用の授業だけを登録でき、
+  /// 行事は閲覧のみ
+  final bool personalEditing;
 
   @override
   State<TimetableScreen> createState() => _TimetableScreenState();
@@ -320,7 +324,10 @@ class _TimetableScreenState extends State<TimetableScreen>
   Future<void> _onCellTap(String classId, DateTime date, int period) async {
     final entry = _entries[(classId, date, period)];
 
-    if (_editing) {
+    // 学生は、教員が設定したマスは閲覧のみ
+    final locked =
+        widget.personalEditing && entry != null && !entry.isPersonal;
+    if (_editing && !locked) {
       final changed = await showTimetableEditDialog(
         context,
         repository: widget.repository,
@@ -329,8 +336,10 @@ class _TimetableScreenState extends State<TimetableScreen>
         date: date,
         period: period,
         initial: entry,
-        onSaved: widget.onEntrySaved,
+        // 自分用の登録は、他の人に通知しない
+        onSaved: widget.personalEditing ? null : widget.onEntrySaved,
         loadTeachers: widget.loadTeachers,
+        personal: widget.personalEditing,
       );
       if (changed == true && mounted) await _load();
       return;
@@ -345,7 +354,7 @@ class _TimetableScreenState extends State<TimetableScreen>
   Future<void> _onEventTap(String classId, DateTime date) async {
     final event = _events[(classId, date)];
 
-    if (_editing) {
+    if (_editing && !widget.personalEditing) {
       final changed = await showTimetableEventEditDialog(
         context,
         repository: widget.repository,
@@ -505,7 +514,9 @@ class _TimetableScreenState extends State<TimetableScreen>
             ),
           if (_editMode && widget.canEdit)
             Text(
-              'マスをタップして授業を登録・編集できます',
+              widget.personalEditing
+                  ? '教員が設定していないマスに、自分だけに見える授業を登録できます'
+                  : 'マスをタップして授業を登録・編集できます',
               style: theme.textTheme.bodySmall
                   ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
             ),
@@ -721,7 +732,7 @@ class _TimetableScreenState extends State<TimetableScreen>
                             child: _TimetableEventCell(
                               key: timetableEventCellKey(classId, date),
                               event: _events[(classId, date)],
-                              editing: _editing,
+                              editing: _editing && !widget.personalEditing,
                               onTap: () => _onEventTap(classId, date),
                             ),
                           ),
@@ -922,6 +933,12 @@ class _TimetableCell extends StatelessWidget {
                               ),
                             ),
                           ),
+                          if (entry.isPersonal)
+                            Icon(
+                              Icons.person_outline,
+                              size: 12,
+                              color: foreground,
+                            ),
                           if (entry.notice.isNotEmpty)
                             Icon(
                               Icons.campaign_outlined,

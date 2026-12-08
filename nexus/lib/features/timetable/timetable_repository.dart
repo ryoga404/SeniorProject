@@ -36,6 +36,11 @@ class TimetableSubjectNotFoundException extends TimetableRepositoryException {
       : super('科目ID「$id」は登録されていないため、時間割に登録できません');
 }
 
+/// 教員が設定したコマは、学生には編集できない
+class TimetableCellLockedException extends TimetableRepositoryException {
+  const TimetableCellLockedException() : super('教員が設定したコマは編集できません');
+}
+
 /// 行事の入力が正しくない（題名が空・長すぎる、メモが長すぎる）
 class InvalidTimetableEventException extends TimetableRepositoryException {
   const InvalidTimetableEventException(super.message);
@@ -131,8 +136,10 @@ class InMemoryTimetableRepository implements TimetableRepository {
     required ClassRepository classRepository,
     required SubjectRepository subjectRepository,
     Iterable<TimetableEntry> seed = const [],
+    String? Function()? studentId,
   })  : _classRepository = classRepository,
-        _subjectRepository = subjectRepository {
+        _subjectRepository = subjectRepository,
+        _studentId = studentId {
     // 初期データは確認せずそのまま入れる（テストや動作確認用）
     for (final e in seed) {
       final date = timetableDateOnly(e.date);
@@ -143,6 +150,19 @@ class InMemoryTimetableRepository implements TimetableRepository {
   final ClassRepository _classRepository;
   final SubjectRepository _subjectRepository;
   final Map<(String, DateTime, int), TimetableEntry> _items = {};
+
+  /// 操作中の学生のID。学生以外なら null
+  final String? Function()? _studentId;
+
+  /// 学生ごとの自分用のコマ
+  final Map<String, Map<(String, DateTime, int), TimetableEntry>> _personal = {};
+
+  /// 今の利用者に見えるコマ。同じマスは教員の登録を優先する
+  Map<(String, DateTime, int), TimetableEntry> get _visible {
+    final id = _studentId?.call();
+    if (id == null) return _items;
+    return {...?_personal[id], ..._items};
+  }
   final Map<(String, DateTime), TimetableEvent> _events = {};
 
   @override
@@ -151,7 +171,7 @@ class InMemoryTimetableRepository implements TimetableRepository {
     DateTime? from,
     DateTime? to,
   }) async {
-    final entries = _items.values
+    final entries = _visible.values
         .where(
           (e) =>
               (classId == null || e.classId == classId) &&
@@ -175,7 +195,7 @@ class InMemoryTimetableRepository implements TimetableRepository {
     DateTime date,
     int period,
   ) async =>
-      _items[(classId, timetableDateOnly(date), period)];
+      _visible[(classId, timetableDateOnly(date), period)];
 
   @override
   Future<void> save(TimetableEntry entry) async {
@@ -189,12 +209,27 @@ class InMemoryTimetableRepository implements TimetableRepository {
       throw TimetableSubjectNotFoundException(entry.subjectId);
     }
     final date = timetableDateOnly(entry.date);
-    _items[(entry.classId, date, entry.period)] = entry.withDate(date);
+    final key = (entry.classId, date, entry.period);
+    final id = _studentId?.call();
+    if (id == null) {
+      _items[key] = entry.withDate(date).copyWith(isPersonal: false);
+      return;
+    }
+    if (_items.containsKey(key)) throw const TimetableCellLockedException();
+    (_personal[id] ??= {})[key] =
+        entry.withDate(date).copyWith(isPersonal: true);
   }
 
   @override
   Future<void> delete(String classId, DateTime date, int period) async {
-    if (_items.remove((classId, timetableDateOnly(date), period)) == null) {
+    final key = (classId, timetableDateOnly(date), period);
+    final id = _studentId?.call();
+    final removed =
+        id == null ? _items.remove(key) : _personal[id]?.remove(key);
+    if (removed == null) {
+      if (id != null && _items.containsKey(key)) {
+        throw const TimetableCellLockedException();
+      }
       throw TimetableEntryNotFoundException(date, period);
     }
   }
