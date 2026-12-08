@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../auth/auth_session.dart';
 import '../auth/user.dart';
+import '../shell/mono_list_widgets.dart';
 import 'application.dart';
 import 'application_detail_dialog.dart';
 import 'application_mono.dart';
@@ -21,6 +23,20 @@ const double _wideBreakpoint = 560;
 String _two(int n) => n.toString().padLeft(2, '0');
 
 IconData _statusIcon(ApplicationStatus status) => appStatusIcon(status);
+
+IconData _typeIcon(String type) => switch (type) {
+  'late' => Icons.schedule,
+  'absence' => Icons.event_busy_outlined,
+  'early_leave' => Icons.logout,
+  'classroom' => Icons.meeting_room_outlined,
+  'certificate' => Icons.workspace_premium_outlined,
+  'commuting_pass' => Icons.train_outlined,
+  'company_event' => Icons.business_outlined,
+  'bicycle' => Icons.pedal_bike_outlined,
+  'resume' => Icons.assignment_ind_outlined,
+  'name_tag' => Icons.badge_outlined,
+  _ => Icons.description_outlined,
+};
 
 class ApplicationScreen extends StatefulWidget {
   const ApplicationScreen({
@@ -105,9 +121,13 @@ class _ApplicationScreenState extends State<ApplicationScreen> {
   }) async {
     final user = widget.session.currentUser;
     if (user == null) return;
-    final result = await Navigator.of(context).push<bool>(
-      MaterialPageRoute(
-        builder: (_) => ApplicationFormScreen(
+    // ページを移動せずポップアップで開く。入力中の内容が消えないよう、外側を押しても閉じない
+    final result = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => Theme(
+        data: monoDialogTheme(Theme.of(dialogContext)),
+        child: ApplicationFormScreen(
           repository: widget.repository,
           applicantUserId: user.id,
           applicantName: user.displayName,
@@ -127,7 +147,7 @@ class _ApplicationScreenState extends State<ApplicationScreen> {
   Future<void> _withdraw(StudentApplication application) async {
     final user = widget.session.currentUser;
     if (user == null) return;
-    final ok = await showDialog<bool>(
+    final ok = await showMonoDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('申請の取り下げ'),
@@ -234,7 +254,7 @@ class _ApplicationScreenState extends State<ApplicationScreen> {
 
   Future<String?> _askReason() async {
     final controller = TextEditingController();
-    final result = await showDialog<String>(
+    final result = await showMonoDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('却下理由'),
@@ -242,6 +262,7 @@ class _ApplicationScreenState extends State<ApplicationScreen> {
           controller: controller,
           autofocus: true,
           maxLines: 3,
+          maxLength: kMaxRejectionReasonLength,
           decoration: const InputDecoration(labelText: '理由（任意）'),
         ),
         actions: [
@@ -887,6 +908,9 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
   String? _classroomId;
   bool _saving = false;
 
+  /// ポップアップ内に出すエラー（SnackBar はポップアップの後ろに隠れるため）
+  String? _error;
+
   List<ApplicationType> get _types =>
       widget.allowedTypes == null || widget.allowedTypes!.isEmpty
           ? ApplicationType.all
@@ -960,6 +984,7 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
   }
 
   Future<void> _submit() async {
+    setState(() => _error = null);
     final payload = _payload();
     if (payload == null) {
       return;
@@ -974,10 +999,7 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
       );
       if (mounted) Navigator.pop(context, true);
     } on ApplicationPermissionException catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(error.message)));
-      }
+      if (mounted) setState(() => _error = error.message);
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -1095,8 +1117,7 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
       }
       return payload;
     } on FormatException catch (error) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(error.message)));
+      setState(() => _error = error.message);
       return null;
     }
   }
@@ -1108,6 +1129,7 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
     TextInputType? keyboardType,
     bool readOnly = false,
     VoidCallback? onTap,
+    IconData? icon,
   }) {
     return TextField(
       controller: controller,
@@ -1115,7 +1137,14 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
       readOnly: readOnly,
       onTap: onTap,
       keyboardType: keyboardType,
-      decoration: InputDecoration(labelText: label, hintText: hint),
+      inputFormatters: [
+        LengthLimitingTextInputFormatter(kMaxApplicationFieldLength),
+      ],
+      decoration: InputDecoration(
+        labelText: label,
+        hintText: hint,
+        suffixIcon: icon == null ? null : Icon(icon, size: 20, color: _grey),
+      ),
     );
   }
 
@@ -1125,6 +1154,7 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
       label,
       readOnly: true,
       onTap: () => _pickDate(controller),
+      icon: Icons.calendar_today_outlined,
     );
   }
 
@@ -1134,6 +1164,7 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
       label,
       readOnly: true,
       onTap: () => _pickTime(controller),
+      icon: Icons.access_time,
     );
   }
 
@@ -1216,7 +1247,11 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
         return Column(
           children: [
             DropdownButtonFormField<String>(
-              initialValue: _classroomId,
+              // 教室の読み込み前や、無効化された教室の申請を編集するときは未選択にする
+              key: ValueKey('application_classroom_${_classrooms.length}'),
+              initialValue: _classrooms.any((c) => c.id == _classroomId)
+                  ? _classroomId
+                  : null,
               decoration: const InputDecoration(labelText: '教室'),
               items: [
                 for (final classroom in _classrooms)
@@ -1232,9 +1267,13 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
             const SizedBox(height: 16),
             _dateField(_fields['implementationDate']!, '使用日'),
             const SizedBox(height: 16),
-            _timeField(_fields['periodStart']!, '開始時間'),
-            const SizedBox(height: 16),
-            _timeField(_fields['periodEnd']!, '終了時間'),
+            Row(
+              children: [
+                Expanded(child: _timeField(_fields['periodStart']!, '開始時間')),
+                const SizedBox(width: 12),
+                Expanded(child: _timeField(_fields['periodEnd']!, '終了時間')),
+              ],
+            ),
             const SizedBox(height: 16),
             _field(_fields['purpose']!, '使用目的'),
           ],
@@ -1313,39 +1352,171 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: Text(widget.application == null ? '申請作成' : '申請編集')),
-      body: ListView(
-        padding: const EdgeInsets.all(24),
+    return Dialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+      clipBehavior: Clip.antiAlias,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 560, maxHeight: 720),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _buildDialogHeader(),
+            const Divider(height: 1, color: _line),
+            Flexible(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (_types.length > 1) ...[
+                      _buildTypeSelect(),
+                      const SizedBox(height: 20),
+                    ],
+                    _sectionLabel('申請者'),
+                    _buildApplicant(),
+                    const SizedBox(height: 20),
+                    _sectionLabel('申請内容'),
+                    KeyedSubtree(key: ValueKey(_type), child: _typeFields()),
+                  ],
+                ),
+              ),
+            ),
+            const Divider(height: 1, color: _line),
+            _buildDialogFooter(),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDialogHeader() {
+    final editing = widget.application != null;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 14, 8, 14),
+      child: Row(
         children: [
-          DropdownButtonFormField<String>(
-            initialValue: _type,
-            decoration: const InputDecoration(labelText: '申請種類'),
-            items: [
-              for (final type in _types)
-                DropdownMenuItem(value: type.value, child: Text(type.label)),
+          Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(
+              color: _soft,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(_typeIcon(_type), color: _ink),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  editing ? '申請編集' : '申請作成',
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                    color: _ink,
+                  ),
+                ),
+                Text(
+                  ApplicationType.fromValue(_type).label,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 12, color: _grey),
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            tooltip: '閉じる',
+            onPressed: _saving ? null : () => Navigator.pop(context),
+            icon: const Icon(Icons.close, color: _ink),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _sectionLabel(String text) => Padding(
+    padding: const EdgeInsets.only(bottom: 8),
+    child: Text(
+      text,
+      style: const TextStyle(
+        fontSize: 12,
+        fontWeight: FontWeight.w600,
+        color: _grey,
+      ),
+    ),
+  );
+
+  Widget _buildTypeSelect() {
+    return DropdownButtonFormField<String>(
+      key: const ValueKey('application_type'),
+      initialValue: _type,
+      isExpanded: true,
+      borderRadius: BorderRadius.circular(10),
+      icon: const Icon(Icons.expand_more, color: _grey),
+      decoration: const InputDecoration(labelText: '申請種類'),
+      items: [
+        for (final type in _types)
+          DropdownMenuItem(value: type.value, child: Text(type.label)),
+      ],
+      onChanged: _saving
+          ? null
+          : (value) => setState(() {
+              _type = value!;
+              _error = null;
+            }),
+    );
+  }
+
+  Widget _buildApplicant() {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: _soft,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Wrap(
+        spacing: 24,
+        runSpacing: 4,
+        children: [
+          Text('氏名　$_applicantName', style: const TextStyle(color: _ink)),
+          Text('入力日　$_inputDate', style: const TextStyle(color: _ink)),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDialogFooter() {
+    final error = _error;
+    return Padding(
+      padding: const EdgeInsets.all(12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (error != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Text(
+                error,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ),
+          Wrap(
+            alignment: WrapAlignment.end,
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              OutlinedButton(
+                onPressed: _saving ? null : () => Navigator.pop(context),
+                child: const Text('キャンセル'),
+              ),
+              FilledButton.icon(
+                onPressed: _saving ? null : _submit,
+                icon: const Icon(Icons.send_outlined),
+                label: Text(widget.application == null ? '提出' : '編集して再提出'),
+              ),
             ],
-            onChanged: _saving
-                ? null
-                : (value) => setState(() => _type = value!),
-          ),
-          const SizedBox(height: 16),
-          InputDecorator(
-            decoration: const InputDecoration(labelText: '氏名'),
-            child: Text(_applicantName),
-          ),
-          const SizedBox(height: 16),
-          InputDecorator(
-            decoration: const InputDecoration(labelText: '入力日'),
-            child: Text(_inputDate),
-          ),
-          const SizedBox(height: 16),
-          _typeFields(),
-          const SizedBox(height: 24),
-          FilledButton.icon(
-            onPressed: _saving ? null : _submit,
-            icon: const Icon(Icons.send_outlined),
-            label: Text(widget.application == null ? '提出' : '編集して再提出'),
           ),
         ],
       ),
