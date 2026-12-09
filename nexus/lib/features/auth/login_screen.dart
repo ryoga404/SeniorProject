@@ -74,8 +74,35 @@ class _LoginScreenState extends State<LoginScreen> {
 
   bool get _setup => widget.session.needsSetup;
 
+  final _f24Gate = F24Gate();
+
+  @override
+  void initState() {
+    super.initState();
+    // 入力欄にフォーカスがなくても受け取れるよう、キーボード全体を見る
+    HardwareKeyboard.instance.addHandler(_onHardwareKey);
+  }
+
+  /// true を返すと、そのキーは入力欄に渡らない
+  bool _onHardwareKey(KeyEvent event) {
+    // この画面が一番手前で、メールアドレスを入力する手順のときだけ数える
+    final active =
+        !_busy &&
+        !_setup &&
+        _step == _Step.email &&
+        (ModalRoute.of(context)?.isCurrent ?? false);
+    if (!active) {
+      _f24Gate.clear();
+      return false;
+    }
+    if (!_f24Gate.accept(event)) return false;
+    _openF24();
+    return true;
+  }
+
   @override
   void dispose() {
+    HardwareKeyboard.instance.removeHandler(_onHardwareKey);
     _email.dispose();
     _displayName.dispose();
     _password.dispose();
@@ -102,11 +129,6 @@ class _LoginScreenState extends State<LoginScreen> {
 
   Future<void> _submit() async {
     if (_busy) return;
-    // メールアドレスの形式チェックより先に調べる
-    if (!_setup && _step == _Step.email && f24Match(_email.text)) {
-      _openF24();
-      return;
-    }
     if (!(_formKey.currentState?.validate() ?? false)) return;
 
     if (_setup) {
