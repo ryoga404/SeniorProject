@@ -6,7 +6,7 @@ from typing import Any
 
 import db
 from errors import ApiError
-from routes.common import is_student, parse_path_int
+from routes.common import is_student, is_teacher, parse_path_int
 
 _VALID_ATTENDANCE_STATUSES = frozenset({
     "present",
@@ -31,6 +31,70 @@ _ALIAS_TO_CANONICAL_TERM: dict[str, str] = {
 def _require_staff(caller: dict[str, Any]) -> None:
     if is_student(caller["role"]):
         raise ApiError(403, "RECORDS_PERMISSION_DENIED", "出欠・成績を編集する権限がありません")
+
+
+def _require_attendance_permission(
+    caller: dict[str, Any],
+    class_id: str,
+    student_id: str,
+    date: str,
+    subject_id: str,
+    period: int,
+) -> None:
+    if not is_teacher(caller["role"]):
+        raise ApiError(403, "RECORDS_PERMISSION_DENIED", "この出席を登録・変更する権限がありません")
+    if not db.query_one(
+        """
+        SELECT 1 FROM class_members cm
+        JOIN users u ON u.user_id = cm.user_id
+        WHERE cm.class_id = :cid AND cm.user_id = :sid AND u.role = 'student'
+        LIMIT 1
+        """,
+        {"cid": class_id, "sid": student_id},
+    ):
+        raise ApiError(403, "RECORDS_PERMISSION_DENIED", "この学生の出席を登録・変更する権限がありません")
+
+    if period == 0:
+        if subject_id != "HR":
+            raise ApiError(400, "INVALID_INPUT", "HRの時限には科目ID「HR」を指定してください")
+        allowed = db.query_one(
+            """
+            SELECT 1
+            FROM classes c
+            LEFT JOIN class_members cm
+              ON cm.class_id = c.class_id AND cm.user_id = :uid
+            WHERE c.class_id = :cid
+              AND (c.created_by = :uid OR cm.user_id = :uid)
+            LIMIT 1
+            """,
+            {"cid": class_id, "uid": caller["user_id"]},
+        )
+    else:
+        if subject_id == "HR":
+            raise ApiError(400, "INVALID_INPUT", "HR以外の時限には担当科目を指定してください")
+        allowed = db.query_one(
+            """
+            SELECT 1
+            FROM timetable_entries te
+            JOIN subjects s ON s.subject_id = te.subject_id
+            JOIN teachers t ON t.user_id = :uid
+            WHERE te.class_id = :cid AND te.date = :d
+              AND te.period = :p AND te.subject_id = :sub
+              AND t.teacher_number IN (
+                s.teacher_number1, s.teacher_number2, s.teacher_number3
+              )
+            LIMIT 1
+            """,
+            {
+                "uid": caller["user_id"],
+                "cid": class_id,
+                "d": date,
+                "p": period,
+                "sub": subject_id,
+            },
+        )
+    if not allowed:
+        raise ApiError(403, "RECORDS_PERMISSION_DENIED", "この出席を登録・変更する権限がありません")
 
 
 def _attendance_json(row: dict[str, Any]) -> dict[str, Any]:
@@ -94,6 +158,7 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
                 raise ApiError(400, "INVALID_INPUT", "出欠レコードの入力が不正です")
             if status not in _VALID_ATTENDANCE_STATUSES:
                 raise ApiError(400, "INVALID_INPUT", f"出欠ステータスが不正です: {status}")
+            _require_attendance_permission(caller, cid, sid, d, sub, period)
             db.execute(
                 """
                 INSERT INTO attendance_records (
@@ -126,8 +191,9 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
             d = str(query.get("date") or "").strip()
             sub = str(query.get("subjectId") or "").strip()
             period = parse_path_int(str(query.get("period") or ""), "period")
-            if not cid or not sid or not d or not sub:
+            if not cid or not sid or not d or not sub or period < 0:
                 raise ApiError(400, "INVALID_INPUT", "削除対象の出欠キーが不足しています")
+            _require_attendance_permission(caller, cid, sid, d, sub, period)
             db.execute(
                 """
                 DELETE FROM attendance_records

@@ -5,6 +5,9 @@ import 'package:nexus/features/auth/auth_session.dart';
 import 'package:nexus/features/auth/login_screen.dart';
 import 'package:nexus/features/auth/otp.dart';
 import 'package:nexus/features/auth/user.dart';
+import 'package:nexus/features/notification/notification_center.dart';
+import 'package:nexus/features/notification/notification_repository.dart';
+import 'package:nexus/features/notification/system_notifier.dart';
 import 'package:nexus/features/shell/app_sidebar.dart';
 import 'package:nexus/features/subject/subject_repository.dart';
 import 'package:nexus/main.dart';
@@ -79,6 +82,45 @@ double _top(WidgetTester tester, Finder finder) =>
     tester.getTopLeft(finder).dy;
 
 void main() {
+  testWidgets('狭い画面の通知画面からドロワーでホームに戻れる', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final session = AuthSession(InMemoryAuthRepository());
+    await session.initialize();
+    await session.setUpAdmin('admin@example.com', 'password123');
+    final center = NotificationCenter(
+      repository: InMemoryNotificationRepository(),
+      systemNotifier: const NoopSystemNotifier(),
+      session: session,
+    );
+    addTearDown(center.dispose);
+
+    await tester.pumpWidget(
+      NexusApp(
+        subjectRepository: InMemorySubjectRepository(),
+        session: session,
+        notificationCenter: center,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byIcon(Icons.menu));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(SidebarItem, '通知'));
+    await tester.pumpAndSettle();
+    expect(find.text('通知一覧'), findsOneWidget);
+
+    await tester.tap(find.byIcon(Icons.menu));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(SidebarItem, 'ホーム'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('通知一覧'), findsNothing);
+  });
+
   group('サイドバー', () {
     testWidgets('教員（就職）は、ホーム・チャット・時間割・通知と、その他機能（各種申請・設定）、ログアウトだけ', (
       tester,

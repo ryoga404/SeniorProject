@@ -62,16 +62,16 @@ def _member_ids(room_id: str, tx_id: str | None = None) -> list[str]:
 
 def _msg_json(row: dict[str, Any]) -> dict[str, Any]:
     deleted_at = row.get("deleted_at")
-    is_deleted = deleted_at is not None
+    deleted = deleted_at is not None
     return {
         "id": int(row["message_id"]),
         "roomId": row["room_id"],
         "senderId": row["sender_id"],
-        "body": "" if is_deleted else (row.get("body") or ""),
+        "body": "" if deleted else (row.get("body") or ""),
         "sentAt": row["sent_at"],
-        "hasImage": False if is_deleted else bool(row.get("has_image")),
-        "fileName": None if is_deleted else row.get("file_name"),
-        "fileSize": 0 if is_deleted else int(row.get("file_size") or 0),
+        "hasImage": False if deleted else bool(row.get("has_image")),
+        "fileName": None if deleted else row.get("file_name"),
+        "fileSize": 0 if deleted else int(row.get("file_size") or 0),
         "editedAt": row.get("edited_at"),
         "deletedAt": deleted_at,
     }
@@ -106,7 +106,8 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
             SELECT COUNT(*) AS cnt FROM chat_messages c
             JOIN chat_room_members m
               ON m.room_id = c.room_id AND m.user_id = :uid AND m.left_at IS NULL
-            WHERE c.sender_id <> :uid AND c.message_id > m.last_read_message_id AND c.deleted_at IS NULL
+            WHERE c.sender_id <> :uid AND c.message_id > m.last_read_message_id
+              AND c.deleted_at IS NULL
             """,
             {"uid": uid},
         )
@@ -246,63 +247,56 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
         parts = path.strip("/").split("/")
         msg_id = parse_path_int(parts[2], "messageId")
 
-        if len(parts) == 3 and method == "PATCH":
-            new_body = str(body.get("body") or "").strip()
+        if len(parts) == 3 and method == "DELETE":
+            s3_keys_to_delete: list[str] = []
             now_ts = auth_jwt.now_iso()
             with db.transaction() as tx:
                 row = db.query_one(
-                    "SELECT * FROM chat_messages WHERE message_id = :mid AND sender_id = :uid LIMIT 1",
+                    """
+                    SELECT * FROM chat_messages
+                    WHERE message_id = :mid AND sender_id = :uid
+                    LIMIT 1
+                    FOR UPDATE
+                    """,
                     {"mid": msg_id, "uid": uid},
                     tx_id=tx,
                 )
                 if not row or row.get("deleted_at") is not None:
-                    raise ApiError(403, "CHAT_EDIT_NOT_ALLOWED", "このメッセージは編集できません")
-                has_attachment = bool(row.get("has_image")) or bool(row.get("file_name"))
-                if not new_body and not has_attachment:
-                    raise ApiError(400, "INVALID_CHAT_INPUT", "メッセージを入力してください")
-                if len(new_body) > 2000:
-                    raise ApiError(400, "INVALID_CHAT_INPUT", "メッセージは2000文字以内で入力してください")
-                if new_body == (row.get("body") or ""):
-                    return 200, {"message": _msg_json(row)}
-                db.execute(
-                    "UPDATE chat_messages SET body = :body, edited_at = CAST(:now AS TIMESTAMPTZ) WHERE message_id = :mid",
-                    {"body": new_body, "now": now_ts, "mid": msg_id},
-                    tx_id=tx,
-                )
-                updated = db.query_one("SELECT * FROM chat_messages WHERE message_id = :mid LIMIT 1", {"mid": msg_id}, tx_id=tx)
-            return 200, {"message": _msg_json(updated)}  # type: ignore[arg-type]
-
-        if len(parts) == 3 and method == "DELETE":
-            now_ts = auth_jwt.now_iso()
-            s3_keys_to_delete: list[str] = []
-            with db.transaction() as tx:
-                row = db.query_one(
-                    "SELECT * FROM chat_messages WHERE message_id = :mid LIMIT 1",
-                    {"mid": msg_id},
-                    tx_id=tx,
-                )
-                if not row or row["sender_id"] != uid or row.get("deleted_at") is not None:
-                    raise ApiError(403, "CHAT_WITHDRAW_NOT_ALLOWED", "このメッセージは送信を取り消せません")
+                    raise ApiError(
+                        403,
+                        "CHAT_WITHDRAW_NOT_ALLOWED",
+                        "このメッセージは送信を取り消せません",
+                    )
                 _require_member(row["room_id"], uid, tx_id=tx)
-                att_rows = db.query(
-                    "SELECT s3_key, thumbnail_s3_key FROM chat_attachments WHERE message_id = :mid",
+                attachments = db.query(
+                    """
+                    SELECT s3_key, thumbnail_s3_key
+                    FROM chat_attachments
+                    WHERE message_id = :mid
+                    """,
                     {"mid": msg_id},
                     tx_id=tx,
                 )
-                for att in att_rows:
-                    if att.get("s3_key"):
-                        s3_keys_to_delete.append(att["s3_key"])
-                    if att.get("thumbnail_s3_key"):
-                        s3_keys_to_delete.append(att["thumbnail_s3_key"])
-                db.execute("DELETE FROM chat_attachments WHERE message_id = :mid", {"mid": msg_id}, tx_id=tx)
+                for attachment in attachments:
+                    for key in (
+                        attachment.get("s3_key"),
+                        attachment.get("thumbnail_s3_key"),
+                    ):
+                        if key:
+                            s3_keys_to_delete.append(key)
                 db.execute(
                     """
                     UPDATE chat_messages
-                    SET body = '', has_image = FALSE, file_name = NULL, file_size = 0,
-                        deleted_at = CAST(:now AS TIMESTAMPTZ)
+                    SET body = NULL, has_image = FALSE, file_name = NULL,
+                        file_size = 0, deleted_at = CAST(:now AS TIMESTAMPTZ)
                     WHERE message_id = :mid
                     """,
                     {"now": now_ts, "mid": msg_id},
+                    tx_id=tx,
+                )
+                db.execute(
+                    "DELETE FROM chat_attachments WHERE message_id = :mid",
+                    {"mid": msg_id},
                     tx_id=tx,
                 )
                 updated = db.query_one(
@@ -314,16 +308,47 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
                 s3_media.delete_object(key)
             return 200, {"message": _msg_json(updated)}  # type: ignore[arg-type]
 
+        if len(parts) == 3 and method == "PATCH":
+            new_body = str(body.get("body") or "").strip()
+            now_ts = auth_jwt.now_iso()
+            with db.transaction() as tx:
+                row = db.query_one(
+                    """
+                    SELECT * FROM chat_messages
+                    WHERE message_id = :mid AND sender_id = :uid
+                      AND deleted_at IS NULL
+                    LIMIT 1
+                    FOR UPDATE
+                    """,
+                    {"mid": msg_id, "uid": uid},
+                    tx_id=tx,
+                )
+                if not row:
+                    raise ApiError(403, "CHAT_EDIT_NOT_ALLOWED", "このメッセージは編集できません")
+                has_attachment = bool(row.get("has_image")) or bool(row.get("file_name"))
+                if not new_body and not has_attachment:
+                    raise ApiError(400, "INVALID_CHAT_INPUT", "メッセージを入力してください")
+                if len(new_body) > 2000:
+                    raise ApiError(400, "INVALID_CHAT_INPUT", "メッセージは2000文字以内で入力してください")
+                if new_body == (row.get("body") or ""):
+                    return 200, {"message": _msg_json(row)}
+                db.execute(
+                    """
+                    UPDATE chat_messages SET body = :body,
+                        edited_at = CAST(:now AS TIMESTAMPTZ)
+                    WHERE message_id = :mid AND deleted_at IS NULL
+                    """,
+                    {"body": new_body, "now": now_ts, "mid": msg_id},
+                    tx_id=tx,
+                )
+                updated = db.query_one("SELECT * FROM chat_messages WHERE message_id = :mid LIMIT 1", {"mid": msg_id}, tx_id=tx)
+            return 200, {"message": _msg_json(updated)}  # type: ignore[arg-type]
+
         if len(parts) == 4 and parts[3] in ("image", "file") and method == "GET":
-            owner = db.query_one(
-                "SELECT room_id, file_name, deleted_at FROM chat_messages WHERE message_id = :mid LIMIT 1",
-                {"mid": msg_id},
-            )
+            owner = db.query_one("SELECT room_id, file_name FROM chat_messages WHERE message_id = :mid LIMIT 1", {"mid": msg_id})
             if not owner:
                 raise ApiError(403, "CHAT_ROOM_ACCESS", "メッセージが見つかりません")
             _require_member(owner["room_id"], uid)
-            if owner.get("deleted_at") is not None:
-                return 200, {"image": None} if parts[3] == "image" else {"file": None}
             if parts[3] == "image":
                 att = db.query_one(
                     "SELECT mime, s3_key FROM chat_attachments WHERE message_id = :mid AND mime LIKE 'image/%' LIMIT 1",
@@ -385,7 +410,8 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
                     """
                     SELECT * FROM chat_messages
                     WHERE room_id = :rid
-                      AND (edited_at > CAST(:ea AS TIMESTAMPTZ) OR deleted_at > CAST(:ea AS TIMESTAMPTZ))
+                      AND (edited_at > CAST(:ea AS TIMESTAMPTZ)
+                           OR deleted_at > CAST(:ea AS TIMESTAMPTZ))
                     ORDER BY message_id ASC
                     """,
                     {"rid": room_id, "ea": edited_after},
@@ -405,7 +431,8 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
                         """
                         SELECT * FROM chat_messages
                         WHERE room_id = :rid
-                          AND (edited_at > CAST(:ea AS TIMESTAMPTZ) OR deleted_at > CAST(:ea AS TIMESTAMPTZ))
+                          AND (edited_at > CAST(:ea AS TIMESTAMPTZ)
+                               OR deleted_at > CAST(:ea AS TIMESTAMPTZ))
                         ORDER BY message_id ASC
                         """,
                         {"rid": room_id, "ea": query["editedAfter"]},

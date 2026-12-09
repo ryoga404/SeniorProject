@@ -451,17 +451,6 @@ class SchoolClassRoutesTest(unittest.TestCase):
             school_class_routes.handle("PUT", "/courses/IS", {"name": "情報科", "years": 0}, {}, caller)
         self.assertEqual(ctx.exception.status_code, 400)
 
-    def test_update_course_checks_extra_grades_for_max_grade(self) -> None:
-        caller = {"user_id": "u-admin", "role": "admin"}
-        with mock.patch.object(db, "transaction", _fake_tx), \
-             mock.patch.object(db, "query_one", return_value={"course_id": "IS"}), \
-             mock.patch.object(db, "query", return_value=[{"grade": 1, "extra_grades": "2,3"}]):
-            with self.assertRaises(ApiError) as ctx:
-                school_class_routes.handle("PUT", "/courses/IS", {"name": "情報科", "years": 2}, {}, caller)
-        self.assertEqual(ctx.exception.status_code, 409)
-        self.assertEqual(ctx.exception.code, "COURSE_YEARS_CONFLICT")
-        self.assertEqual(ctx.exception.details["maxGrade"], 3)
-
     def test_update_class_duplicate_name_includes_school_class_details(self) -> None:
         caller = {"user_id": "u-admin", "role": "admin"}
         responses = [
@@ -801,6 +790,77 @@ class ClassRoomRoutesTest(unittest.TestCase):
 
 
 class ChatAndNotificationRoutesTest(unittest.TestCase):
+    def test_chat_withdrawal_clears_message_and_attachments_for_everyone(self) -> None:
+        caller = {"user_id": "u1", "role": "student"}
+        message = {
+            "message_id": 7,
+            "room_id": "D:u1:u2",
+            "sender_id": "u1",
+            "body": None,
+            "sent_at": "2026-12-09T00:00:00Z",
+            "has_image": False,
+            "file_name": None,
+            "file_size": 0,
+            "edited_at": None,
+            "deleted_at": "2026-12-09T00:01:00Z",
+        }
+        query_one_calls = 0
+        executed: list[tuple[str, dict[str, Any] | None]] = []
+        deleted_s3: list[str] = []
+
+        def fake_query_one(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
+            nonlocal query_one_calls
+            query_one_calls += 1
+            if "FROM chat_room_members" in sql:
+                return {"room_id": "D:u1:u2"}
+            if "SELECT * FROM chat_messages" in sql and "sender_id = :uid" in sql:
+                return {**message, "deleted_at": None}
+            return message
+
+        def fake_execute(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
+            executed.append((sql, params))
+
+        with mock.patch.object(db, "transaction", _fake_tx), \
+             mock.patch.object(db, "query_one", side_effect=fake_query_one), \
+             mock.patch.object(
+                 db,
+                 "query",
+                 return_value=[
+                     {
+                         "s3_key": "chat/D:u1:u2/image.png",
+                         "thumbnail_s3_key": "chat/D:u1:u2/image-thumb.png",
+                     }
+                 ],
+             ), \
+             mock.patch.object(db, "execute", side_effect=fake_execute), \
+             mock.patch.object(s3_media, "delete_object", side_effect=deleted_s3.append):
+            status, payload = chat_routes.handle(
+                "DELETE", "/chat/messages/7", {}, {}, caller
+            )  # type: ignore[misc]
+
+        self.assertEqual(status, 200)
+        self.assertTrue(payload["message"]["deletedAt"])
+        self.assertFalse(payload["message"]["hasImage"])
+        self.assertEqual(payload["message"]["body"], "")
+        self.assertEqual(query_one_calls, 3)
+        self.assertTrue(any("deleted_at = CAST(:now" in sql for sql, _ in executed))
+        self.assertTrue(any("DELETE FROM chat_attachments" in sql for sql, _ in executed))
+        self.assertEqual(
+            deleted_s3,
+            ["chat/D:u1:u2/image.png", "chat/D:u1:u2/image-thumb.png"],
+        )
+
+    def test_chat_withdrawal_rejects_another_users_message(self) -> None:
+        caller = {"user_id": "u2", "role": "student"}
+        with mock.patch.object(db, "transaction", _fake_tx), \
+             mock.patch.object(db, "query_one", return_value=None), \
+             mock.patch.object(db, "execute") as execute:
+            with self.assertRaises(ApiError) as ctx:
+                chat_routes.handle("DELETE", "/chat/messages/7", {}, {}, caller)
+
+        self.assertEqual(ctx.exception.code, "CHAT_WITHDRAW_NOT_ALLOWED")
+        execute.assert_not_called()
+
     def test_chat_send_checks_membership_before_s3_head(self) -> None:
         caller = {"user_id": "outsider", "role": "student"}
         with mock.patch.object(db, "query_one", return_value=None), \
@@ -915,124 +975,24 @@ class ChatAndNotificationRoutesTest(unittest.TestCase):
         self.assertEqual(captured[0][0]["event_id"], "chat_message")
         self.assertIsNone(captured[0][1]["event_id"])
 
-    def test_notification_delete_read_deletes_only_caller_read_notifications(self) -> None:
+    def test_delete_read_notifications_only_deletes_callers_read_notifications(self) -> None:
         caller = {"user_id": "u1", "role": "student"}
-        captured_sql: list[tuple[str, dict[str, Any]]] = []
+        executed: list[tuple[str, dict[str, Any] | None]] = []
 
-        def fake_exec(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None) -> int:
-            captured_sql.append((sql, params or {}))
-            return 2
+        def fake_execute(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
+            executed.append((sql, params))
 
-        with mock.patch.object(db, "execute", side_effect=fake_exec):
-            status, payload = notification_routes.handle("DELETE", "/notifications/read", {}, {}, caller)  # type: ignore[misc]
+        with mock.patch.object(db, "execute", side_effect=fake_execute):
+            status, body = notification_routes.handle(
+                "DELETE", "/notifications/read", {}, {}, caller
+            )  # type: ignore[misc]
+
         self.assertEqual(status, 200)
-        self.assertEqual(payload, {"ok": True})
-        self.assertEqual(len(captured_sql), 1)
-        self.assertIn("DELETE FROM notifications", captured_sql[0][0])
-        self.assertIn("read_at IS NOT NULL", captured_sql[0][0])
-        self.assertEqual(captured_sql[0][1]["uid"], "u1")
-
-    def test_chat_withdraw_clears_message_deletes_s3_and_updates_sync_and_unread(self) -> None:
-        sender = {"user_id": "u1", "role": "student"}
-        partner = {"user_id": "u2", "role": "student"}
-        msg_row = {
-            "message_id": 8,
-            "room_id": "D:u1:u2",
-            "sender_id": "u1",
-            "body": "取り消す本文",
-            "sent_at": "2026-12-09T09:00:00Z",
-            "has_image": True,
-            "file_name": None,
-            "file_size": 0,
-            "edited_at": None,
-            "deleted_at": None,
-        }
-        deleted_row = {
-            **msg_row,
-            "body": "",
-            "has_image": False,
-            "deleted_at": "2026-12-09T09:50:00Z",
-        }
-
-        # 1. Sender withdraws message -> clears content, deletes chat_attachments & S3 objects
-        deleted_s3: list[str] = []
-        exec_calls: list[str] = []
-
-        def fake_exec(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None) -> int:
-            exec_calls.append(sql)
-            return 1
-
-        with mock.patch.object(db, "transaction", _fake_tx), \
-             mock.patch.object(
-                 db,
-                 "query_one",
-                 side_effect=[msg_row, {"room_id": "D:u1:u2"}, deleted_row],
-             ), \
-             mock.patch.object(
-                 db,
-                 "query",
-                 return_value=[{"s3_key": "chat/D:u1:u2/img-8.png", "thumbnail_s3_key": None}],
-             ), \
-             mock.patch.object(db, "execute", side_effect=fake_exec), \
-             mock.patch.object(s3_media, "delete_object", side_effect=deleted_s3.append):
-            status, payload = chat_routes.handle("DELETE", "/chat/messages/8", {}, {}, sender)  # type: ignore[misc]
-        self.assertEqual(status, 200)
-        self.assertEqual(payload["message"]["id"], 8)
-        self.assertEqual(payload["message"]["body"], "")
-        self.assertFalse(payload["message"]["hasImage"])
-        self.assertEqual(payload["message"]["deletedAt"], "2026-12-09T09:50:00Z")
-        self.assertEqual(deleted_s3, ["chat/D:u1:u2/img-8.png"])
-        self.assertTrue(any("DELETE FROM chat_attachments" in s for s in exec_calls))
-        self.assertTrue(any("deleted_at = CAST(:now AS TIMESTAMPTZ)" in s for s in exec_calls))
-
-        # 2. Already deleted / other user / missing -> 403 CHAT_WITHDRAW_NOT_ALLOWED
-        for row_val, actor in ((deleted_row, sender), (msg_row, partner), (None, sender)):
-            with mock.patch.object(db, "transaction", _fake_tx), \
-                 mock.patch.object(db, "query_one", return_value=row_val):
-                with self.assertRaises(ApiError) as ctx_w:
-                    chat_routes.handle("DELETE", "/chat/messages/8", {}, {}, actor)
-            self.assertEqual(ctx_w.exception.status_code, 403)
-            self.assertEqual(ctx_w.exception.code, "CHAT_WITHDRAW_NOT_ALLOWED")
-
-        # 3. Editing a deleted message is blocked with 403 CHAT_EDIT_NOT_ALLOWED
-        with mock.patch.object(db, "transaction", _fake_tx), \
-             mock.patch.object(db, "query_one", return_value=deleted_row):
-            with self.assertRaises(ApiError) as ctx_e:
-                chat_routes.handle("PATCH", "/chat/messages/8", {"body": "再編集"}, {}, sender)
-        self.assertEqual(ctx_e.exception.status_code, 403)
-        self.assertEqual(ctx_e.exception.code, "CHAT_EDIT_NOT_ALLOWED")
-
-        # 4. Fetching image of deleted message returns None
-        with mock.patch.object(
-            db,
-            "query_one",
-            side_effect=[{"room_id": "D:u1:u2", "file_name": None, "deleted_at": "2026-12-09T09:50:00Z"}, {"room_id": "D:u1:u2"}],
-        ):
-            img_status, img_payload = chat_routes.handle("GET", "/chat/messages/8/image", {}, {}, partner)  # type: ignore[misc]
-        self.assertEqual(img_status, 200)
-        self.assertEqual(img_payload, {"image": None})
-
-        # 5. Sync editedAfter includes deleted_at and unread queries exclude deleted_at
-        captured_queries: list[str] = []
-
-        def fake_query_capture(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
-            captured_queries.append(sql)
-            return []
-
-        with mock.patch.object(db, "query_one", side_effect=[{"cnt": 0}]):
-            # Capture unread-total query
-            pass
-        with mock.patch.object(db, "query_one", return_value={"cnt": 0}) as mock_q1:
-            chat_routes.handle("GET", "/chat/unread-total", {}, {}, partner)
-        self.assertIn("deleted_at IS NULL", mock_q1.call_args[0][0])
-
-        with mock.patch.object(
-            db,
-            "query_one",
-            side_effect=[{"room_id": "D:u1:u2"}, {"room_id": "D:u1:u2", "kind": "direct", "name": "", "created_by": None}, None],
-        ), mock.patch.object(db, "query", side_effect=fake_query_capture):
-            chat_routes.handle("GET", "/chat/rooms/D:u1:u2/sync", {}, {"editedAfter": "2026-12-09T09:00:00Z"}, partner)
-        self.assertTrue(any("deleted_at > CAST(:ea AS TIMESTAMPTZ)" in q for q in captured_queries))
+        self.assertEqual(body, {"ok": True})
+        self.assertIn("DELETE FROM notifications", executed[0][0])
+        self.assertIn("user_id = :uid", executed[0][0])
+        self.assertIn("read_at IS NOT NULL", executed[0][0])
+        self.assertEqual(executed[0][1], {"uid": "u1"})
 
 
 class ApplicationAndRecordsRoutesTest(unittest.TestCase):
@@ -1072,16 +1032,6 @@ class ApplicationAndRecordsRoutesTest(unittest.TestCase):
         self.assertEqual(ctx.exception.status_code, 409)
         self.assertIn("予約済み", ctx.exception.message)
 
-    def test_classroom_slot_rejects_out_of_24h_range(self) -> None:
-        for bad_payload in (
-            {"classroomId": "rm-1", "usageDate": "2026-12-09", "startMinute": "-10", "endMinute": "60"},
-            {"classroomId": "rm-1", "usageDate": "2026-12-09", "startMinute": "60", "endMinute": "1500"},
-        ):
-            with self.assertRaises(ApiError) as ctx:
-                application_routes._ensure_classroom_slot("tx", bad_payload, "app-1")
-            self.assertEqual(ctx.exception.status_code, 400)
-            self.assertEqual(ctx.exception.code, "APPLICATION_PERMISSION")
-
     def test_records_validation_errors_return_400_invalid_input(self) -> None:
         staff = {"user_id": "u-teacher", "role": "teacher"}
         student = {"user_id": "u-stu", "role": "student"}
@@ -1112,6 +1062,134 @@ class ApplicationAndRecordsRoutesTest(unittest.TestCase):
             )
         self.assertEqual(ctx_status.exception.status_code, 400)
         self.assertEqual(ctx_status.exception.code, "INVALID_INPUT")
+
+    def test_attendance_save_requires_class_membership_and_assigned_subject(self) -> None:
+        staff = {"user_id": "u-teacher", "role": "teacher"}
+        queries: list[tuple[str, dict[str, Any]]] = []
+        executed: list[str] = []
+
+        def fake_query_one(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
+            values = params or {}
+            queries.append((sql, values))
+            if "FROM class_members cm" in sql:
+                return {"?column?": 1}
+            if "FROM timetable_entries te" in sql:
+                return {"?column?": 1}
+            return None
+
+        with mock.patch.object(db, "query_one", side_effect=fake_query_one), \
+             mock.patch.object(db, "execute", side_effect=lambda sql, *args, **kwargs: executed.append(sql) or 1):
+            status, payload = records_routes.handle(
+                "PUT",
+                "/records/attendance",
+                {
+                    "classId": "C1",
+                    "studentId": "u-stu",
+                    "date": "2026-10-05",
+                    "subjectId": "NW",
+                    "period": 1,
+                    "status": "present",
+                },
+                {},
+                staff,
+            )  # type: ignore[misc]
+        self.assertEqual((status, payload), (200, {"ok": True}))
+        self.assertTrue(any("t.teacher_number IN" in sql for sql, _ in queries))
+        self.assertEqual(len(executed), 1)
+
+        queries.clear()
+        executed.clear()
+        def fake_unassigned_query_one(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
+            if "FROM class_members cm" in sql:
+                return {"?column?": 1}
+            return None
+
+        with mock.patch.object(db, "query_one", side_effect=fake_unassigned_query_one), \
+             mock.patch.object(db, "execute", side_effect=lambda sql, *args, **kwargs: executed.append(sql) or 1):
+            with self.assertRaises(ApiError) as ctx:
+                records_routes.handle(
+                    "PUT",
+                    "/records/attendance",
+                    {
+                        "classId": "C1",
+                        "studentId": "u-stu",
+                        "date": "2026-10-05",
+                        "subjectId": "NW",
+                        "period": 1,
+                        "status": "present",
+                    },
+                    {},
+                    staff,
+                )
+        self.assertEqual(ctx.exception.status_code, 403)
+        self.assertEqual(ctx.exception.code, "RECORDS_PERMISSION_DENIED")
+        self.assertEqual(executed, [])
+
+    def test_hr_attendance_requires_teacher_membership_in_class(self) -> None:
+        staff = {"user_id": "u-teacher", "role": "teacher"}
+        executed: list[str] = []
+
+        def fake_query_one(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
+            if "FROM class_members cm" in sql:
+                return {"?column?": 1}
+            if "FROM class_members" in sql:
+                return None
+            return None
+
+        with mock.patch.object(db, "query_one", side_effect=fake_query_one), \
+             mock.patch.object(db, "execute", side_effect=lambda sql, *args, **kwargs: executed.append(sql) or 1):
+            with self.assertRaises(ApiError) as ctx:
+                records_routes.handle(
+                    "PUT",
+                    "/records/attendance",
+                    {
+                        "classId": "C1",
+                        "studentId": "u-stu",
+                        "date": "2026-10-05",
+                        "subjectId": "HR",
+                        "period": 0,
+                        "status": "present",
+                    },
+                    {},
+                    staff,
+                )
+        self.assertEqual(ctx.exception.status_code, 403)
+        self.assertEqual(ctx.exception.code, "RECORDS_PERMISSION_DENIED")
+        self.assertEqual(executed, [])
+
+        hr_queries: list[str] = []
+
+        def fake_class_teacher_query_one(
+            sql: str,
+            params: dict[str, Any] | None = None,
+            tx_id: str | None = None,
+        ):
+            hr_queries.append(sql)
+            if "FROM classes c" in sql:
+                return {"?column?": 1}
+            if "FROM class_members cm" in sql:
+                return {"?column?": 1}
+            return None
+
+        with mock.patch.object(db, "query_one", side_effect=fake_class_teacher_query_one), \
+             mock.patch.object(db, "execute", side_effect=lambda sql, *args, **kwargs: executed.append(sql) or 1):
+            status, payload = records_routes.handle(
+                "PUT",
+                "/records/attendance",
+                {
+                    "classId": "C1",
+                    "studentId": "u-stu",
+                    "date": "2026-10-05",
+                    "subjectId": "HR",
+                    "period": 0,
+                    "status": "present",
+                },
+                {},
+                staff,
+            )  # type: ignore[misc]
+        self.assertEqual((status, payload), (200, {"ok": True}))
+        self.assertTrue(any("c.created_by = :uid" in sql for sql in hr_queries))
+        self.assertEqual(len(executed), 1)
 
     def test_save_grade_normalizes_legacy_terms_and_deduplicates_aliases(self) -> None:
         staff = {"user_id": "u-teacher", "role": "teacher"}

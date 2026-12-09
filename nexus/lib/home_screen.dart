@@ -540,7 +540,7 @@ class _HomeScreenState extends State<HomeScreen> {
   /// 画面を開き、戻ってきたら今日の時間割を読み込み直す（時間割を編集した直後でも最新になる）
   ///
   /// 幅が広いときは、サイドバーはそのままで右パネルの中身だけを即座に切り替える。
-  /// 幅が狭いときは、従来どおり画面全体を重ねて開く。
+  /// 幅が狭いときは、ドロワー付きの画面全体を重ねて開く。
   /// [current] はサイドバーで選択中にする機能、[notifications] は「通知」を選択中にするか。
   Future<void> _push(
     Widget screen, {
@@ -578,14 +578,42 @@ class _HomeScreenState extends State<HomeScreen> {
       ));
       return;
     }
-    await Navigator.of(context)
-        .push<void>(MaterialPageRoute(builder: (_) => featureScreen));
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => ListenableBuilder(
+          listenable: Listenable.merge([
+            _settings,
+            if (widget.notificationCenter != null) widget.notificationCenter!,
+            if (widget.chatCenter != null) widget.chatCenter!,
+          ]),
+          builder: (context, _) => Scaffold(
+            appBar: AppBar(title: const Text('NEXUS')),
+            drawer: Drawer(
+              child: _buildSidebar(
+                widget.session?.currentUser,
+                _settings.enabledFeatures,
+                inDrawer: true,
+                current: current,
+                notifications: notifications,
+                chat: chat,
+                settingsSection: settingsSection,
+              ),
+            ),
+            body: featureScreen,
+          ),
+        ),
+      ),
+    );
     if (mounted) await _loadToday();
   }
 
-  /// 右パネルをホームに戻す
+  /// ホームに戻す
   void _goHome() {
-    _contentKey.currentState?.popUntil((route) => route.isFirst);
+    if (_isWide) {
+      _contentKey.currentState?.popUntil((route) => route.isFirst);
+    } else {
+      Navigator.of(context).popUntil((route) => route.isFirst);
+    }
   }
 
   void _openFeature(AppFeature feature) =>
