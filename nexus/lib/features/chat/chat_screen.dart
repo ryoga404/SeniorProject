@@ -33,6 +33,7 @@ const Key kChatPendingFileKey = ValueKey('chat_pending_file');
 const Key kChatEditBannerKey = ValueKey('chat_edit_banner');
 const Key kChatEditCancelKey = ValueKey('chat_edit_cancel');
 const Key kChatEditMenuItemKey = ValueKey('chat_edit_menu_item');
+const Key kChatWithdrawMenuItemKey = ValueKey('chat_withdraw_menu_item');
 
 /// 新しい会話ダイアログの、1対1とグループの切り替え・グループ名・作成ボタン、グループ会話のヘッダー
 const Key kChatGroupToggleKey = ValueKey('chat_group_toggle');
@@ -66,13 +67,13 @@ const double kChatWideBreakpoint = 640;
 /// 会話一覧の幅（横に並べるとき）
 const double _kRoomListWidth = 320;
 
-/// チャット画面（1対1とグループのチャット。画像の送信・送信後の編集ができる）。
+/// チャット画面（1対1とグループのチャット。画像の送信、送信後の編集・取り消しができる）。
 ///
 /// 左に会話一覧、右に選んだ会話のメッセージを出す。幅が狭いときは、一覧と会話を切り替える。
 /// 新しい会話は、右上の「新しい会話」からユーザーを選んで始める。
 /// 会話一覧には、会話の相手の名前とアイコンを出す（自分の名前ではない）。
 ///
-/// 新着・編集は [ChatRepository.changes]（同じプロセス内の変更）と、[pollInterval] ごとの読み直し
+/// 新着・編集・送信取り消しは [ChatRepository.changes]（同じプロセス内の変更）と、[pollInterval] ごとの読み直し
 /// （別の端末・プロセスからの変更）で拾う。[pollInterval] を省略すると読み直さない（テストでは省略する）。
 class ChatScreen extends StatefulWidget {
   const ChatScreen({
@@ -604,7 +605,7 @@ class _NewChatDialogState extends State<_NewChatDialog> {
 /// 1つの会話のメッセージ画面。上に相手の名前、真ん中にメッセージ、下に入力欄。
 ///
 /// 入力欄の上には、画像・ファイルの添付のボタンがある。
-/// 自分のメッセージは、横のメニューから編集できる（編集中は入力欄にそのメッセージが入る）。
+/// 自分のメッセージは、横のメニューから編集・送信取り消しができる（編集中は入力欄にそのメッセージが入る）。
 ///
 /// 開いている間は、その会話の新着を読むたびに既読にし、その会話の通知（OSの通知を含む）を抑える。
 /// 会話を切り替えるときは、呼び出し側が [key] に会話のIDを渡して作り直す。
@@ -691,7 +692,7 @@ class _ChatConversationState extends State<_ChatConversation> {
   /// 編集を始める前に入力欄に書いていた下書き（編集を終えたら戻す）
   String _draft = '';
 
-  /// ここまでに見た、いちばん新しい編集の時刻。これより後の編集だけを取りに行く
+  /// ここまでに見た、いちばん新しい編集・取り消しの時刻。これより後の変更だけを取りに行く
   DateTime _editMark = DateTime.fromMillisecondsSinceEpoch(0);
 
   int get _lastId => _messages.isEmpty ? 0 : _messages.last.id;
@@ -740,12 +741,13 @@ class _ChatConversationState extends State<_ChatConversation> {
 
   void _trackEdits(Iterable<ChatMessage> messages) {
     for (final m in messages) {
-      final at = m.editedAt;
-      if (at != null && at.isAfter(_editMark)) _editMark = at;
+      for (final at in [m.editedAt, m.deletedAt]) {
+        if (at != null && at.isAfter(_editMark)) _editMark = at;
+      }
     }
   }
 
-  /// 新着と、相手の編集を読み込む。初回は新しい方から、以降は最後に見たメッセージより新しいものだけ
+  /// 新着と、相手の編集・取り消しを読み込む。初回は新しい方から読み込む
   Future<void> _loadNew() async {
     if (_loading || !mounted) return;
     _loading = true;
@@ -756,7 +758,7 @@ class _ChatConversationState extends State<_ChatConversation> {
         userId: widget.user.id,
         afterId: _loaded ? _lastId : null,
       );
-      // 新着を先に足してから、編集を当てる（新着と編集が同時にあっても、新しい内容が残る）
+      // 新着を先に足してから変更を当てる（取得順にかかわらず最新の状態を残す）
       final edited = _loaded
           ? await repository.editedMessages(
               widget.roomId,
@@ -768,7 +770,10 @@ class _ChatConversationState extends State<_ChatConversation> {
       _trackEdits(fetched);
       _trackEdits(edited);
       final fromPartner = fetched.any((m) => m.senderId != widget.user.id);
-      if (fetched.isNotEmpty || edited.isNotEmpty || !_loaded || _error != null) {
+      if (fetched.isNotEmpty ||
+          edited.isNotEmpty ||
+          !_loaded ||
+          _error != null) {
         setState(() {
           _messages.addAll(fetched);
           for (final m in edited) {
@@ -902,6 +907,55 @@ class _ChatConversationState extends State<_ChatConversation> {
       _showMessage(e.message);
     } catch (_) {
       _showMessage('保存できませんでした。もう一度お試しください');
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  Future<void> _withdrawMessage(ChatMessage message) async {
+    if (_sending || message.isDeleted) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('送信を取り消す'),
+        content: const Text('このメッセージの送信を取り消しますか？相手の画面からも非表示になります。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('キャンセル'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('送信を取り消す'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+    setState(() => _sending = true);
+    try {
+      final updated = await widget.chat.withdraw(
+        sender: widget.user,
+        messageId: message.id,
+      );
+      if (!mounted) return;
+      setState(() {
+        _replaceMessage(updated);
+        _imageFutures.remove(message.id);
+        if (_viewing?.id == message.id) {
+          _viewing = null;
+          _viewingFile = null;
+        }
+        if (_editing?.id == message.id) {
+          _editing = null;
+          _draft = '';
+          _controller.clear();
+        }
+      });
+    } on ChatException catch (e) {
+      _showMessage(e.message);
+    } catch (_) {
+      _showMessage('送信を取り消せませんでした。もう一度お試しください');
     } finally {
       if (mounted) setState(() => _sending = false);
     }
@@ -1264,10 +1318,19 @@ class _ChatConversationState extends State<_ChatConversation> {
               senderName: (_info?.isGroup ?? false) && !mine
                   ? (widget.userOf(message.senderId)?.displayName ?? 'ユーザー')
                   : null,
-              imageFuture: message.hasImage ? _imageFor(message.id) : null,
-              onOpenFile: message.hasFile ? () => _openFile(message) : null,
+              imageFuture: !message.isDeleted && message.hasImage
+                  ? _imageFor(message.id)
+                  : null,
+              onOpenFile: !message.isDeleted && message.hasFile
+                  ? () => _openFile(message)
+                  : null,
               highlighted: message.id == _editing?.id,
-              onEdit: mine ? () => _startEdit(message) : null,
+              onEdit: mine && !message.isDeleted
+                  ? () => _startEdit(message)
+                  : null,
+              onWithdraw: mine && !message.isDeleted
+                  ? () => _withdrawMessage(message)
+                  : null,
             ),
           ],
         );
@@ -1558,6 +1621,7 @@ class _MessageBubble extends StatelessWidget {
     this.onOpenFile,
     this.highlighted = false,
     this.onEdit,
+    this.onWithdraw,
   });
 
   final ChatMessage message;
@@ -1577,6 +1641,7 @@ class _MessageBubble extends StatelessWidget {
 
   /// 「編集」を選んだとき。null ならメニューを出さない（相手のメッセージ）
   final VoidCallback? onEdit;
+  final VoidCallback? onWithdraw;
 
   @override
   Widget build(BuildContext context) {
@@ -1594,12 +1659,20 @@ class _MessageBubble extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (imageFuture != null)
+          if (message.isDeleted)
+            Text(
+              'メッセージの送信を取り消しました',
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: scheme.outline,
+                fontStyle: FontStyle.italic,
+              ),
+            )
+          else if (imageFuture != null)
             Padding(
               padding: EdgeInsets.only(bottom: hasText ? 8 : 0),
               child: _BubbleImage(messageId: message.id, future: imageFuture!),
             ),
-          if (message.hasFile)
+          if (!message.isDeleted && message.hasFile)
             Padding(
               padding: EdgeInsets.only(bottom: hasText ? 8 : 0),
               child: InkWell(
@@ -1638,7 +1711,7 @@ class _MessageBubble extends StatelessWidget {
                 ),
               ),
             ),
-          if (hasText)
+          if (!message.isDeleted && hasText)
             // 以前に装飾で送られたメッセージも、記号を取り除いて普通の文字で見せる
             SelectableText(
               stripChatMarkup(message.body),
@@ -1674,7 +1747,7 @@ class _MessageBubble extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
-                  if (onEdit != null)
+                  if (onEdit != null && onWithdraw != null)
                     SizedBox(
                       width: 28,
                       height: 28,
@@ -1684,12 +1757,20 @@ class _MessageBubble extends StatelessWidget {
                         padding: EdgeInsets.zero,
                         iconSize: 18,
                         icon: Icon(Icons.more_horiz, color: scheme.outline),
-                        onSelected: (_) => onEdit!(),
+                        onSelected: (value) {
+                          if (value == 'edit') onEdit!();
+                          if (value == 'withdraw') onWithdraw!();
+                        },
                         itemBuilder: (_) => const [
                           PopupMenuItem(
                             key: kChatEditMenuItemKey,
                             value: 'edit',
                             child: Text('編集'),
+                          ),
+                          PopupMenuItem(
+                            key: kChatWithdrawMenuItemKey,
+                            value: 'withdraw',
+                            child: Text('送信を取り消す'),
                           ),
                         ],
                       ),
@@ -1699,7 +1780,9 @@ class _MessageBubble extends StatelessWidget {
               ),
               const SizedBox(height: 2),
               Text(
-                message.isEdited
+                message.isDeleted
+                    ? '送信を取り消しました ・ ${_hhmm(message.sentAt)}'
+                    : message.isEdited
                     ? '編集済み ・ ${_hhmm(message.sentAt)}'
                     : _hhmm(message.sentAt),
                 style: theme.textTheme.labelSmall?.copyWith(color: scheme.outline),

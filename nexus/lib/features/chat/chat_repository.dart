@@ -91,6 +91,15 @@ abstract class ChatRepository {
     required String body,
   });
 
+  /// 自分が送ったメッセージの送信を取り消す。会話には取り消し済みの表示を残す。
+  ///
+  /// メッセージが無い・自分が送ったものではない・既に取り消し済みなら
+  /// [ChatWithdrawNotAllowedException]
+  Future<ChatMessage> withdraw({
+    required int messageId,
+    required String userId,
+  });
+
   /// [roomId] のメッセージのうち、[after] より後に編集されたものを返す（新着の取得では拾えない、
   /// 他の人の編集を画面に反映するため）。参加者でなければ [ChatRoomAccessException]
   Future<List<ChatMessage>> editedMessages(
@@ -284,7 +293,9 @@ class InMemoryChatRepository implements ChatRepository {
           partnerId: info.partnerOf(userId) ?? '',
           lastMessage: roomMessages.last,
           unreadCount: roomMessages
-              .where((m) => m.id > lastRead && m.senderId != userId)
+              .where(
+                (m) => m.id > lastRead && m.senderId != userId && !m.isDeleted,
+              )
               .length,
           kind: info.kind,
           name: info.name,
@@ -327,7 +338,8 @@ class InMemoryChatRepository implements ChatRepository {
     if (file != null) {
       validateChatFile(name: file.name, size: file.bytes.length);
     }
-    final text = validateChatBody(body, allowEmpty: image != null || file != null);
+    final text =
+        validateChatBody(body, allowEmpty: image != null || file != null);
     _requireMember(roomId, senderId);
     final message = ChatMessage(
       id: _nextId++,
@@ -358,11 +370,34 @@ class InMemoryChatRepository implements ChatRepository {
       throw const ChatEditNotAllowedException();
     }
     final current = _messages[index];
-    final text =
-        validateChatBody(body, allowEmpty: current.hasImage || current.hasFile);
+    if (current.isDeleted) throw const ChatEditNotAllowedException();
+    final text = validateChatBody(
+      body,
+      allowEmpty: current.hasImage || current.hasFile,
+    );
     if (text == current.body) return current;
     final updated = current.edited(body: text, at: _now());
     _messages[index] = updated;
+    _signal.changed();
+    return updated;
+  }
+
+  @override
+  Future<ChatMessage> withdraw({
+    required int messageId,
+    required String userId,
+  }) async {
+    final index = _messages.indexWhere((m) => m.id == messageId);
+    if (index < 0 ||
+        _messages[index].senderId != userId ||
+        _messages[index].isDeleted) {
+      throw const ChatWithdrawNotAllowedException();
+    }
+    _requireMember(_messages[index].roomId, userId);
+    final updated = _messages[index].withdrawn(at: _now());
+    _messages[index] = updated;
+    _images.remove(messageId);
+    _files.remove(messageId);
     _signal.changed();
     return updated;
   }
@@ -377,8 +412,8 @@ class InMemoryChatRepository implements ChatRepository {
     return [
       for (final m in _messages)
         if (m.roomId == roomId &&
-            m.editedAt != null &&
-            m.editedAt!.isAfter(after))
+            ((m.editedAt != null && m.editedAt!.isAfter(after)) ||
+                (m.deletedAt != null && m.deletedAt!.isAfter(after))))
           m,
     ];
   }
@@ -426,7 +461,8 @@ class InMemoryChatRepository implements ChatRepository {
             (m) =>
                 m.roomId == info.roomId &&
                 m.id > lastRead &&
-                m.senderId != userId,
+                m.senderId != userId &&
+                !m.isDeleted,
           )
           .length;
     }

@@ -578,6 +578,36 @@ void main() {
   });
 
   group('ApiChatRepository', () {
+    test('withdraws a message through DELETE and parses the tombstone', () async {
+      String? capturedRequest;
+      final mock = MockClient((request) async {
+        capturedRequest = '${request.method} ${request.url.path}';
+        return _jsonResponse({
+          'message': {
+            'id': 8,
+            'roomId': 'D:u1:u2',
+            'senderId': 'u1',
+            'body': '',
+            'sentAt': '2026-10-05T01:02:03Z',
+            'hasImage': false,
+            'fileName': null,
+            'fileSize': 0,
+            'editedAt': null,
+            'deletedAt': '2026-10-05T01:03:03Z',
+          },
+        });
+      });
+      final repo = ApiChatRepository(
+        ApiClient(baseUrl: 'https://api.example.test', httpClient: mock),
+      );
+
+      final message = await repo.withdraw(messageId: 8, userId: 'u1');
+
+      expect(capturedRequest, 'DELETE /chat/messages/8');
+      expect(message.isDeleted, isTrue);
+      expect(message.body, isEmpty);
+    });
+
     test('uploads chat image via regional S3 URL and URL-encodes direct roomId with colons', () async {
       final rawPaths = <String>[];
       final mock = MockClient((request) async {

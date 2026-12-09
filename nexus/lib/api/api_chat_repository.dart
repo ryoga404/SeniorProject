@@ -1,4 +1,3 @@
-
 import 'package:flutter/foundation.dart';
 
 import '../features/chat/chat.dart';
@@ -25,6 +24,8 @@ class ApiChatRepository implements ChatRepository {
         throw const ChatRoomAccessException();
       case 'CHAT_EDIT_NOT_ALLOWED':
         throw const ChatEditNotAllowedException();
+      case 'CHAT_WITHDRAW_NOT_ALLOWED':
+        throw const ChatWithdrawNotAllowedException();
       case 'CHAT_GROUP_PERMISSION':
         throw const ChatGroupPermissionException();
       case 'INVALID_CHAT_INPUT':
@@ -210,6 +211,20 @@ class ApiChatRepository implements ChatRepository {
         '/chat/messages/$messageId',
         body: {'body': body},
       );
+      _signal.changed();
+      return _parseMessage(data['message'] as Map<String, dynamic>);
+    } on ApiException catch (e) {
+      _rethrowChat(e);
+    }
+  }
+
+  @override
+  Future<ChatMessage> withdraw({
+    required int messageId,
+    required String userId,
+  }) async {
+    try {
+      final data = await _client.deleteJson('/chat/messages/$messageId');
       _signal.changed();
       return _parseMessage(data['message'] as Map<String, dynamic>);
     } on ApiException catch (e) {
@@ -417,6 +432,7 @@ class ApiChatRepository implements ChatRepository {
 
   static ChatMessage _parseMessage(Map<String, dynamic> map) {
     final editedAt = map['editedAt'] as String?;
+    final deletedAt = map['deletedAt'] as String?;
     return ChatMessage(
       id: (map['id'] as num).toInt(),
       roomId: map['roomId'] as String,
@@ -427,6 +443,7 @@ class ApiChatRepository implements ChatRepository {
       fileName: map['fileName'] as String?,
       fileSize: (map['fileSize'] as num?)?.toInt() ?? 0,
       editedAt: editedAt == null ? null : parseApiDateTime(editedAt),
+      deletedAt: deletedAt == null ? null : parseApiDateTime(deletedAt),
     );
   }
 

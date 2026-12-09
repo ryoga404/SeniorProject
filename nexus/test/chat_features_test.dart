@@ -353,6 +353,37 @@ void main() {
         expect(loaded.isEdited, isFalse);
       });
 
+      test('自分のメッセージを取り消し、添付と本文を見えなくする', () async {
+        final sent = await repository.send(
+          roomId: roomId,
+          senderId: 'u1',
+          body: '取り消す本文',
+          image: _pngImage,
+        );
+
+        final withdrawn = await repository.withdraw(
+          messageId: sent.id,
+          userId: 'u1',
+        );
+
+        expect(withdrawn.isDeleted, isTrue);
+        expect(withdrawn.body, isEmpty);
+        expect(withdrawn.hasImage, isFalse);
+        expect(await repository.image(sent.id, userId: 'u2'), isNull);
+        expect(
+          (await repository.messages(roomId, userId: 'u2')).single.isDeleted,
+          isTrue,
+        );
+        expect(
+          () => repository.withdraw(messageId: sent.id, userId: 'u1'),
+          throwsA(isA<ChatWithdrawNotAllowedException>()),
+        );
+        expect(
+          () => repository.withdraw(messageId: sent.id, userId: 'u2'),
+          throwsA(isA<ChatWithdrawNotAllowedException>()),
+        );
+      });
+
       test('編集で本文を空にはできないが、画像つきなら空にできる', () async {
         final text = await repository.send(
           roomId: roomId,
@@ -551,6 +582,22 @@ void main() {
       );
 
       expect(updated.body, '正しい');
+      expect(await notifications.forUser('u2'), hasLength(1));
+    });
+
+    test('送信を取り消しても相手への通知数は変わらない', () async {
+      final sent = await center.send(
+        sender: admin,
+        roomId: roomId,
+        body: '取り消す',
+      );
+
+      final withdrawn = await center.withdraw(
+        sender: admin,
+        messageId: sent.id,
+      );
+
+      expect(withdrawn.isDeleted, isTrue);
       expect(await notifications.forUser('u2'), hasLength(1));
     });
   });
@@ -792,6 +839,53 @@ void main() {
       expect(saved.isEdited, isTrue);
       // 新しいメッセージは増えない
       expect(await repository.messages(roomId, userId: _me.id), hasLength(1));
+    });
+
+    testWidgets('自分のメッセージは確認後に送信を取り消せる', (tester) async {
+      final roomId = await openRoom();
+      final sent = await repository.send(
+        roomId: roomId,
+        senderId: _me.id,
+        body: '取り消す本文',
+      );
+      await open(tester, initialRoomId: roomId);
+
+      await tester.tap(find.byKey(chatMessageMenuKey(sent.id)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(kChatWithdrawMenuItemKey));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('このメッセージの送信を取り消しますか？相手の画面からも非表示になります。'),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.text('送信を取り消す').last);
+      await tester.pumpAndSettle();
+
+      expect(find.text('メッセージの送信を取り消しました'), findsWidgets);
+      expect(find.text('取り消す本文'), findsNothing);
+      expect(find.byKey(chatMessageMenuKey(sent.id)), findsNothing);
+      expect(
+        (await repository.messages(roomId, userId: _me.id)).single.isDeleted,
+        isTrue,
+      );
+    });
+
+    testWidgets('相手が取り消したメッセージも画面に反映する', (tester) async {
+      final roomId = await openRoom();
+      final sent = await repository.send(
+        roomId: roomId,
+        senderId: _partner.id,
+        body: '相手の本文',
+      );
+      await open(tester, initialRoomId: roomId);
+      expect(find.text('相手の本文'), findsWidgets);
+
+      await repository.withdraw(messageId: sent.id, userId: _partner.id);
+      await tester.pumpAndSettle();
+
+      expect(find.text('メッセージの送信を取り消しました'), findsWidgets);
+      expect(find.text('相手の本文'), findsNothing);
     });
 
     testWidgets('編集をやめると、書きかけの下書きが戻る', (tester) async {

@@ -166,6 +166,14 @@ class ChatCenter extends ChangeNotifier {
     );
   }
 
+  /// 自分が送ったメッセージの送信を取り消す。
+  Future<ChatMessage> withdraw({
+    required AppUser sender,
+    required int messageId,
+  }) {
+    return repository.withdraw(messageId: messageId, userId: sender.id);
+  }
+
   /// いま画面で開いている会話を伝える（閉じたら null）。
   /// その会話に届いた通知は、OSの通知を出さずに既読にする
   void setActiveRoom(String? roomId) =>

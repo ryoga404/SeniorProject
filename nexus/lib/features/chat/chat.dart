@@ -65,6 +65,11 @@ class ChatEditNotAllowedException extends ChatException {
   const ChatEditNotAllowedException() : super('このメッセージは編集できません');
 }
 
+/// メッセージが無い、取り消し済み、または自分が送ったものではないので取り消せない
+class ChatWithdrawNotAllowedException extends ChatException {
+  const ChatWithdrawNotAllowedException() : super('このメッセージは送信を取り消せません');
+}
+
 /// グループからメンバーを外せるのは、グループを作った人だけ
 class ChatGroupPermissionException extends ChatException {
   const ChatGroupPermissionException()
@@ -158,6 +163,7 @@ String chatPreview(String body) {
 /// メッセージ1件の要約。画像つきなら先頭に「[画像]」、ファイルつきなら「[ファイル] 名前」を付ける
 /// （添付だけなら、その印のみ）
 String chatMessagePreview(ChatMessage message) {
+  if (message.isDeleted) return 'メッセージの送信を取り消しました';
   final text = chatPreview(message.body);
   final mark = message.hasFile
       ? '[ファイル] ${message.fileName}'
@@ -169,6 +175,7 @@ String chatMessagePreview(ChatMessage message) {
 /// OSの通知・通知一覧に出す要約。[chatMessagePreview] と同じだが、ファイル名は出さない
 /// （画面ロック中などにファイル名が見えないように。「[ファイル]」だけ）
 String chatNotificationPreview(ChatMessage message) {
+  if (message.isDeleted) return 'メッセージの送信を取り消しました';
   final text = chatPreview(message.body);
   final mark = message.hasFile ? '[ファイル]' : (message.hasImage ? '[画像]' : '');
   if (mark.isEmpty) return text;
@@ -414,6 +421,7 @@ class ChatMessage {
     this.editedAt,
     this.fileName,
     this.fileSize = 0,
+    this.deletedAt,
   });
 
   /// メッセージID。連番なので、新しいものほど大きい
@@ -443,6 +451,11 @@ class ChatMessage {
   /// 画像以外のファイルが添えられているか
   bool get hasFile => fileName != null;
 
+  /// 送信を取り消した時刻。null なら通常のメッセージ
+  final DateTime? deletedAt;
+
+  bool get isDeleted => deletedAt != null;
+
   /// 本文と編集時刻を差し替えたもの
   ChatMessage edited({required String body, required DateTime at}) =>
       ChatMessage(
@@ -455,7 +468,21 @@ class ChatMessage {
         editedAt: at,
         fileName: fileName,
         fileSize: fileSize,
+        deletedAt: deletedAt,
       );
+
+  /// 送信を取り消した状態。本文と添付を表示しない
+  ChatMessage withdrawn({required DateTime at}) => ChatMessage(
+    id: id,
+    roomId: roomId,
+    senderId: senderId,
+    body: '',
+    sentAt: sentAt,
+    editedAt: editedAt,
+    fileName: null,
+    fileSize: 0,
+    deletedAt: at,
+  );
 
   @override
   bool operator ==(Object other) =>
@@ -469,7 +496,8 @@ class ChatMessage {
           other.hasImage == hasImage &&
           other.editedAt == editedAt &&
           other.fileName == fileName &&
-          other.fileSize == fileSize;
+          other.fileSize == fileSize &&
+          other.deletedAt == deletedAt;
 
   @override
   int get hashCode => Object.hash(
@@ -482,6 +510,7 @@ class ChatMessage {
         editedAt,
         fileName,
         fileSize,
+        deletedAt,
       );
 }
 
