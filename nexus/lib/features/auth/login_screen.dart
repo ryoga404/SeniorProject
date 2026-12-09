@@ -79,14 +79,20 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   void initState() {
     super.initState();
-    // 入力欄にフォーカスがなくても受け取れるよう、キーボード全体を見る
+    // どこにもフォーカスがないときも受け取れるよう、キーボード全体を見る
     HardwareKeyboard.instance.addHandler(_onHardwareKey);
   }
 
   /// true を返すと、そのキーは入力欄に渡らない
   bool _onHardwareKey(KeyEvent event) {
-    // この画面が一番手前で、メールアドレスを入力する手順のときだけ数える
+    // この画面が一番手前で、メールアドレスを入力する手順のとき、
+    // かつ入力欄を使っていないときだけ数える
+    final typing =
+        FocusManager.instance.primaryFocus?.context
+            ?.findAncestorStateOfType<EditableTextState>() !=
+        null;
     final active =
+        !typing &&
         !_busy &&
         !_setup &&
         _step == _Step.email &&
