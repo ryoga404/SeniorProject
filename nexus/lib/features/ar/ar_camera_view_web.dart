@@ -8,17 +8,21 @@ import 'dart:ui_web' as ui_web;
 import 'package:flutter/material.dart';
 import 'package:web/web.dart' as web;
 
+import 'ar_3d_scene_controller.dart';
 import 'ar_camera_view.dart';
+import 'ar_mr_renderer_web.dart';
 
 Widget buildPlatformCameraView({
   ValueChanged<ArCameraStatus>? onStatusChanged,
   ArFrameCallback? onFrame,
   Size? viewportSize,
+  Ar3dSceneController? scene3dController,
 }) {
   return _WebCameraView(
     onStatusChanged: onStatusChanged,
     onFrame: onFrame,
     viewportSize: viewportSize,
+    scene3dController: scene3dController,
   );
 }
 
@@ -27,11 +31,13 @@ class _WebCameraView extends StatefulWidget {
     this.onStatusChanged,
     this.onFrame,
     this.viewportSize,
+    this.scene3dController,
   });
 
   final ValueChanged<ArCameraStatus>? onStatusChanged;
   final ArFrameCallback? onFrame;
   final Size? viewportSize;
+  final Ar3dSceneController? scene3dController;
 
   @override
   State<_WebCameraView> createState() => _WebCameraViewState();
@@ -42,6 +48,10 @@ class _WebCameraViewState extends State<_WebCameraView> {
 
   late final String _viewType;
   web.HTMLVideoElement? _video;
+  web.HTMLCanvasElement? _glCanvas;
+  ArMrRendererWeb? _renderer3d;
+  int _glPixelW = 0;
+  int _glPixelH = 0;
   web.MediaStream? _stream;
   web.HTMLCanvasElement? _canvas;
   web.CanvasRenderingContext2D? _ctx;
@@ -61,23 +71,132 @@ class _WebCameraViewState extends State<_WebCameraView> {
     super.initState();
     _viewType = 'nexus-ar-camera-${_nextViewId++}';
 
+    final container = web.HTMLDivElement();
+    container.style
+      ..position = 'relative'
+      ..width = '100%'
+      ..height = '100%'
+      ..overflow = 'hidden'
+      ..pointerEvents = 'none';
+
     final video = web.HTMLVideoElement()
       ..autoplay = true
       ..muted = true
       ..setAttribute('playsinline', 'true')
       ..setAttribute('webkit-playsinline', 'true');
     video.style
+      ..position = 'absolute'
+      ..top = '0'
+      ..left = '0'
       ..width = '100%'
       ..height = '100%'
       ..objectFit = 'cover'
       ..pointerEvents = 'none';
     _video = video;
+    container.appendChild(video);
+
+    if (widget.scene3dController != null) {
+      final glCanvas = web.HTMLCanvasElement();
+      glCanvas.style
+        ..position = 'absolute'
+        ..top = '0'
+        ..left = '0'
+        ..width = '100%'
+        ..height = '100%'
+        ..pointerEvents = 'none';
+      _glCanvas = glCanvas;
+      container.appendChild(glCanvas);
+      _initWebGl3d(glCanvas);
+    }
 
     ui_web.platformViewRegistry.registerViewFactory(
       _viewType,
-      (int viewId) => video,
+      (int viewId) => container,
     );
     unawaited(_startCamera());
+  }
+
+  void _initWebGl3d(web.HTMLCanvasElement canvas) {
+    try {
+      final glOpts = JSObject()
+        ..setProperty('alpha'.toJS, true.toJS)
+        ..setProperty('antialias'.toJS, true.toJS)
+        ..setProperty('premultipliedAlpha'.toJS, true.toJS)
+        ..setProperty('powerPreference'.toJS, 'high-performance'.toJS);
+      final glAny = (canvas as JSObject).callMethod<JSAny?>(
+        'getContext'.toJS,
+        'webgl'.toJS,
+        glOpts,
+      );
+      if (glAny == null || glAny.isUndefinedOrNull || !glAny.isA<JSObject>()) {
+        return;
+      }
+      final renderer = ArMrRendererWeb(glAny as web.WebGLRenderingContext);
+      if (!renderer.initialize()) {
+        renderer.dispose();
+        return;
+      }
+      _renderer3d = renderer;
+      widget.scene3dController?.attachRenderer(_render3dOverlay);
+    } catch (_) {
+      // WebGL 非対応環境では 2D フォールバック描画を使用
+    }
+  }
+
+  void _render3dOverlay() {
+    if (_disposed) return;
+    final renderer = _renderer3d;
+    final canvas = _glCanvas;
+    final ctrl = widget.scene3dController;
+    if (renderer == null || canvas == null || ctrl == null) return;
+
+    final vp = widget.viewportSize;
+    final cssW = (vp != null && vp.width > 1)
+        ? vp.width
+        : math.max(1.0, canvas.clientWidth.toDouble());
+    final cssH = (vp != null && vp.height > 1)
+        ? vp.height
+        : math.max(1.0, canvas.clientHeight.toDouble());
+    final dpr = web.window.devicePixelRatio.toDouble().clamp(1.0, 2.0);
+    final pxW = math.max(1, (cssW * dpr).round());
+    final pxH = math.max(1, (cssH * dpr).round());
+
+    if (_glPixelW != pxW || _glPixelH != pxH) {
+      canvas
+        ..width = pxW
+        ..height = pxH;
+      _glPixelW = pxW;
+      _glPixelH = pxH;
+    }
+
+    renderer.clearTransparent(pxW, pxH);
+    final mats = ctrl.matrices;
+    final core = ctrl.core;
+    if (!ctrl.visible || mats == null || core == null) return;
+
+    renderer.renderHandheld(
+      vpX: 0,
+      vpY: 0,
+      vpWidth: pxW,
+      vpHeight: pxH,
+      viewMatrix: mats.viewMatrix,
+      projectionMatrix: mats.projectionMatrix,
+      boardMatrix: mats.boardMatrix,
+      core: core,
+      isPlacing: false,
+      showBoardFrame: ctrl.showBoardFrame,
+    );
+  }
+
+  @override
+  void didUpdateWidget(covariant _WebCameraView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.scene3dController != widget.scene3dController) {
+      oldWidget.scene3dController?.detachRenderer();
+      if (_renderer3d != null) {
+        widget.scene3dController?.attachRenderer(_render3dOverlay);
+      }
+    }
   }
 
   Future<void> _startCamera() async {
@@ -268,6 +387,10 @@ class _WebCameraViewState extends State<_WebCameraView> {
   @override
   void dispose() {
     _disposed = true;
+    widget.scene3dController?.detachRenderer();
+    _renderer3d?.dispose();
+    _renderer3d = null;
+    _glCanvas = null;
     _frameTimer?.cancel();
     _frameTimer = null;
     if (_vfcHandle != null && _video != null) {

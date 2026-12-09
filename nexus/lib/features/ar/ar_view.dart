@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
+import 'ar_3d_scene_controller.dart';
 import 'ar_camera_view.dart';
 import 'ar_core.dart';
 import 'ar_gate_env.dart';
@@ -56,6 +57,7 @@ class _ArViewState extends State<ArView> with SingleTickerProviderStateMixin {
   late final ArSensor _sensor;
   late final ArXrSession _xrSession;
   late final ArMrSession _mrSession;
+  late final Ar3dSceneController _scene3d;
   late final ArSurfaceTracker _tracker;
   late final Ticker _ticker;
 
@@ -92,7 +94,14 @@ class _ArViewState extends State<ArView> with SingleTickerProviderStateMixin {
     _core = widget.core ?? ArCore();
     _sensor = widget.sensor ?? createArSensor();
     _xrSession = widget.xrSession ?? createArXrSession();
+    _xrSession.bindCore(_core);
     _mrSession = widget.mrSession ?? createArMrSession();
+    _scene3d = Ar3dSceneController()
+      ..setOnReadyChanged(() {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) setState(() {});
+        });
+      });
     _tracker = ArSurfaceTracker();
     _ticker = createTicker(_onTick);
 
@@ -402,7 +411,23 @@ class _ArViewState extends State<ArView> with SingleTickerProviderStateMixin {
     return base;
   }
 
-  List<ProjectedSpot> _projectSpots(Size viewport) {
+  ArMobile3dMatrices? _computeVio3dMatrices(Size viewport) {
+    final h = _displayHomography();
+    if (h == null) return null;
+    return buildMobile3dMatricesFromHomography(
+      homography: h,
+      sampleSize: _sampleSize,
+      viewport: viewport,
+      refBoardCenterNorm: _refBoardCenterNorm,
+      focalScale: _tracker.calibratedFocalScale,
+      pose: _sensor.isActive ? _pose : null,
+    );
+  }
+
+  List<ProjectedSpot> _projectSpots(
+    Size viewport, {
+    ArMobile3dMatrices? vio3dOverride,
+  }) {
     if (_trackingLost) return const [];
 
     if (_engine == _ArEngine.webXr) {
@@ -420,6 +445,22 @@ class _ArViewState extends State<ArView> with SingleTickerProviderStateMixin {
             viewport: viewport,
           ),
       ];
+    }
+
+    if (_scene3d.is3dActive) {
+      final vio3d = vio3dOverride ?? _computeVio3dMatrices(viewport);
+      if (vio3d != null) {
+        return [
+          for (final spot in _core.spots)
+            projectSpotWithXrMatrices(
+              index: spot.index,
+              viewMatrix: vio3d.viewMatrix,
+              projectionMatrix: vio3d.projectionMatrix,
+              anchorMatrix: vio3d.boardMatrix,
+              viewport: viewport,
+            ),
+        ];
+      }
     }
 
     final h = _displayHomography();
@@ -532,6 +573,7 @@ class _ArViewState extends State<ArView> with SingleTickerProviderStateMixin {
     _sensor.dispose();
     _xrSession.dispose();
     _mrSession.dispose();
+    _scene3d.dispose();
     super.dispose();
   }
 
@@ -539,15 +581,45 @@ class _ArViewState extends State<ArView> with SingleTickerProviderStateMixin {
   Widget build(BuildContext context) {
     final isStereoMr = _engine == _ArEngine.webXrStereo;
     final xrTransparent = _engine == _ArEngine.webXr && _xrSession.isRunning;
+    if (_engine == _ArEngine.webXr) {
+      _xrSession.setShowBoardFrame(_stage == _ArStage.ready);
+    }
 
     return Scaffold(
       backgroundColor: xrTransparent ? Colors.transparent : Colors.black,
       body: LayoutBuilder(
         builder: (context, constraints) {
           _viewport = Size(constraints.maxWidth, constraints.maxHeight);
+          final vio3d =
+              (!isStereoMr &&
+                  _engine == _ArEngine.vioHomography &&
+                  _scene3d.is3dActive &&
+                  !_trackingLost &&
+                  (_stage == _ArStage.ready ||
+                      _stage == _ArStage.running ||
+                      _stage == _ArStage.finished))
+              ? _computeVio3dMatrices(_viewport)
+              : null;
+
+          if (_scene3d.is3dActive) {
+            if (vio3d != null) {
+              _scene3d.update(
+                matrices: vio3d,
+                core: _core,
+                visible: true,
+                showBoardFrame: _stage == _ArStage.ready,
+              );
+            } else {
+              _scene3d.clear();
+            }
+          }
+
+          final render3dOverlayOnly =
+              (_engine == _ArEngine.webXr && _xrSession.renders3dScene) ||
+              (_engine == _ArEngine.vioHomography && _scene3d.is3dActive);
           final projected = isStereoMr
               ? const <ProjectedSpot>[]
-              : _projectSpots(_viewport);
+              : _projectSpots(_viewport, vio3dOverride: vio3d);
           final boardCorners = isStereoMr
               ? null
               : _projectBoardCorners(_viewport);
@@ -560,6 +632,7 @@ class _ArViewState extends State<ArView> with SingleTickerProviderStateMixin {
                     ArCameraView(
                       viewportSize: _viewport,
                       onFrame: _onCameraFrame,
+                      scene3dController: _scene3d,
                       onStatusChanged: (status) {
                         if (mounted && _cameraStatus != status) {
                           setState(() => _cameraStatus = status);
@@ -580,6 +653,7 @@ class _ArViewState extends State<ArView> with SingleTickerProviderStateMixin {
                       isScanning: _stage == _ArStage.scanning,
                       isTrackingLost: _trackingLost,
                       scanFeatureNorms: _scanFeatureNorms,
+                      render3dOverlayOnly: render3dOverlayOnly,
                     ),
                     child: const SizedBox.expand(),
                   ),

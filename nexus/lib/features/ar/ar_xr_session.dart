@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 import 'dart:ui' show VoidCallback;
 
+import 'ar_core.dart';
 import 'ar_xr_session_stub.dart'
     if (dart.library.js_interop) 'ar_xr_session_web.dart'
     as impl;
@@ -39,6 +40,15 @@ abstract class ArXrSession {
   void unlockAnchor();
 
   bool get isRunning;
+
+  /// セッション側（WebGL）で直接 3D 盤面＆ターゲットを描画しているか。
+  bool get renders3dScene;
+
+  /// WebGL 3D 描画に参照する進行ロジックを紐づける。
+  void bindCore(ArCore core);
+
+  /// ロック中の盤面枠ガイド（ready 状態など）を表示するか設定する。
+  void setShowBoardFrame(bool show);
 
   Future<void> end();
 

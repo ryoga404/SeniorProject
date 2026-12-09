@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
+import 'ar_3d_scene_controller.dart';
 import 'ar_camera_view_stub.dart'
     if (dart.library.js_interop) 'ar_camera_view_web.dart'
     if (dart.library.io) 'ar_camera_view_io.dart'
@@ -73,11 +74,13 @@ class ArCameraView extends StatelessWidget {
     this.onStatusChanged,
     this.onFrame,
     this.viewportSize,
+    this.scene3dController,
   });
 
   final ValueChanged<ArCameraStatus>? onStatusChanged;
   final ArFrameCallback? onFrame;
   final Size? viewportSize;
+  final Ar3dSceneController? scene3dController;
 
   @override
   Widget build(BuildContext context) {
@@ -85,6 +88,7 @@ class ArCameraView extends StatelessWidget {
       onStatusChanged: onStatusChanged,
       onFrame: onFrame,
       viewportSize: viewportSize,
+      scene3dController: scene3dController,
     );
   }
 }

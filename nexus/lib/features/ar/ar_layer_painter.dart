@@ -17,6 +17,7 @@ class ArLayerPainter extends CustomPainter {
     this.isScanning = false,
     this.isTrackingLost = false,
     this.scanFeatureNorms = const [],
+    this.render3dOverlayOnly = false,
   });
 
   final List<ArSpot> spots;
@@ -27,6 +28,7 @@ class ArLayerPainter extends CustomPainter {
   final bool isScanning;
   final bool isTrackingLost;
   final List<Offset> scanFeatureNorms;
+  final bool render3dOverlayOnly;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -39,7 +41,9 @@ class ArLayerPainter extends CustomPainter {
 
     if (isScanning) {
       if (boardCorners != null && boardCorners!.length == 4) {
-        _drawBoardQuad(canvas, boardCorners!, scanning: true);
+        if (!render3dOverlayOnly) {
+          _drawBoardQuad(canvas, boardCorners!, scanning: true);
+        }
       } else {
         _drawSimpleScanFrame(canvas, size);
       }
@@ -47,18 +51,20 @@ class ArLayerPainter extends CustomPainter {
       return;
     }
 
-    if (showBoardGuide && boardCorners != null && boardCorners!.length == 4) {
-      _drawBoardQuad(canvas, boardCorners!, scanning: false);
-    }
+    if (!render3dOverlayOnly) {
+      if (showBoardGuide && boardCorners != null && boardCorners!.length == 4) {
+        _drawBoardQuad(canvas, boardCorners!, scanning: false);
+      }
 
-    final ordered = [
-      for (final p in projectedSpots)
-        if (p.isInFront && p.isOnScreen) p,
-    ]..sort((a, b) => b.depth.compareTo(a.depth));
+      final ordered = [
+        for (final p in projectedSpots)
+          if (p.isInFront && p.isOnScreen) p,
+      ]..sort((a, b) => b.depth.compareTo(a.depth));
 
-    for (final projected in ordered) {
-      final spot = spots[projected.index];
-      _drawSpot(canvas, spot, projected);
+      for (final projected in ordered) {
+        final spot = spots[projected.index];
+        _drawSpot(canvas, spot, projected);
+      }
     }
 
     _drawEffects(canvas);

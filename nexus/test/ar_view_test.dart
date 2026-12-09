@@ -60,6 +60,15 @@ class _FakeXrSession implements ArXrSession {
   bool get isRunning => false;
 
   @override
+  bool get renders3dScene => false;
+
+  @override
+  void bindCore(ArCore core) {}
+
+  @override
+  void setShowBoardFrame(bool show) {}
+
+  @override
   Future<bool> isSupported() async => supported;
 
   @override
@@ -445,6 +454,77 @@ void main() {
       );
       expect(corners, isNotNull);
       expect(corners!.length, 4);
+    });
+
+    test('VIO ホモグラフィから構築したスマホ 3D 行列は盤面中心が 1px 未満で一致し正規直交基底を保つ', () {
+      const sampleSize = Size(108, 162);
+      const viewport = Size(390, 844);
+      final h = _makeTestHomography(
+        cx: 54,
+        cy: 81,
+        tx: 6.5,
+        ty: -4.2,
+        angleRad: 0.12,
+        scale: 1.08,
+      );
+      final pose = ArPose.fromYawPitchRoll(yaw: 0.1, pitch: -0.72, roll: 0.04);
+
+      for (final testPose in <ArPose?>[null, pose]) {
+        final mats = buildMobile3dMatricesFromHomography(
+          homography: h,
+          sampleSize: sampleSize,
+          viewport: viewport,
+          pose: testPose,
+        );
+        expect(mats, isNotNull);
+
+        // 盤面行列の回転成分が右手系の正規直交基底であること
+        final b = mats!.boardMatrix;
+        final xAxis = ArVec3(b[0], b[1], b[2]);
+        final yAxis = ArVec3(b[4], b[5], b[6]);
+        final zAxis = ArVec3(b[8], b[9], b[10]);
+        expect(xAxis.length, closeTo(1.0, 1e-4));
+        expect(yAxis.length, closeTo(1.0, 1e-4));
+        expect(zAxis.length, closeTo(1.0, 1e-4));
+        expect(xAxis.dot(yAxis).abs(), lessThan(1e-4));
+        expect(yAxis.dot(zAxis).abs(), lessThan(1e-4));
+        expect(zAxis.dot(xAxis).abs(), lessThan(1e-4));
+        expect(xAxis.cross(yAxis).dot(zAxis), closeTo(1.0, 1e-4));
+        // 机法線は画面上向きかつカメラ手前側を向くこと
+        expect(yAxis.y, greaterThan(0.15));
+        expect(yAxis.z, greaterThan(0.30));
+
+        // 中央スポット（index 4）の 3D 投影位置がホモグラフィ投影と 1px 未満で一致すること
+        final from2d = projectSpotWithHomography(
+          index: 4,
+          homography: h,
+          sampleSize: sampleSize,
+          viewport: viewport,
+          pose: testPose,
+        );
+        final from3d = projectSpotWithXrMatrices(
+          index: 4,
+          viewMatrix: mats.viewMatrix,
+          projectionMatrix: mats.projectionMatrix,
+          anchorMatrix: mats.boardMatrix,
+          viewport: viewport,
+        );
+        expect(from3d.isInFront, isTrue);
+        expect((from3d.screenPos - from2d.screenPos).distance, lessThan(1.0));
+
+        // 全 9 スポットが前方に正しく投影されること
+        for (var i = 0; i < 9; i++) {
+          final p = projectSpotWithXrMatrices(
+            index: i,
+            viewMatrix: mats.viewMatrix,
+            projectionMatrix: mats.projectionMatrix,
+            anchorMatrix: mats.boardMatrix,
+            viewport: viewport,
+          );
+          expect(p.isInFront, isTrue);
+          expect(p.isOnScreen, isTrue);
+        }
+      }
     });
   });
 

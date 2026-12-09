@@ -129,8 +129,10 @@ class ArMrRendererWeb {
     _gl.enable(web.WebGLRenderingContext.DEPTH_TEST);
     _gl.depthFunc(web.WebGLRenderingContext.LEQUAL);
     _gl.enable(web.WebGLRenderingContext.BLEND);
-    _gl.blendFunc(
+    _gl.blendFuncSeparate(
       web.WebGLRenderingContext.SRC_ALPHA,
+      web.WebGLRenderingContext.ONE_MINUS_SRC_ALPHA,
+      web.WebGLRenderingContext.ONE,
       web.WebGLRenderingContext.ONE_MINUS_SRC_ALPHA,
     );
     _gl.clear(
@@ -149,6 +151,66 @@ class ArMrRendererWeb {
     if (sig == _lastHudSignature) return;
     _lastHudSignature = sig;
     _redrawHudCanvas(engine, hoveredAction);
+  }
+
+  /// 通常キャンバス（iPhone 等）の 3D オーバーレイを透過クリアする。
+  void clearTransparent(int width, int height) {
+    _gl.bindFramebuffer(web.WebGLRenderingContext.FRAMEBUFFER, null);
+    _gl.viewport(0, 0, width, height);
+    _gl.clearColor(0.0, 0.0, 0.0, 0.0);
+    _gl.clearDepth(1.0);
+    _gl.clear(
+      web.WebGLRenderingContext.COLOR_BUFFER_BIT |
+          web.WebGLRenderingContext.DEPTH_BUFFER_BIT,
+    );
+  }
+
+  /// スマホ単眼（Android WebXR / iPhone 透過 WebGL キャンバス）向けに 3D 盤面＆ターゲットを描画する。
+  void renderHandheld({
+    required int vpX,
+    required int vpY,
+    required int vpWidth,
+    required int vpHeight,
+    required Float32List viewMatrix,
+    required Float32List projectionMatrix,
+    required Float32List boardMatrix,
+    required ArCore core,
+    required bool isPlacing,
+    required bool showBoardFrame,
+    bool hasSurfaceHit = true,
+  }) {
+    _gl.viewport(vpX, vpY, vpWidth, vpHeight);
+    _gl.enable(web.WebGLRenderingContext.DEPTH_TEST);
+    _gl.depthFunc(web.WebGLRenderingContext.LEQUAL);
+    _gl.enable(web.WebGLRenderingContext.BLEND);
+    _gl.blendFuncSeparate(
+      web.WebGLRenderingContext.SRC_ALPHA,
+      web.WebGLRenderingContext.ONE_MINUS_SRC_ALPHA,
+      web.WebGLRenderingContext.ONE,
+      web.WebGLRenderingContext.ONE_MINUS_SRC_ALPHA,
+    );
+    _gl.depthMask(true);
+
+    _gl.useProgram(_meshProg);
+    _gl.uniformMatrix4fv(_uProj, false, projectionMatrix.toJS);
+    _gl.uniformMatrix4fv(_uView, false, viewMatrix.toJS);
+    _gl.uniformMatrix4fv(_uBoard, false, boardMatrix.toJS);
+
+    _drawBoardHoles(placing: isPlacing);
+    if (!isPlacing) {
+      _drawTargets(core.spots, null);
+    }
+
+    _gl.depthMask(false);
+    _gl.uniform1f(_uClipBelowZero, 0.0);
+    _gl.uniform1f(_uUnlit, 1.0);
+    if (isPlacing || showBoardFrame) {
+      _drawBoardFrame(placing: isPlacing, hasSurfaceHit: hasSurfaceHit);
+    }
+    if (!isPlacing) {
+      _drawHitRings(core.spots, null);
+    }
+    _gl.depthMask(true);
   }
 
   /// 片眼ビューポート分の 3D シーンを描画する（左眼・右眼で 2 回呼ばれる）。
@@ -180,9 +242,9 @@ class ArMrRendererWeb {
       final boardJs = boardMat.toJS;
       _gl.uniformMatrix4fv(_uBoard, false, boardJs);
 
-      _drawBoardHoles(engine);
+      _drawBoardHoles(placing: engine.stage == ArMrStage.placing);
       if (engine.stage != ArMrStage.placing) {
-        _drawTargets(engine, frameOut.hoveredSpotIndex);
+        _drawTargets(engine.core.spots, frameOut.hoveredSpotIndex);
       }
     }
 
@@ -201,8 +263,13 @@ class ArMrRendererWeb {
       _gl.uniformMatrix4fv(_uBoard, false, boardMat.toJS);
       _gl.uniform1f(_uClipBelowZero, 0.0);
       _gl.uniform1f(_uUnlit, 1.0);
-      _drawBoardFrame(engine);
-      _drawHitRings(engine, frameOut.hoveredSpotIndex);
+      if (engine.stage == ArMrStage.placing || engine.stage == ArMrStage.ready) {
+        _drawBoardFrame(
+          placing: engine.stage == ArMrStage.placing,
+          hasSurfaceHit: engine.hasSurfaceHit,
+        );
+      }
+      _drawHitRings(engine.core.spots, frameOut.hoveredSpotIndex);
     }
 
     // レーザーポインター＆照準ドット（ワールド空間）
@@ -226,8 +293,7 @@ class ArMrRendererWeb {
     _gl.depthMask(true);
   }
 
-  void _drawBoardHoles(ArMrEngine engine) {
-    final placing = engine.stage == ArMrStage.placing;
+  void _drawBoardHoles({required bool placing}) {
     final rimAlpha = placing ? 0.65 : 0.96;
     final holeAlpha = placing ? 0.45 : 0.94;
 
@@ -259,11 +325,11 @@ class ArMrRendererWeb {
     }
   }
 
-  void _drawTargets(ArMrEngine engine, int? hoveredSpotIndex) {
+  void _drawTargets(List<ArSpot> spots, int? hoveredSpotIndex) {
     _gl.uniform1f(_uClipBelowZero, 1.0);
     _gl.uniform1f(_uUnlit, 0.0);
 
-    for (final spot in engine.core.spots) {
+    for (final spot in spots) {
       if (spot.progress <= 0.01) continue;
       final c = ArMrEngine.spotLocalCenter(spot.index);
       final hit = spot.state == ArSpotState.hit;
@@ -440,17 +506,13 @@ class ArMrRendererWeb {
     _gl.uniform1f(_uClipBelowZero, 0.0);
   }
 
-  void _drawBoardFrame(ArMrEngine engine) {
-    final placing = engine.stage == ArMrStage.placing;
-    final ready = engine.stage == ArMrStage.ready;
-    if (!placing && !ready) return;
-
+  void _drawBoardFrame({required bool placing, required bool hasSurfaceHit}) {
     const half = ArMrEngine.boardHalfExtent;
     const thick = 0.006;
     const y = 0.003;
-    final r = placing ? (engine.hasSurfaceHit ? 0.0 : 1.0) : 0.0;
-    final g = placing ? (engine.hasSurfaceHit ? 0.90 : 0.75) : 0.90;
-    final b = placing ? (engine.hasSurfaceHit ? 1.0 : 0.20) : 0.46;
+    final r = placing ? (hasSurfaceHit ? 0.0 : 1.0) : 0.0;
+    final g = placing ? (hasSurfaceHit ? 0.90 : 0.75) : 0.90;
+    final b = placing ? (hasSurfaceHit ? 1.0 : 0.20) : 0.46;
     final a = placing ? 0.85 : 0.55;
 
     // 4 辺のフレームバー
@@ -465,8 +527,8 @@ class ArMrRendererWeb {
     }
   }
 
-  void _drawHitRings(ArMrEngine engine, int? hoveredSpotIndex) {
-    for (final spot in engine.core.spots) {
+  void _drawHitRings(List<ArSpot> spots, int? hoveredSpotIndex) {
+    for (final spot in spots) {
       final c = ArMrEngine.spotLocalCenter(spot.index);
 
       if (hoveredSpotIndex == spot.index && spot.isTargetable) {

@@ -6,6 +6,10 @@ import 'dart:ui' show VoidCallback;
 
 import 'package:web/web.dart' as web;
 
+import 'ar_core.dart';
+import 'ar_mr_engine.dart';
+import 'ar_mr_renderer_web.dart';
+import 'ar_spatial.dart';
 import 'ar_xr_session.dart';
 
 class _WebArXrSession implements ArXrSession {
@@ -18,6 +22,10 @@ class _WebArXrSession implements ArXrSession {
   JSObject? _anchor;
   Float32List? _lastHitMatrix;
   Float32List? _lockedMatrix;
+
+  ArCore? _core;
+  ArMrRendererWeb? _renderer;
+  bool _showBoardFrame = true;
 
   JSFunction? _beforeSelectListener;
   JSFunction? _endListener;
@@ -35,6 +43,19 @@ class _WebArXrSession implements ArXrSession {
 
   @override
   bool get isRunning => _running;
+
+  @override
+  bool get renders3dScene => _running && _renderer != null;
+
+  @override
+  void bindCore(ArCore core) {
+    _core = core;
+  }
+
+  @override
+  void setShowBoardFrame(bool show) {
+    _showBoardFrame = show;
+  }
 
   JSObject? _getXrObject() {
     final nav = web.window.navigator as JSObject;
@@ -99,7 +120,8 @@ class _WebArXrSession implements ArXrSession {
         ..height = 1;
       final glOpts = JSObject()
         ..setProperty('xrCompatible'.toJS, true.toJS)
-        ..setProperty('alpha'.toJS, true.toJS);
+        ..setProperty('alpha'.toJS, true.toJS)
+        ..setProperty('antialias'.toJS, true.toJS);
       final glAny = (canvas as JSObject).callMethod<JSAny?>(
         'getContext'.toJS,
         'webgl'.toJS,
@@ -115,8 +137,12 @@ class _WebArXrSession implements ArXrSession {
         await gl.callMethod<JSPromise<JSAny?>>('makeXRCompatible'.toJS).toDart;
       }
 
+      final renderer = ArMrRendererWeb(gl as web.WebGLRenderingContext);
+      final rendererReady = renderer.initialize();
+
       final layerCtor = globalContext.getProperty('XRWebGLLayer'.toJS);
       if (layerCtor == null || !layerCtor.isA<JSFunction>()) {
+        renderer.dispose();
         await session.callMethod<JSPromise<JSAny?>>('end'.toJS).toDart;
         return false;
       }
@@ -124,7 +150,10 @@ class _WebArXrSession implements ArXrSession {
         session,
         gl,
       );
-      final renderState = JSObject()..setProperty('baseLayer'.toJS, xrLayer);
+      final renderState = JSObject()
+        ..setProperty('baseLayer'.toJS, xrLayer)
+        ..setProperty('depthNear'.toJS, 0.04.toJS)
+        ..setProperty('depthFar'.toJS, 16.0.toJS);
       session.callMethod<JSAny?>('updateRenderState'.toJS, renderState);
 
       final localSpace = await session
@@ -149,6 +178,7 @@ class _WebArXrSession implements ArXrSession {
 
       _session = session;
       _gl = gl;
+      _renderer = rendererReady ? renderer : null;
       _xrLayer = xrLayer;
       _localSpace = localSpace;
       _hitTestSource = hitTestSource;
@@ -198,23 +228,27 @@ class _WebArXrSession implements ArXrSession {
 
     // 透過クリアして背面の ARCore カメラ映像をそのまま表示する
     final fb = layer.getProperty('framebuffer'.toJS);
-    gl.callMethod<JSAny?>(
-      'bindFramebuffer'.toJS,
-      gl.getProperty('FRAMEBUFFER'.toJS),
-      fb,
-    );
-    gl.callMethod<JSAny?>(
-      'clearColor'.toJS,
-      0.toJS,
-      0.toJS,
-      0.toJS,
-      0.toJS,
-    );
-    final colorBit = (gl.getProperty('COLOR_BUFFER_BIT'.toJS) as JSNumber)
-        .toDartInt;
-    final depthBit = (gl.getProperty('DEPTH_BUFFER_BIT'.toJS) as JSNumber)
-        .toDartInt;
-    gl.callMethod<JSAny?>('clear'.toJS, (colorBit | depthBit).toJS);
+    if (_renderer != null) {
+      _renderer!.beginFrame(fb);
+    } else {
+      gl.callMethod<JSAny?>(
+        'bindFramebuffer'.toJS,
+        gl.getProperty('FRAMEBUFFER'.toJS),
+        fb,
+      );
+      gl.callMethod<JSAny?>(
+        'clearColor'.toJS,
+        0.toJS,
+        0.toJS,
+        0.toJS,
+        0.toJS,
+      );
+      final colorBit = (gl.getProperty('COLOR_BUFFER_BIT'.toJS) as JSNumber)
+          .toDartInt;
+      final depthBit = (gl.getProperty('DEPTH_BUFFER_BIT'.toJS) as JSNumber)
+          .toDartInt;
+      gl.callMethod<JSAny?>('clear'.toJS, (colorBit | depthBit).toJS);
+    }
 
     final viewerPoseAny = frame.callMethod<JSAny?>(
       'getViewerPose'.toJS,
@@ -236,6 +270,13 @@ class _WebArXrSession implements ArXrSession {
     }
 
     final viewerPose = viewerPoseAny as JSObject;
+    final viewerTransform =
+        viewerPose.getProperty('transform'.toJS) as JSObject?;
+    final viewerMat = _copyMat4(viewerTransform?.getProperty('matrix'.toJS));
+    final viewerPos = viewerMat != null
+        ? ArVec3(viewerMat[12], viewerMat[13], viewerMat[14])
+        : const ArVec3(0, 0.5, 0);
+
     final viewsAny = viewerPose.getProperty('views'.toJS);
     if (viewsAny == null || !viewsAny.isA<JSArray>()) return;
     final views = (viewsAny as JSArray).toDart;
@@ -272,8 +313,13 @@ class _WebArXrSession implements ArXrSession {
               final hitTransform =
                   (poseAny as JSObject).getProperty('transform'.toJS)
                       as JSObject;
-              hitMatrix = _copyMat4(hitTransform.getProperty('matrix'.toJS));
-              if (hitMatrix != null) {
+              final rawHit = _copyMat4(hitTransform.getProperty('matrix'.toJS));
+              if (rawHit != null) {
+                // 3D ターゲットの正面が常にプレイヤーを向く水平行列へ正規化
+                hitMatrix = ArMrEngine.buildLevelBoardMatrix(
+                  origin: ArVec3(rawHit[12], rawHit[13], rawHit[14]),
+                  viewerPos: viewerPos,
+                );
                 _lastHitResult = firstHit;
                 _lastHitMatrix = Float32List.fromList(hitMatrix);
               }
@@ -296,14 +342,55 @@ class _WebArXrSession implements ArXrSession {
               poseAny.isA<JSObject>()) {
             final t =
                 (poseAny as JSObject).getProperty('transform'.toJS) as JSObject;
-            anchorMatrix = _copyMat4(t.getProperty('matrix'.toJS));
-            if (anchorMatrix != null) {
-              _lockedMatrix = Float32List.fromList(anchorMatrix);
+            final rawAnchor = _copyMat4(t.getProperty('matrix'.toJS));
+            if (rawAnchor != null) {
+              if (_lockedMatrix != null) {
+                // ロック時のプレイヤー向きを保ったまま ARCore アンカー位置を追従
+                final updated = Float32List.fromList(_lockedMatrix!);
+                updated[12] = rawAnchor[12];
+                updated[13] = rawAnchor[13];
+                updated[14] = rawAnchor[14];
+                anchorMatrix = updated;
+                _lockedMatrix = updated;
+              } else {
+                anchorMatrix = ArMrEngine.buildLevelBoardMatrix(
+                  origin: ArVec3(rawAnchor[12], rawAnchor[13], rawAnchor[14]),
+                  viewerPos: viewerPos,
+                );
+                _lockedMatrix = Float32List.fromList(anchorMatrix);
+              }
             }
           }
         }
       }
       anchorMatrix ??= _lockedMatrix;
+    }
+
+    // 3D 盤面＆ターゲットを XRWebGLLayer へ直接ハードウェア描画
+    final renderer = _renderer;
+    final core = _core;
+    final boardMat = _locked ? anchorMatrix : hitMatrix;
+    if (renderer != null && core != null && boardMat != null) {
+      final vpAny = layer.callMethod<JSAny?>('getViewport'.toJS, view);
+      if (vpAny != null && !vpAny.isUndefinedOrNull && vpAny.isA<JSObject>()) {
+        final vp = vpAny as JSObject;
+        final vpX = (vp.getProperty('x'.toJS) as JSNumber).toDartInt;
+        final vpY = (vp.getProperty('y'.toJS) as JSNumber).toDartInt;
+        final vpW = (vp.getProperty('width'.toJS) as JSNumber).toDartInt;
+        final vpH = (vp.getProperty('height'.toJS) as JSNumber).toDartInt;
+        renderer.renderHandheld(
+          vpX: vpX,
+          vpY: vpY,
+          vpWidth: vpW,
+          vpHeight: vpH,
+          viewMatrix: viewMatrix,
+          projectionMatrix: projMatrix,
+          boardMatrix: boardMat,
+          core: core,
+          isPlacing: !_locked,
+          showBoardFrame: !_locked || _showBoardFrame,
+        );
+      }
     }
 
     _onFrame?.call(
@@ -416,6 +503,8 @@ class _WebArXrSession implements ArXrSession {
     _hitTestSource = null;
     _localSpace = null;
     _xrLayer = null;
+    _renderer?.dispose();
+    _renderer = null;
     _gl = null;
     _session = null;
 

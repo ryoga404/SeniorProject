@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 
+import 'ar_3d_scene_controller.dart';
 import 'ar_camera_view.dart';
 
 Widget buildPlatformCameraView({
   ValueChanged<ArCameraStatus>? onStatusChanged,
   ArFrameCallback? onFrame,
   Size? viewportSize,
+  Ar3dSceneController? scene3dController,
 }) {
   return _StubCameraView(onStatusChanged: onStatusChanged);
 }
