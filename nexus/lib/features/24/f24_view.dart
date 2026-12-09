@@ -10,6 +10,9 @@ const Color _background = Color(0xFF300A24);
 const Color _boardColor = Color(0xFF858585);
 const double _tileSize = 84;
 
+/// この距離（論理ピクセル）を超えて指を動かすと、スワイプとして扱う
+const double _swipeThreshold = 24;
+
 /// 数ごとのタイルの色
 const Map<int, Color> _tileColors = {
   2: Color(0xFFCC1A12),
@@ -28,7 +31,7 @@ const Map<int, Color> _tileColors = {
 /// 2048 より大きいタイルの色
 const Color _overflowColor = Color(0xFF111111);
 
-/// 隠しゲーム 2048。矢印キーで動かし、Esc で前の画面に戻る。
+/// 隠しゲーム 2048。矢印キーかスワイプで動かし、Esc か「戻る」で前の画面に戻る。
 class Game2048Screen extends StatefulWidget {
   const Game2048Screen({super.key});
 
@@ -45,6 +48,35 @@ class _Game2048ScreenState extends State<Game2048Screen> {
     LogicalKeyboardKey.arrowLeft: MoveDirection.left,
     LogicalKeyboardKey.arrowRight: MoveDirection.right,
   };
+
+  /// 今のスワイプで指が動いた量
+  Offset _drag = Offset.zero;
+
+  /// 今のスワイプで、もうタイルを動かしたか（指を離すまで1回だけ動かす）
+  bool _swiped = false;
+
+  void _onPanStart(DragStartDetails details) {
+    _drag = Offset.zero;
+    _swiped = false;
+  }
+
+  void _onPanUpdate(DragUpdateDetails details) {
+    if (_swiped) return;
+    _drag += details.delta;
+    final horizontal = _drag.dx.abs();
+    final vertical = _drag.dy.abs();
+    if (horizontal < _swipeThreshold && vertical < _swipeThreshold) return;
+
+    // 縦横のうち、大きく動いたほうの向きにする
+    final MoveDirection direction;
+    if (horizontal > vertical) {
+      direction = _drag.dx > 0 ? MoveDirection.right : MoveDirection.left;
+    } else {
+      direction = _drag.dy > 0 ? MoveDirection.down : MoveDirection.up;
+    }
+    _swiped = true;
+    setState(() => _board.move(direction));
+  }
 
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
     final direction = _moveKeys[event.logicalKey];
@@ -81,38 +113,65 @@ class _Game2048ScreenState extends State<Game2048Screen> {
       body: Focus(
         autofocus: true,
         onKeyEvent: _onKey,
-        child: SafeArea(
-          child: Center(
-            child: Padding(
-              padding: const EdgeInsets.all(24),
-              // 小さい画面では全体を縮めて収める
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: DefaultTextStyle(
-                  style: textStyle,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      SizedBox(
-                        width: boardWidth,
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        // 盤面の外でスワイプしても動くように、画面全体で受け取る
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onPanStart: _onPanStart,
+          onPanUpdate: _onPanUpdate,
+          child: SafeArea(
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                // 小さい画面では全体を縮めて収める
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: DefaultTextStyle(
+                    style: textStyle,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        SizedBox(
+                          width: boardWidth,
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              const Text('2048'),
+                              Text('${_board.score} pts'),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        _buildBoard(),
+                        const SizedBox(height: 16),
+                        Text(
+                          _board.isGameOver ? 'GAME OVER' : ' ',
+                          style: const TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                        const SizedBox(height: 8),
+                        const Text('スワイプ / ←,↑,→,↓'),
+                        const SizedBox(height: 8),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
                           children: [
-                            const Text('2048'),
-                            Text('${_board.score} pts'),
+                            TextButton(
+                              onPressed: () => setState(_board.reset),
+                              style: TextButton.styleFrom(
+                                foregroundColor: Colors.white,
+                              ),
+                              child: const Text('やり直し (r)'),
+                            ),
+                            const SizedBox(width: 16),
+                            TextButton(
+                              onPressed: () => Navigator.of(context).pop(),
+                              style: TextButton.styleFrom(
+                                foregroundColor: Colors.white,
+                              ),
+                              child: const Text('戻る (Esc)'),
+                            ),
                           ],
                         ),
-                      ),
-                      const SizedBox(height: 16),
-                      _buildBoard(),
-                      const SizedBox(height: 16),
-                      Text(
-                        _board.isGameOver ? 'GAME OVER' : ' ',
-                        style: const TextStyle(fontWeight: FontWeight.bold),
-                      ),
-                      const SizedBox(height: 8),
-                      const Text('←,↑,→,↓  r: やり直し  Esc: 戻る'),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),
