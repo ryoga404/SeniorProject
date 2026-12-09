@@ -1,0 +1,1 @@
+bool detectXrHeadsetPlatform() => false;

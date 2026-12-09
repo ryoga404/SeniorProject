@@ -8,7 +8,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nexus/features/ar/ar_camera_view.dart';
 import 'package:nexus/features/ar/ar_core.dart';
 import 'package:nexus/features/ar/ar_gate.dart';
+import 'package:nexus/features/ar/ar_gate_env.dart';
 import 'package:nexus/features/ar/ar_homography.dart';
+import 'package:nexus/features/ar/ar_mr_engine.dart';
+import 'package:nexus/features/ar/ar_mr_session.dart';
 import 'package:nexus/features/ar/ar_sensor.dart';
 import 'package:nexus/features/ar/ar_spatial.dart';
 import 'package:nexus/features/ar/ar_tracker.dart';
@@ -76,6 +79,46 @@ class _FakeXrSession implements ArXrSession {
 
   @override
   void dispose() {}
+}
+
+class _FakeMrSession implements ArMrSession {
+  _FakeMrSession({this.startResult = true});
+
+  final bool startResult;
+  int startCount = 0;
+  bool _running = false;
+  VoidCallback? _onEnded;
+
+  @override
+  bool get hasNativeXrApi => true;
+
+  @override
+  bool get isRunning => _running;
+
+  @override
+  Future<bool> isSupported() async => true;
+
+  @override
+  Future<bool> start({
+    required ArCore core,
+    VoidCallback? onEnded,
+  }) async {
+    startCount++;
+    _onEnded = onEnded;
+    _running = startResult;
+    return startResult;
+  }
+
+  @override
+  Future<void> end() async {
+    _running = false;
+    _onEnded?.call();
+  }
+
+  @override
+  void dispose() {
+    _running = false;
+  }
 }
 
 NewUser _sampleStudent() => const NewUser(
@@ -176,6 +219,7 @@ Float32List _perspectiveMat4({
 void main() {
   tearDown(() {
     debugDefaultTargetPlatformOverride = null;
+    debugXrHeadsetOverride = null;
   });
 
   group('ArGate', () {
@@ -198,9 +242,32 @@ void main() {
         TargetPlatform.linux,
       ]) {
         debugDefaultTargetPlatformOverride = platform;
+        debugXrHeadsetOverride = false;
         expect(ArGate.isSupportedPlatform(), isFalse);
         expect(ArGate.matches('argame'), isFalse);
       }
+    });
+
+    test('PICO 4 Browser（Linux UA 扱い）の XR ヘッドセットは許可し通常 PC UA は拒否する', () {
+      const pico4Ua =
+          'Mozilla/5.0 (X11; Linux x86_64; PICO 4 OS5.9.2 like Quest) '
+          'AppleWebKit/537.36 (KHTML, like Gecko) PicoBrowser/2.1.0 '
+          'Chrome/120.0.0.0 Mobile VR Safari/537.36 OculusBrowser/7.0';
+      const desktopLinuxUa =
+          'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 '
+          '(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
+      const macChromeUa =
+          'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) '
+          'AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
+
+      expect(isXrHeadsetUserAgent(pico4Ua), isTrue);
+      expect(isXrHeadsetUserAgent(desktopLinuxUa), isFalse);
+      expect(isXrHeadsetUserAgent(macChromeUa), isFalse);
+
+      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+      debugXrHeadsetOverride = true;
+      expect(ArGate.isSupportedPlatform(), isTrue);
+      expect(ArGate.matches('argame'), isTrue);
     });
   });
 
@@ -752,6 +819,198 @@ void main() {
       expect(core.phase, ArPhase.finished);
       expect(find.text('TIME UP!'), findsOneWidget);
       expect(find.text('もう一度'), findsOneWidget);
+    });
+  });
+
+  group('ArMrEngine (PICO 4 ステレオ MR 空間ロジック)', () {
+    test('水平化配置行列は常に +Y が鉛直上向きでユーザー方向を向く', () {
+      const origin = ArVec3(0.0, 0.75, -1.0);
+      const viewer = ArVec3(0.4, 1.55, 0.2);
+      final mat = ArMrEngine.buildLevelBoardMatrix(
+        origin: origin,
+        viewerPos: viewer,
+      );
+
+      // +Y 軸は完全に鉛直上向き (0, 1, 0)
+      expect(mat[4], closeTo(0.0, 1e-6));
+      expect(mat[5], closeTo(1.0, 1e-6));
+      expect(mat[6], closeTo(0.0, 1e-6));
+      // +Z 軸は水平かつユーザー側（+X, +Z 方向）を向く
+      expect(mat[9], closeTo(0.0, 1e-6));
+      expect(mat[8], greaterThan(0.0));
+      expect(mat[10], greaterThan(0.0));
+
+      // world <-> local 変換が可逆であること
+      const probe = ArVec3(0.14, 0.08, -0.14);
+      final worldPt = ArMrEngine.boardToWorldPoint(mat, probe);
+      final back = ArMrEngine.worldToBoardPoint(mat, worldPt);
+      expect((back - probe).length, lessThan(1e-5));
+    });
+
+    test('配置→3Dスタート→物理ハンマー接触（二重判定防止）→レーザー撃破→再配置→終了が動作する', () {
+      final core = ArCore(random: math.Random(12));
+      final engine = ArMrEngine(core: core);
+      const viewerPos = ArVec3(0.0, 1.5, 0.0);
+      const viewerFwd = ArVec3(0.0, 0.0, -1.0);
+
+      // 1. 実空間 Hit-Test で机位置 (0, 0.8, -0.9) に配置プレビュー→トリガーでロック
+      final hitMat = Float32List.fromList([
+        1, 0, 0, 0, //
+        0, 1, 0, 0, //
+        0, 0, 1, 0, //
+        0.0, 0.8, -0.9, 1, //
+      ]);
+      final controllerIdle = const ArMrControllerPose(
+        handIndex: 1,
+        rayOrigin: ArVec3(0.2, 1.1, -0.2),
+        rayDir: ArVec3(0.0, -0.2, -0.98),
+      );
+      engine.updateFrame(
+        dtSeconds: 1 / 72,
+        viewerPos: viewerPos,
+        viewerForward: viewerFwd,
+        controllers: [controllerIdle],
+        hitPoseMatrix: hitMat,
+      );
+      expect(engine.stage, ArMrStage.placing);
+      expect(engine.hasSurfaceHit, isTrue);
+
+      final lockRes = engine.handleSelect(1);
+      expect(lockRes.result, ArMrSelectResult.lockedBoard);
+      expect(lockRes.haptic, isNotNull);
+      expect(engine.stage, ArMrStage.ready);
+
+      // 2. 3D パネル中央の「スタート」ボタンをレーザーで狙ってトリガー押下
+      final boardMat = engine.boardMatrix!;
+      final startBtnLocal = ArVec3(
+        0.01,
+        ArMrEngine.panelCenterLocal.y - ArMrEngine.panelHeight * 0.28 * math.cos(ArMrEngine.panelTiltRad),
+        ArMrEngine.panelCenterLocal.z + ArMrEngine.panelHeight * 0.28 * math.sin(ArMrEngine.panelTiltRad),
+      );
+      final startBtnWorld = ArMrEngine.boardToWorldPoint(boardMat, startBtnLocal);
+      const handOrigin = ArVec3(0.0, 1.1, -0.1);
+      final aimStart = ArMrControllerPose(
+        handIndex: 1,
+        rayOrigin: handOrigin,
+        rayDir: (startBtnWorld - handOrigin).normalized(),
+      );
+      final hoverStart = engine.updateFrame(
+        dtSeconds: 1 / 72,
+        viewerPos: viewerPos,
+        viewerForward: viewerFwd,
+        controllers: [aimStart],
+      );
+      expect(hoverStart.hoveredAction, ArMrPanelAction.start);
+
+      final startRes = engine.handleSelect(1);
+      expect(startRes.result, ArMrSelectResult.started);
+      expect(engine.stage, ArMrStage.running);
+
+      // 3. スポット 4（中央）をアクティブにして物理ハンマー先端で叩く
+      final spot4 = core.spots[4]
+        ..kind = ArSpotKind.standard
+        ..state = ArSpotState.active
+        ..progress = 1.0
+        ..holdDuration = 2.0;
+      final spot4TopWorld = ArMrEngine.boardToWorldPoint(
+        boardMat,
+        const ArVec3(0.0, 0.06, 0.0),
+      );
+      // malletTipPos = gripPos + gripForward * 0.14 が spot4TopWorld に一致するよう配置
+      final malletHitController = ArMrControllerPose(
+        handIndex: 1,
+        rayOrigin: handOrigin,
+        rayDir: const ArVec3(0, 0, -1),
+        gripPos: spot4TopWorld - const ArVec3(0, 0, -ArMrEngine.malletTipOffsetMeters),
+        gripForward: const ArVec3(0, 0, -1),
+      );
+      final hitOut = engine.updateFrame(
+        dtSeconds: 1 / 72,
+        viewerPos: viewerPos,
+        viewerForward: viewerFwd,
+        controllers: [malletHitController],
+      );
+      expect(spot4.state, ArSpotState.hit);
+      expect(core.score, 10);
+      expect(hitOut.haptics, hasLength(1));
+
+      // 同じ位置に留まり続けても二重ヒットしないこと
+      spot4
+        ..state = ArSpotState.active
+        ..progress = 1.0;
+      final lingerOut = engine.updateFrame(
+        dtSeconds: 1 / 72,
+        viewerPos: viewerPos,
+        viewerForward: viewerFwd,
+        controllers: [malletHitController],
+      );
+      expect(lingerOut.haptics, isEmpty);
+      expect(core.score, 10);
+
+      // 4. レーザー＋トリガーでボーナススポット 0 を撃破
+      final spot0 = core.spots[0]
+        ..kind = ArSpotKind.bonus
+        ..state = ArSpotState.active
+        ..progress = 1.0
+        ..holdDuration = 2.0;
+      final spot0Center = ArMrEngine.spotLocalCenter(0) + const ArVec3(0, 0.06, 0);
+      final spot0World = ArMrEngine.boardToWorldPoint(boardMat, spot0Center);
+      final laserAim = ArMrControllerPose(
+        handIndex: 0,
+        rayOrigin: handOrigin,
+        rayDir: (spot0World - handOrigin).normalized(),
+      );
+      final laserHover = engine.updateFrame(
+        dtSeconds: 1 / 72,
+        viewerPos: viewerPos,
+        viewerForward: viewerFwd,
+        controllers: [laserAim],
+      );
+      expect(laserHover.hoveredSpotIndex, 0);
+
+      final laserSelect = engine.handleSelect(0);
+      expect(laserSelect.result, ArMrSelectResult.hitSpot);
+      expect(spot0.state, ArSpotState.hit);
+      expect(core.score, 40);
+      expect(laserSelect.haptic!.intensity, greaterThan(0.9));
+
+      // 5. グリップ（squeeze）で再配置へ戻れること
+      final sqPulse = engine.handleSqueeze(1);
+      expect(sqPulse, isNotNull);
+      expect(engine.stage, ArMrStage.placing);
+    });
+
+    testWidgets('XR ヘッドセット環境では ArView がステレオ MR 起動UIを表示しカメラ起動しない', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+      debugXrHeadsetOverride = true;
+      try {
+        final fakeMr = _FakeMrSession(startResult: true);
+        await tester.pumpWidget(
+          MaterialApp(
+            home: ArView(
+              core: ArCore(random: math.Random(5)),
+              sensor: _FakeArSensor(),
+              xrSession: _FakeXrSession(supported: false),
+              mrSession: fakeMr,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byType(ArCameraView), findsNothing);
+        expect(find.text('MR を開始'), findsOneWidget);
+        expect(find.text('姿勢追従モード'), findsNothing);
+
+        await tester.tap(find.widgetWithText(FilledButton, 'MR を開始'));
+        await tester.pumpAndSettle();
+        expect(fakeMr.startCount, 1);
+        expect(find.text('MR を終了'), findsOneWidget);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+        debugXrHeadsetOverride = null;
+      }
     });
   });
 }
