@@ -21,11 +21,13 @@ class ArView extends StatefulWidget {
     this.core,
     this.sensor,
     this.cameraViewOverride,
+    this.skipScan = false,
   });
 
   final ArCore? core;
   final ArSensor? sensor;
   final Widget? cameraViewOverride;
+  final bool skipScan;
 
   @override
   State<ArView> createState() => _ArViewState();
@@ -42,11 +44,19 @@ class _ArViewState extends State<ArView> with SingleTickerProviderStateMixin {
   ArPlaneAnchor _anchor = ArPlaneAnchor.placeFromPose(const ArPose.identity());
   bool _hasAnchoredFromSensor = false;
 
+  late bool _scanning;
+  double _scanProgress = 0.0;
+  int _scanLandmarks = 0;
+  List<Offset> _scanFeatureNorms = const [];
+  bool _trackingLocked = false;
+  double _yawCorrection = 0.0;
+
   double _manualYaw = 0;
   double _manualPitch = -0.35;
   Size _viewport = const Size(400, 800);
   ArCameraStatus _cameraStatus = ArCameraStatus.loading;
   bool _starting = false;
+  bool _enablingSensor = false;
 
   @override
   void initState() {
@@ -55,6 +65,7 @@ class _ArViewState extends State<ArView> with SingleTickerProviderStateMixin {
     _sensor = widget.sensor ?? createArSensor();
     _tracker = ArSurfaceTracker();
     _ticker = createTicker(_onTick);
+    _scanning = !widget.skipScan;
     _anchor = ArPlaneAnchor.placeFromPose(_effectivePose, viewport: _viewport);
     unawaited(_tryStartSensorSilently());
   }
@@ -65,10 +76,37 @@ class _ArViewState extends State<ArView> with SingleTickerProviderStateMixin {
     setState(() {
       _pose = _sensor.currentPose;
       if (!_hasAnchoredFromSensor) {
-        _anchor = ArPlaneAnchor.placeFromPose(_pose, viewport: _viewport);
+        _anchor = ArPlaneAnchor.placeFromPose(
+          _pose,
+          viewport: _viewport,
+          focalScale: _tracker.calibratedFocalScale,
+        );
         _hasAnchoredFromSensor = true;
       }
     });
+  }
+
+  Future<void> _enableSensorFromButton() async {
+    if (_enablingSensor) return;
+    setState(() => _enablingSensor = true);
+    try {
+      final started = await _sensor.requestPermissionAndStart(_onPoseUpdate);
+      if (mounted && started) {
+        setState(() {
+          _pose = _sensor.currentPose;
+          _yawCorrection = 0;
+          _tracker.reset();
+          _scanProgress = 0;
+          _scanLandmarks = 0;
+          _anchor = ArPlaneAnchor.placeFromPose(_pose, viewport: _viewport);
+          _hasAnchoredFromSensor = true;
+        });
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _enablingSensor = false);
+      }
+    }
   }
 
   void _onPoseUpdate(ArPose pose) {
@@ -76,7 +114,11 @@ class _ArViewState extends State<ArView> with SingleTickerProviderStateMixin {
     setState(() {
       _pose = pose;
       if (!_hasAnchoredFromSensor) {
-        _anchor = ArPlaneAnchor.placeFromPose(pose, viewport: _viewport);
+        _anchor = ArPlaneAnchor.placeFromPose(
+          pose,
+          viewport: _viewport,
+          focalScale: _tracker.calibratedFocalScale,
+        );
         _hasAnchoredFromSensor = true;
       }
     });
@@ -90,21 +132,48 @@ class _ArViewState extends State<ArView> with SingleTickerProviderStateMixin {
       luma: luma,
       pose: _effectivePose,
     );
-    final delta = _tracker.processFrame(
+
+    if (_scanning) {
+      final status = _tracker.processScanFrame(
+        frame: sample,
+        anchor: _anchor,
+        viewport: _viewport,
+      );
+      setState(() {
+        _scanProgress = status.progress;
+        _scanLandmarks = status.landmarkCount;
+        _scanFeatureNorms = status.previewFeatureNorms;
+        if (status.isComplete) {
+          _scanning = false;
+          _trackingLocked = true;
+          HapticFeedback.mediumImpact();
+        }
+      });
+      return;
+    }
+
+    final loc = _tracker.localize(
       current: sample,
       anchor: _anchor,
       viewport: _viewport,
     );
-    if (delta == null || !delta.confident) return;
+    if (loc == null) return;
 
     setState(() {
-      _anchor.shiftByScreenDelta(
-        dxPx: delta.residualDxNorm * _viewport.width,
-        dyPx: delta.residualDyNorm * _viewport.height,
-        pose: _effectivePose,
-        viewport: _viewport,
-      );
-      _anchor.applyScaleRatio(delta.scaleRatio);
+      if (loc.locked) {
+        _anchor.shiftByScreenDelta(
+          dxPx: loc.dxPx * 0.55,
+          dyPx: loc.dyPx * 0.55,
+          pose: _effectivePose,
+          viewport: _viewport,
+          focalScale: _tracker.calibratedFocalScale,
+        );
+        _anchor.applyScaleRatio(1.0 + (loc.scaleRatio - 1.0) * 0.35);
+        _yawCorrection += loc.yawCorrectionRad * 0.30;
+        _trackingLocked = true;
+      } else {
+        _trackingLocked = false;
+      }
     });
   }
 
@@ -129,8 +198,10 @@ class _ArViewState extends State<ArView> with SingleTickerProviderStateMixin {
   }
 
   ArPose get _effectivePose {
-    if (_sensor.isActive) return _pose;
-    return ArPose.fromYawPitchRoll(yaw: _manualYaw, pitch: _manualPitch);
+    final base = _sensor.isActive
+        ? _pose
+        : ArPose.fromYawPitchRoll(yaw: _manualYaw, pitch: _manualPitch);
+    return base.rotatedAroundWorldUp(_yawCorrection);
   }
 
   Future<void> _startSession() async {
@@ -144,17 +215,22 @@ class _ArViewState extends State<ArView> with SingleTickerProviderStateMixin {
       if (mounted) {
         setState(() {
           _starting = false;
+          _scanning = false;
           final centerSpot = projectSpot(
             index: 4,
             anchor: _anchor,
             pose: _effectivePose,
             viewport: _viewport,
+            focalScale: _tracker.calibratedFocalScale,
           );
           if (!centerSpot.isInFront || !centerSpot.isOnScreen) {
             _tracker.reset();
+            _yawCorrection = 0;
+            _trackingLocked = false;
             _anchor = ArPlaneAnchor.placeFromPose(
               _effectivePose,
               viewport: _viewport,
+              focalScale: _tracker.calibratedFocalScale,
             );
           }
           _lastTick = null;
@@ -167,9 +243,18 @@ class _ArViewState extends State<ArView> with SingleTickerProviderStateMixin {
     }
   }
 
-  void _recenter({Offset? normalizedScreenPoint}) {
+  void _startRescan({Offset? normalizedScreenPoint}) {
     _tracker.reset();
+    if (_ticker.isActive) {
+      _ticker.stop();
+    }
     setState(() {
+      _core.resetToReady();
+      _yawCorrection = 0;
+      _scanProgress = 0;
+      _scanLandmarks = 0;
+      _scanFeatureNorms = const [];
+      _trackingLocked = false;
       if (!_sensor.isActive && normalizedScreenPoint == null) {
         _manualYaw = 0;
         _manualPitch = -0.35;
@@ -180,11 +265,14 @@ class _ArViewState extends State<ArView> with SingleTickerProviderStateMixin {
         viewport: _viewport,
       );
       _hasAnchoredFromSensor = _sensor.isActive;
+      _scanning =
+          !widget.skipScan && _cameraStatus != ArCameraStatus.unavailable;
     });
   }
 
   List<ProjectedSpot> _projectSpots(Size viewport) {
     final pose = _effectivePose;
+    final focalScale = _tracker.calibratedFocalScale;
     return [
       for (final spot in _core.spots)
         projectSpot(
@@ -192,18 +280,25 @@ class _ArViewState extends State<ArView> with SingleTickerProviderStateMixin {
           anchor: _anchor,
           pose: pose,
           viewport: viewport,
+          focalScale: focalScale,
         ),
     ];
   }
 
   void _handleTapDown(TapDownDetails details, Size viewport) {
-    if (_core.phase == ArPhase.ready) {
-      _recenter(
-        normalizedScreenPoint: Offset(
-          (details.localPosition.dx / viewport.width).clamp(0.15, 0.85),
-          (details.localPosition.dy / viewport.height).clamp(0.25, 0.85),
-        ),
+    if (_scanning || _core.phase == ArPhase.ready) {
+      final norm = Offset(
+        (details.localPosition.dx / viewport.width).clamp(0.15, 0.85),
+        (details.localPosition.dy / viewport.height).clamp(0.25, 0.85),
       );
+      setState(() {
+        _anchor = ArPlaneAnchor.placeFromPose(
+          _effectivePose,
+          normalizedScreenPoint: norm,
+          viewport: viewport,
+          focalScale: _tracker.calibratedFocalScale,
+        );
+      });
       return;
     }
     if (_core.phase != ArPhase.running) return;
@@ -266,8 +361,15 @@ class _ArViewState extends State<ArView> with SingleTickerProviderStateMixin {
                     viewportSize: _viewport,
                     onFrame: _onCameraFrame,
                     onStatusChanged: (status) {
-                      if (mounted && _cameraStatus != status) {
-                        setState(() => _cameraStatus = status);
+                      if (!mounted) return;
+                      if (_cameraStatus != status ||
+                          (status == ArCameraStatus.unavailable && _scanning)) {
+                        setState(() {
+                          _cameraStatus = status;
+                          if (status == ArCameraStatus.unavailable) {
+                            _scanning = false;
+                          }
+                        });
                       }
                     },
                   ),
@@ -283,6 +385,9 @@ class _ArViewState extends State<ArView> with SingleTickerProviderStateMixin {
                     anchor: _anchor,
                     pose: _effectivePose,
                     showPlaneGuide: _core.phase == ArPhase.ready,
+                    isScanning: _scanning,
+                    scanFeatureNorms: _scanFeatureNorms,
+                    focalScale: _tracker.calibratedFocalScale,
                   ),
                   child: const SizedBox.expand(),
                 ),
@@ -292,8 +397,11 @@ class _ArViewState extends State<ArView> with SingleTickerProviderStateMixin {
                   children: [
                     _buildTopHud(),
                     const Spacer(),
-                    if (_core.phase == ArPhase.ready) _buildReadyOverlay(),
-                    if (_core.phase == ArPhase.finished)
+                    if (_scanning)
+                      _buildScanningOverlay()
+                    else if (_core.phase == ArPhase.ready)
+                      _buildReadyOverlay()
+                    else if (_core.phase == ArPhase.finished)
                       _buildFinishedOverlay(),
                     const SizedBox(height: 16),
                   ],
@@ -394,16 +502,118 @@ class _ArViewState extends State<ArView> with SingleTickerProviderStateMixin {
           ),
           const SizedBox(width: 8),
           _HudCircleButton(
-            icon: Icons.my_location,
-            tooltip: '位置をリセット',
-            onPressed: () => _recenter(),
+            icon: Icons.center_focus_strong,
+            tooltip: '再スキャン',
+            onPressed: () => _startRescan(),
           ),
         ],
       ),
     );
   }
 
+  Widget _buildScanningOverlay() {
+    final pct = (_scanProgress * 100).round();
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      child: Container(
+        padding: const EdgeInsets.all(20),
+        decoration: BoxDecoration(
+          color: Colors.black.withValues(alpha: 0.78),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: const Color(0x8800E5FF)),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const Icon(
+                  Icons.radar,
+                  color: Color(0xFF00E5FF),
+                  size: 22,
+                ),
+                const SizedBox(width: 8),
+                const Text(
+                  '机・床をスキャン中',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 19,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            const Text(
+              'カメラを机に向けてゆっくり少し動かしてください\n（木目や模様のある面だと位置がピタッと固定されます）',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Colors.white70, fontSize: 12.5, height: 1.45),
+            ),
+            const SizedBox(height: 14),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(6),
+              child: LinearProgressIndicator(
+                value: _scanProgress,
+                minHeight: 8,
+                backgroundColor: Colors.white12,
+                valueColor: const AlwaysStoppedAnimation<Color>(
+                  Color(0xFF00E5FF),
+                ),
+              ),
+            ),
+            const SizedBox(height: 6),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  '特徴点 $_scanLandmarks',
+                  style: const TextStyle(color: Colors.white60, fontSize: 12),
+                ),
+                Text(
+                  '$pct%',
+                  style: const TextStyle(
+                    color: Color(0xFF00E5FF),
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
+            if (!_sensor.isActive) ...[
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton(
+                  onPressed: _enablingSensor ? null : _enableSensorFromButton,
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFF00E5FF),
+                    foregroundColor: Colors.black,
+                    minimumSize: const Size.fromHeight(44),
+                  ),
+                  child: Text(
+                    _enablingSensor ? 'センサー準備中...' : 'センサーを有効にしてスキャン',
+                    style: const TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                ),
+              ),
+            ],
+            const SizedBox(height: 6),
+            TextButton(
+              onPressed: () => setState(() => _scanning = false),
+              child: const Text(
+                'このまま配置',
+                style: TextStyle(color: Colors.white70),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildReadyOverlay() {
+    final locked = _trackingLocked && _tracker.hasMap;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 20),
       child: Container(
@@ -416,6 +626,31 @@ class _ArViewState extends State<ArView> with SingleTickerProviderStateMixin {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: locked
+                    ? const Color(0x3300E676)
+                    : const Color(0x33FFC107),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: locked
+                      ? const Color(0xFF00E676)
+                      : const Color(0xFFFFC107),
+                ),
+              ),
+              child: Text(
+                locked ? '特徴点ロック中' : '姿勢追従モード',
+                style: TextStyle(
+                  color: locked
+                      ? const Color(0xFF69F0AE)
+                      : Colors.amberAccent,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
             const Text(
               'AR 空間ターゲット',
               style: TextStyle(
@@ -426,7 +661,7 @@ class _ArViewState extends State<ArView> with SingleTickerProviderStateMixin {
             ),
             const SizedBox(height: 10),
             const Text(
-              '机の上をタップして盤面を固定し、出てきたターゲットをタップ！\n'
+              '机の上をタップで位置微調整、準備できたらスタート！\n'
               '通常 +10点 / 金 +30点 / トゲ -15点',
               textAlign: TextAlign.center,
               style: TextStyle(color: Colors.white70, fontSize: 13, height: 1.5),
@@ -439,23 +674,41 @@ class _ArViewState extends State<ArView> with SingleTickerProviderStateMixin {
               ),
             ],
             const SizedBox(height: 16),
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton(
-                onPressed: _starting ? null : _startSession,
-                style: FilledButton.styleFrom(
-                  backgroundColor: const Color(0xFF00E676),
-                  foregroundColor: Colors.black,
-                  minimumSize: const Size.fromHeight(48),
-                ),
-                child: Text(
-                  _starting ? '準備中...' : 'スタート',
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w800,
+            Row(
+              children: [
+                if (_cameraStatus != ArCameraStatus.unavailable) ...[
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => _startRescan(),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.white,
+                        side: const BorderSide(color: Colors.white38),
+                        minimumSize: const Size.fromHeight(48),
+                      ),
+                      child: const Text('再スキャン'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                ],
+                Expanded(
+                  flex: 2,
+                  child: FilledButton(
+                    onPressed: _starting ? null : _startSession,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: const Color(0xFF00E676),
+                      foregroundColor: Colors.black,
+                      minimumSize: const Size.fromHeight(48),
+                    ),
+                    child: Text(
+                      _starting ? '準備中...' : 'スタート',
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
                   ),
                 ),
-              ),
+              ],
             ),
           ],
         ),

@@ -13,6 +13,19 @@ enum ArCameraStatus { loading, active, unavailable }
 /// トラッキング用フレーム通知コールバック。
 typedef ArFrameCallback = void Function(Uint8List luma, int width, int height);
 
+/// ビューポートの縦横比に合わせた正方ピクセル換算のサンプリング解像度を返す。
+({int width, int height}) arSampleDimensions(Size? viewport) {
+  if (viewport == null || viewport.width <= 0 || viewport.height <= 0) {
+    return (width: 96, height: 128);
+  }
+  if (viewport.height >= viewport.width) {
+    final h = (96 * viewport.height / viewport.width).round().clamp(96, 160);
+    return (width: 96, height: h);
+  }
+  final w = (96 * viewport.width / viewport.height).round().clamp(96, 160);
+  return (width: w, height: 96);
+}
+
 /// カメラが使えない・拒否されたときの AR グリッド背景。
 class ArFallbackBackdrop extends StatelessWidget {
   const ArFallbackBackdrop({super.key});

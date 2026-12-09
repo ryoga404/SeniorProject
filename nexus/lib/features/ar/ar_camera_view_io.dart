@@ -17,22 +17,26 @@ Widget buildPlatformCameraView({
   return _IoCameraView(
     onStatusChanged: onStatusChanged,
     onFrame: onFrame,
+    viewportSize: viewportSize,
   );
 }
 
 class _IoCameraView extends StatefulWidget {
-  const _IoCameraView({this.onStatusChanged, this.onFrame});
+  const _IoCameraView({
+    this.onStatusChanged,
+    this.onFrame,
+    this.viewportSize,
+  });
 
   final ValueChanged<ArCameraStatus>? onStatusChanged;
   final ArFrameCallback? onFrame;
+  final Size? viewportSize;
 
   @override
   State<_IoCameraView> createState() => _IoCameraViewState();
 }
 
 class _IoCameraViewState extends State<_IoCameraView> {
-  static const int _sampleW = 80;
-  static const int _sampleH = 60;
 
   CameraController? _controller;
   ArCameraStatus _status = ArCameraStatus.loading;
@@ -118,11 +122,14 @@ class _IoCameraViewState extends State<_IoCameraView> {
     final stride = plane.bytesPerRow;
     final orientation = _controller?.description.sensorOrientation ?? 0;
 
-    final luma = Uint8List(_sampleW * _sampleH);
-    for (var dy = 0; dy < _sampleH; dy++) {
-      final vNorm = (dy + 0.5) / _sampleH;
-      for (var dx = 0; dx < _sampleW; dx++) {
-        final uNorm = (dx + 0.5) / _sampleW;
+    final dims = arSampleDimensions(widget.viewportSize);
+    final sampleW = dims.width;
+    final sampleH = dims.height;
+    final luma = Uint8List(sampleW * sampleH);
+    for (var dy = 0; dy < sampleH; dy++) {
+      final vNorm = (dy + 0.5) / sampleH;
+      for (var dx = 0; dx < sampleW; dx++) {
+        final uNorm = (dx + 0.5) / sampleW;
         final (su, sv) = switch (orientation) {
           90 => (vNorm, 1.0 - uNorm),
           180 => (1.0 - uNorm, 1.0 - vNorm),
@@ -138,16 +145,16 @@ class _IoCameraViewState extends State<_IoCameraView> {
             final b = bytes[idx];
             final g = bytes[idx + 1];
             final r = bytes[idx + 2];
-            luma[dy * _sampleW + dx] = (r * 77 + g * 150 + b * 29) >> 8;
+            luma[dy * sampleW + dx] = (r * 77 + g * 150 + b * 29) >> 8;
           } else {
             // YUV420 Y-plane (Android)
-            luma[dy * _sampleW + dx] = bytes[idx];
+            luma[dy * sampleW + dx] = bytes[idx];
           }
         }
       }
     }
 
-    cb(luma, _sampleW, _sampleH);
+    cb(luma, sampleW, sampleH);
   }
 
   void _setStatus(ArCameraStatus status) {

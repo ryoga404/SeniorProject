@@ -56,16 +56,28 @@ NewUser _sampleStudent() => const NewUser(
   phone2: '09012345678',
 );
 
-Uint8List _texturedFrame(int width, int height, {int shiftX = 0, int shiftY = 0}) {
+Uint8List _texturedFrame(
+  int width,
+  int height, {
+  int shiftX = 0,
+  int shiftY = 0,
+  int brightnessOffset = 0,
+}) {
   final data = Uint8List(width * height);
   for (var y = 0; y < height; y++) {
     for (var x = 0; x < width; x++) {
-      final sx = (x - shiftX).toDouble();
-      final sy = (y - shiftY).toDouble();
-      final val =
-          128.0 +
-          55.0 * math.sin(sx * 0.55) * math.cos(sy * 0.48) +
-          35.0 * math.cos((sx + sy) * 0.35);
+      final sx = x - shiftX;
+      final sy = y - shiftY;
+      // 非周期な多周波＋疑似ノイズパターン（狭い窓内でエイリアシングしない）
+      final wave =
+          46.0 * math.sin(sx * 0.13 + sy * 0.07) * math.cos(sy * 0.11) +
+          34.0 * math.sin(sx * 0.23 - sy * 0.19) +
+          28.0 * math.cos(sx * 0.05 + sy * 0.29);
+      final cellX = (sx / 7).floor();
+      final cellY = (sy / 7).floor();
+      final hash = ((cellX * 73856093) ^ (cellY * 19349663)) & 0xff;
+      final tile = (hash % 64) - 32.0;
+      final val = 120.0 + brightnessOffset + wave + tile;
       data[y * width + x] = val.round().clamp(0, 255);
     }
   }
@@ -104,7 +116,7 @@ void main() {
   });
 
   group('ArSpatial', () {
-    test('下向き45度で水平面アンカーを配置し、ロール・シフトしても机面高さが保たれる', () {
+    test('下向き45度で水平面アンカーを配置し、ロール・ヨー回転後も机面高さが保たれる', () {
       const viewport = Size(400, 800);
       final pose = ArPose.fromYawPitchRoll(yaw: 0, pitch: -math.pi / 4);
       final anchor = ArPlaneAnchor.placeFromPose(pose, viewport: viewport);
@@ -120,7 +132,6 @@ void main() {
       expect(centerSpot.isInFront, isTrue);
       expect(centerSpot.isOnScreen, isTrue);
 
-      // 端末をロールさせても全9点が画面内に投影され、上方向ベクトルも回転に追従する
       final rolledPose = ArPose.fromYawPitchRoll(
         yaw: 0,
         pitch: -math.pi / 4,
@@ -136,20 +147,15 @@ void main() {
       expect(rolledCenter.isOnScreen, isTrue);
       expect(rolledCenter.upAxis.dx.abs(), greaterThan(5.0));
 
-      // 右へ大きく向くとアンカーは画面左外へ移動する
-      final turnedRight = ArPose.fromYawPitchRoll(
-        yaw: math.pi / 2,
-        pitch: -math.pi / 4,
-      );
+      final yawedPose = pose.rotatedAroundWorldUp(math.pi / 2);
       final offLeft = projectSpot(
         index: 4,
         anchor: anchor,
-        pose: turnedRight,
+        pose: yawedPose,
         viewport: viewport,
       );
       expect(offLeft.offScreenDirection, -1);
 
-      // 平行移動補正後も水平面の高さ (y) は変わらない
       final initialY = anchor.origin.y;
       final initialX = anchor.origin.x;
       anchor.shiftByScreenDelta(
@@ -164,46 +170,88 @@ void main() {
   });
 
   group('ArSurfaceTracker', () {
-    test('テクスチャ画像の平行移動をサブピクセル精度で検出できる', () {
+    test('事前スキャンでキーフレーム地図を構築し、照合ズレ修正と明度耐性を検証する', () {
       const viewport = Size(400, 800);
-      const width = 80;
-      const height = 60;
-      final pose = ArPose.fromYawPitchRoll(yaw: 0, pitch: -0.6);
-      final anchor = ArPlaneAnchor.placeFromPose(pose, viewport: viewport);
+      const width = 96;
+      const height = 144;
+      final basePose = ArPose.fromYawPitchRoll(yaw: 0, pitch: -0.65);
+      final anchor = ArPlaneAnchor.placeFromPose(basePose, viewport: viewport);
       final tracker = ArSurfaceTracker();
 
-      final frame1 = ArFrameSample(
-        width: width,
-        height: height,
-        luma: _texturedFrame(width, height),
-        pose: pose,
-      );
-      expect(
-        tracker.processFrame(
-          current: frame1,
+      // 少しずつ向きを変えながらスキャンして 3 キーフレームを取得させる
+      late ArScanStatus status;
+      for (var i = 0; i < 4; i++) {
+        final scanPose = basePose.rotatedAroundWorldUp(i * 0.12);
+        status = tracker.processScanFrame(
+          frame: ArFrameSample(
+            width: width,
+            height: height,
+            luma: _texturedFrame(width, height),
+            pose: scanPose,
+          ),
           anchor: anchor,
           viewport: viewport,
-        ),
-        isNull,
-      );
+        );
+      }
 
-      // テクスチャが (+4, -2) ピクセルずれたフレーム
-      final frame2 = ArFrameSample(
+      expect(tracker.hasMap, isTrue);
+      expect(status.isComplete, isTrue);
+      expect(status.landmarkCount, greaterThanOrEqualTo(18));
+      expect(status.previewFeatureNorms, isNotEmpty);
+
+      // カメラ映像のテクスチャが (+5, -3) px ズレ + 明るさ +30 変化しても ZNCC で正確に追従する
+      final shiftedFrame = ArFrameSample(
         width: width,
         height: height,
-        luma: _texturedFrame(width, height, shiftX: 4, shiftY: -2),
-        pose: pose,
+        luma: _texturedFrame(
+          width,
+          height,
+          shiftX: 5,
+          shiftY: -3,
+          brightnessOffset: 30,
+        ),
+        pose: basePose,
       );
-      final delta = tracker.processFrame(
-        current: frame2,
+      final loc = tracker.localize(
+        current: shiftedFrame,
         anchor: anchor,
         viewport: viewport,
       );
-      expect(delta, isNotNull);
-      expect(delta!.confident, isTrue);
-      expect(delta.inlierCount, greaterThanOrEqualTo(3));
-      expect(delta.residualDxNorm * width, closeTo(4.0, 0.75));
-      expect(delta.residualDyNorm * height, closeTo(-2.0, 0.75));
+      expect(loc, isNotNull);
+      expect(loc!.locked, isTrue);
+      expect(loc.matchedLandmarks, greaterThanOrEqualTo(4));
+      expect(loc.dxPx * (width / viewport.width), closeTo(5.0, 0.8));
+      expect(loc.dyPx * (height / viewport.height), closeTo(-3.0, 0.8));
+
+      // 閉ループ実証：一度アンカーが横にズレても、元の映像へ戻れば登録済みランドマークへ引き戻される
+      final originalX = anchor.origin.x;
+      anchor.shiftByScreenDelta(
+        dxPx: loc.dxPx,
+        dyPx: loc.dyPx,
+        pose: basePose,
+        viewport: viewport,
+      );
+      expect((anchor.origin.x - originalX).abs(), greaterThan(0.01));
+
+      final returnLoc = tracker.localize(
+        current: ArFrameSample(
+          width: width,
+          height: height,
+          luma: _texturedFrame(width, height),
+          pose: basePose,
+        ),
+        anchor: anchor,
+        viewport: viewport,
+      );
+      expect(returnLoc, isNotNull);
+      expect(returnLoc!.locked, isTrue);
+      anchor.shiftByScreenDelta(
+        dxPx: returnLoc.dxPx,
+        dyPx: returnLoc.dyPx,
+        pose: basePose,
+        viewport: viewport,
+      );
+      expect(anchor.origin.x, closeTo(originalX, 0.015));
     });
   });
 
@@ -283,7 +331,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.byType(ArView), findsOneWidget);
-        expect(find.text('AR 空間ターゲット'), findsOneWidget);
+        expect(find.text('机・床をスキャン中'), findsOneWidget);
         expect(sender.sendCount, 0);
 
         await tester.tap(find.byIcon(Icons.close));
@@ -325,7 +373,7 @@ void main() {
   });
 
   group('ArView 画面', () {
-    testWidgets('開始から終了リザルト表示まで動作する', (tester) async {
+    testWidgets('事前スキャン画面から配置スキップし、開始から終了リザルト表示まで動作する', (tester) async {
       final core = ArCore(random: math.Random(7));
       await tester.pumpWidget(
         MaterialApp(
@@ -336,6 +384,10 @@ void main() {
           ),
         ),
       );
+      await tester.pumpAndSettle();
+
+      expect(find.text('机・床をスキャン中'), findsOneWidget);
+      await tester.tap(find.text('このまま配置'));
       await tester.pumpAndSettle();
 
       expect(find.text('スタート'), findsOneWidget);

@@ -61,19 +61,11 @@ class _WebArSensor implements ArSensor {
           completer.complete(true);
         }
 
-        final nextPose = _poseFromEuler(
+        _pose = _poseFromEuler(
           alphaDeg: alphaDeg,
           betaDeg: betaDeg,
           gammaDeg: gammaDeg,
           screenAngleDeg: _screenAngleDegrees(),
-        );
-
-        // ジッターを抑えつつ遅延がほぼ出ない追従係数で更新する
-        _pose = ArPose(
-          right: (_pose.right * 0.15 + nextPose.right * 0.85).normalized(),
-          up: (_pose.up * 0.15 + nextPose.up * 0.85).normalized(),
-          forward: (_pose.forward * 0.15 + nextPose.forward * 0.85)
-              .normalized(),
         );
         _onUpdate?.call(_pose);
       }).toJS;

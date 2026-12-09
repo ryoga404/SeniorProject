@@ -37,8 +37,6 @@ class _WebCameraView extends StatefulWidget {
 }
 
 class _WebCameraViewState extends State<_WebCameraView> {
-  static const int _sampleW = 80;
-  static const int _sampleH = 60;
   static int _nextViewId = 0;
 
   late final String _viewType;
@@ -46,6 +44,8 @@ class _WebCameraViewState extends State<_WebCameraView> {
   web.MediaStream? _stream;
   web.HTMLCanvasElement? _canvas;
   web.CanvasRenderingContext2D? _ctx;
+  int _canvasW = 0;
+  int _canvasH = 0;
   Timer? _frameTimer;
   ArCameraStatus _status = ArCameraStatus.loading;
   bool _disposed = false;
@@ -119,10 +119,7 @@ class _WebCameraViewState extends State<_WebCameraView> {
 
   void _startFrameLoop() {
     if (widget.onFrame == null) return;
-    _canvas ??= web.HTMLCanvasElement()
-      ..width = _sampleW
-      ..height = _sampleH;
-    _ctx ??= _canvas!.getContext('2d') as web.CanvasRenderingContext2D?;
+    _ensureCanvas(arSampleDimensions(widget.viewportSize));
     if (_ctx == null) return;
 
     _frameTimer?.cancel();
@@ -132,11 +129,32 @@ class _WebCameraViewState extends State<_WebCameraView> {
     );
   }
 
+  void _ensureCanvas(({int width, int height}) dims) {
+    if (_canvas == null) {
+      _canvas = web.HTMLCanvasElement()
+        ..width = dims.width
+        ..height = dims.height;
+      _ctx = _canvas!.getContext('2d') as web.CanvasRenderingContext2D?;
+      _canvasW = dims.width;
+      _canvasH = dims.height;
+    } else if (_canvasW != dims.width || _canvasH != dims.height) {
+      _canvas!
+        ..width = dims.width
+        ..height = dims.height;
+      _canvasW = dims.width;
+      _canvasH = dims.height;
+    }
+  }
+
   void _captureFrame() {
     final cb = widget.onFrame;
     final video = _video;
+    if (_disposed || cb == null || video == null) return;
+
+    final dims = arSampleDimensions(widget.viewportSize);
+    _ensureCanvas(dims);
     final ctx = _ctx;
-    if (_disposed || cb == null || video == null || ctx == null) return;
+    if (ctx == null) return;
 
     final vw = video.videoWidth.toDouble();
     final vh = video.videoHeight.toDouble();
@@ -161,13 +179,26 @@ class _WebCameraViewState extends State<_WebCameraView> {
     }
 
     try {
-      ctx.drawImage(video, sx, sy, sw, sh, 0, 0, _sampleW, _sampleH);
-      final rgba = ctx.getImageData(0, 0, _sampleW, _sampleH).data.toDart;
-      final luma = Uint8List(_sampleW * _sampleH);
+      ctx.drawImage(
+        video,
+        sx,
+        sy,
+        sw,
+        sh,
+        0,
+        0,
+        dims.width,
+        dims.height,
+      );
+      final rgba = ctx
+          .getImageData(0, 0, dims.width, dims.height)
+          .data
+          .toDart;
+      final luma = Uint8List(dims.width * dims.height);
       for (var i = 0, p = 0; i < luma.length; i++, p += 4) {
         luma[i] = (rgba[p] * 77 + rgba[p + 1] * 150 + rgba[p + 2] * 29) >> 8;
       }
-      cb(luma, _sampleW, _sampleH);
+      cb(luma, dims.width, dims.height);
     } catch (_) {
       // ビデオ初期化直後の一時エラーは無視
     }

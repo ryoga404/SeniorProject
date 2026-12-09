@@ -15,6 +15,9 @@ class ArLayerPainter extends CustomPainter {
     required this.anchor,
     required this.pose,
     required this.showPlaneGuide,
+    this.isScanning = false,
+    this.scanFeatureNorms = const [],
+    this.focalScale = 0.80,
   });
 
   final List<ArSpot> spots;
@@ -23,13 +26,21 @@ class ArLayerPainter extends CustomPainter {
   final ArPlaneAnchor anchor;
   final ArPose pose;
   final bool showPlaneGuide;
+  final bool isScanning;
+  final List<Offset> scanFeatureNorms;
+  final double focalScale;
 
   @override
   void paint(Canvas canvas, Size size) {
     _drawReticle(canvas, size);
 
-    if (showPlaneGuide) {
+    if (showPlaneGuide || isScanning) {
       _drawPlaneGridGuide(canvas, size);
+    }
+
+    if (isScanning) {
+      _drawScanFeatures(canvas, size);
+      return;
     }
 
     final ordered = [
@@ -83,7 +94,7 @@ class ArLayerPainter extends CustomPainter {
     ];
     final pts = <Offset>[];
     for (final c in corners) {
-      final p = projectWorldPoint(c, pose, size);
+      final p = projectWorldPoint(c, pose, size, focalScale: focalScale);
       if (p == null) return;
       pts.add(p);
     }
@@ -97,15 +108,33 @@ class ArLayerPainter extends CustomPainter {
 
     canvas.drawPath(
       quad,
-      Paint()..color = const Color(0x1E00E676),
+      Paint()
+        ..color = isScanning
+            ? const Color(0x2800E5FF)
+            : const Color(0x1E00E676),
     );
     canvas.drawPath(
       quad,
       Paint()
-        ..color = const Color(0x9900E676)
+        ..color = isScanning
+            ? const Color(0xCC00E5FF)
+            : const Color(0x9900E676)
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1.8,
     );
+  }
+
+  void _drawScanFeatures(Canvas canvas, Size size) {
+    final dotPaint = Paint()..color = const Color(0xFF00E5FF);
+    final ringPaint = Paint()
+      ..color = const Color(0x99FFFFFF)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.4;
+    for (final norm in scanFeatureNorms) {
+      final pt = Offset(norm.dx * size.width, norm.dy * size.height);
+      canvas.drawCircle(pt, 3.2, dotPaint);
+      canvas.drawCircle(pt, 7.0, ringPaint);
+    }
   }
 
   Float64List _spotMatrix(ProjectedSpot projected) {

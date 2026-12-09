@@ -80,6 +80,19 @@ class ArPose {
   final ArVec3 right;
   final ArVec3 up;
   final ArVec3 forward;
+
+  /// ワールド鉛直上向き (+Y) を軸にヨー角 [yawRad] だけ回転した姿勢を返す。
+  ArPose rotatedAroundWorldUp(double yawRad) {
+    if (yawRad.abs() < 1e-6) return this;
+    final c = math.cos(yawRad);
+    final s = math.sin(yawRad);
+    ArVec3 rot(ArVec3 v) => ArVec3(v.x * c - v.z * s, v.y, v.x * s + v.z * c);
+    return ArPose(
+      right: rot(right).normalized(),
+      up: rot(up).normalized(),
+      forward: rot(forward).normalized(),
+    );
+  }
 }
 
 /// 現実の水平面（机・テーブル等）に固定された 3×3 空間アンカー。
@@ -98,11 +111,13 @@ class ArPlaneAnchor {
     Offset normalizedScreenPoint = const Offset(0.5, 0.54),
     Size viewport = const Size(400, 800),
     double deskHeightBelowCamera = 0.62,
+    double focalScale = 0.80,
   }) {
-    final ray = _rayFromNormalizedScreen(
+    final ray = rayFromNormalizedScreen(
       normalizedScreenPoint,
       pose,
       viewport,
+      focalScale: focalScale,
     );
 
     final ArVec3 origin;
@@ -153,16 +168,27 @@ class ArPlaneAnchor {
     required double dyPx,
     required ArPose pose,
     required Size viewport,
+    double focalScale = 0.80,
   }) {
     if (viewport.width <= 0 || viewport.height <= 0) return;
-    final currentScreen = projectWorldPoint(origin, pose, viewport);
+    final currentScreen = projectWorldPoint(
+      origin,
+      pose,
+      viewport,
+      focalScale: focalScale,
+    );
     if (currentScreen == null) return;
 
     final targetNorm = Offset(
       (currentScreen.dx + dxPx) / viewport.width,
       (currentScreen.dy + dyPx) / viewport.height,
     );
-    final ray = _rayFromNormalizedScreen(targetNorm, pose, viewport);
+    final ray = rayFromNormalizedScreen(
+      targetNorm,
+      pose,
+      viewport,
+      focalScale: focalScale,
+    );
 
     if (ray.y.abs() > 0.12 && (ray.y * origin.y) > 0) {
       final t = origin.y / ray.y;
@@ -170,8 +196,8 @@ class ArPlaneAnchor {
         final candidate = ArVec3(ray.x * t, origin.y, ray.z * t);
         final delta = candidate - origin;
         final dist = delta.length;
-        if (dist > 0.12) {
-          origin = origin + delta * (0.12 / dist);
+        if (dist > 0.14) {
+          origin = origin + delta * (0.14 / dist);
         } else {
           origin = candidate;
         }
@@ -180,7 +206,7 @@ class ArPlaneAnchor {
     }
 
     final depth = origin.dot(pose.forward).clamp(0.4, 2.5);
-    final focal = arFocalLength(viewport);
+    final focal = arFocalLength(viewport, focalScale: focalScale);
     final worldDelta =
         pose.right * ((dxPx / focal) * depth) -
         pose.up * ((dyPx / focal) * depth);
@@ -239,27 +265,34 @@ class ProjectedSpot {
   final int offScreenDirection;
 }
 
-double arFocalLength(Size viewport) =>
-    math.max(viewport.width, viewport.height) * 0.80;
+double arFocalLength(Size viewport, {double focalScale = 0.80}) =>
+    math.max(viewport.width, viewport.height) * focalScale;
 
-ArVec3 _rayFromNormalizedScreen(
+/// 正規化された画面座標 [norm]（0..1）からカメラ空間レイをワールド座標で返す。
+ArVec3 rayFromNormalizedScreen(
   Offset norm,
   ArPose pose,
-  Size viewport,
-) {
-  final f = arFocalLength(viewport);
+  Size viewport, {
+  double focalScale = 0.80,
+}) {
+  final f = arFocalLength(viewport, focalScale: focalScale);
   final dx = (norm.dx - 0.5) * viewport.width / f;
   final dy = (0.5 - norm.dy) * viewport.height / f;
   return (pose.forward + pose.right * dx + pose.up * dy).normalized();
 }
 
 /// ワールド座標 [point] を画面座標へ投影する。カメラ後方なら null。
-Offset? projectWorldPoint(ArVec3 point, ArPose pose, Size viewport) {
+Offset? projectWorldPoint(
+  ArVec3 point,
+  ArPose pose,
+  Size viewport, {
+  double focalScale = 0.80,
+}) {
   final z = point.dot(pose.forward);
   if (z <= 0.15) return null;
   final x = point.dot(pose.right);
   final y = point.dot(pose.up);
-  final f = arFocalLength(viewport);
+  final f = arFocalLength(viewport, focalScale: focalScale);
   return Offset(
     viewport.width * 0.5 + (x / z) * f,
     viewport.height * 0.5 - (y / z) * f,
@@ -272,6 +305,7 @@ ProjectedSpot projectSpot({
   required ArPlaneAnchor anchor,
   required ArPose pose,
   required Size viewport,
+  double focalScale = 0.80,
 }) {
   final pos = anchor.spotWorldPosition(index);
   final z = pos.dot(pose.forward);
@@ -291,15 +325,26 @@ ProjectedSpot projectSpot({
     );
   }
 
-  final center = projectWorldPoint(pos, pose, viewport)!;
+  final center = projectWorldPoint(
+    pos,
+    pose,
+    viewport,
+    focalScale: focalScale,
+  )!;
   final uPt =
-      projectWorldPoint(pos + anchor.planeRight * anchor.spotRadius, pose, viewport) ??
+      projectWorldPoint(
+        pos + anchor.planeRight * anchor.spotRadius,
+        pose,
+        viewport,
+        focalScale: focalScale,
+      ) ??
       (center + const Offset(48, 0));
   final vPt =
       projectWorldPoint(
         pos + anchor.planeForward * anchor.spotRadius,
         pose,
         viewport,
+        focalScale: focalScale,
       ) ??
       (center + const Offset(0, -24));
   final upPt =
@@ -307,6 +352,7 @@ ProjectedSpot projectSpot({
         pos + ArVec3(0, anchor.spotRadius * 2.1, 0),
         pose,
         viewport,
+        focalScale: focalScale,
       ) ??
       (center + const Offset(0, -80));
 

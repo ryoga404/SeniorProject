@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' show Offset, Size;
 
@@ -18,261 +19,627 @@ class ArFrameSample {
   final ArPose pose;
 }
 
-/// 映像パッチ追従による平面アンカーの補正量。
-class ArTrackDelta {
-  const ArTrackDelta({
-    required this.residualDxNorm,
-    required this.residualDyNorm,
+/// スキャンで登録された机面上の特徴点ランドマーク。
+class ArLandmark {
+  const ArLandmark({
+    required this.localOffset,
+    required this.template,
+    required this.normX,
+    required this.normY,
+  });
+
+  /// アンカー中心からの水平面上オフセット（localOffset.y == 0）。
+  final ArVec3 localOffset;
+
+  /// 平均0・L2ノルム1に正規化された 9×9 ZNCC パッチ。
+  final Float32List template;
+
+  final double normX;
+  final double normY;
+}
+
+/// 特定視点から取得された机面ランドマーク群のキーフレーム。
+class ArKeyframe {
+  const ArKeyframe({required this.pose, required this.landmarks});
+
+  final ArPose pose;
+  final List<ArLandmark> landmarks;
+}
+
+/// 事前スキャンの進行状況。
+class ArScanStatus {
+  const ArScanStatus({
+    required this.progress,
+    required this.keyframeCount,
+    required this.landmarkCount,
+    required this.calibratedFocalScale,
+    required this.previewFeatureNorms,
+    required this.isComplete,
+  });
+
+  final double progress;
+  final int keyframeCount;
+  final int landmarkCount;
+  final double calibratedFocalScale;
+  final List<Offset> previewFeatureNorms;
+  final bool isComplete;
+}
+
+/// キーフレーム照合（閉ループ再位置推定）によるアンカー補正量。
+class ArLocalizationUpdate {
+  const ArLocalizationUpdate({
+    required this.dxPx,
+    required this.dyPx,
     required this.scaleRatio,
-    required this.inlierCount,
-    required this.confident,
+    required this.yawCorrectionRad,
+    required this.matchedLandmarks,
+    required this.locked,
   });
 
-  final double residualDxNorm;
-  final double residualDyNorm;
+  final double dxPx;
+  final double dyPx;
   final double scaleRatio;
-  final int inlierCount;
-  final bool confident;
+  final double yawCorrectionRad;
+  final int matchedLandmarks;
+  final bool locked;
 }
 
-class _TrackedPatch {
-  const _TrackedPatch({
-    required this.prevPos,
-    required this.currPos,
-    required this.residualDx,
-    required this.residualDy,
+class _Corner {
+  const _Corner(this.x, this.y, this.score);
+
+  final int x;
+  final int y;
+  final double score;
+}
+
+class _LandmarkMatch {
+  const _LandmarkMatch({
+    required this.predPos,
+    required this.measPos,
+    required this.errX,
+    required this.errY,
   });
 
-  final Offset prevPos;
-  final Offset currPos;
-  final double residualDx;
-  final double residualDy;
+  final Offset predPos;
+  final Offset measPos;
+  final double errX;
+  final double errY;
 }
 
-/// カメラ映像上のテクスチャ（机の木目や模様）をブロックマッチングで追従し、
-/// センサーの回転予測では捉えきれない平行移動やドリフトを補正する。
+/// 事前スキャンで机面のキーフレーム地図を構築し、
+/// 以降は登録済みランドマークへ ZNCC で直接照合することで累積ズレを防ぐ。
 class ArSurfaceTracker {
   static const int _patchHalf = 4;
-  static const int _searchRadius = 6;
-  static const double _minVariance = 28.0;
+  static const int _patchSide = _patchHalf * 2 + 1; // 9
+  static const int _patchPixels = _patchSide * _patchSide; // 81
+  static const int _searchRadius = 10;
+  static const double _minPatchStd = 8.0;
 
-  ArFrameSample? _prev;
+  final List<ArKeyframe> _keyframes = [];
+  final List<double> _focalSamples = [];
+
+  double calibratedFocalScale = 0.80;
+  ArFrameSample? _prevScanFrame;
+  int _scanFramesProcessed = 0;
+
+  bool get hasMap => _keyframes.isNotEmpty;
+
+  int get totalLandmarks =>
+      _keyframes.fold<int>(0, (sum, kf) => sum + kf.landmarks.length);
 
   void reset() {
-    _prev = null;
+    _keyframes.clear();
+    _focalSamples.clear();
+    calibratedFocalScale = 0.80;
+    _prevScanFrame = null;
+    _scanFramesProcessed = 0;
   }
 
-  /// 前フレームと現在フレームを比較し、アンカー位置の補正量を返す。
-  ArTrackDelta? processFrame({
+  /// 事前スキャン中のフレームを解析し、特徴点登録と画角キャリブレーションを行う。
+  ArScanStatus processScanFrame({
+    required ArFrameSample frame,
+    required ArPlaneAnchor anchor,
+    required Size viewport,
+  }) {
+    _scanFramesProcessed++;
+    final corners = _detectCorners(frame.luma, frame.width, frame.height);
+    final previewNorms = [
+      for (final c in corners)
+        Offset(c.x / frame.width, c.y / frame.height),
+    ];
+
+    final prev = _prevScanFrame;
+    if (prev != null &&
+        prev.width == frame.width &&
+        prev.height == frame.height &&
+        viewport.width > 0 &&
+        viewport.height > 0) {
+      _tryCalibrateFocal(prev, frame, viewport);
+    }
+
+    if (corners.length >= 6 && _shouldCaptureKeyframe(frame.pose)) {
+      final landmarks = <ArLandmark>[];
+      for (final c in corners) {
+        final norm = Offset(c.x / frame.width, c.y / frame.height);
+        final ray = rayFromNormalizedScreen(
+          norm,
+          frame.pose,
+          viewport,
+          focalScale: calibratedFocalScale,
+        );
+        if (ray.y.abs() <= 0.12 || (ray.y * anchor.origin.y) <= 0) continue;
+        final t = anchor.origin.y / ray.y;
+        if (t < 0.25 || t > 3.5) continue;
+
+        final template = _extractNormalizedPatch(
+          frame.luma,
+          frame.width,
+          c.x,
+          c.y,
+        );
+        if (template == null) continue;
+
+        final hitWorld = ArVec3(ray.x * t, anchor.origin.y, ray.z * t);
+        final localOffset = ArVec3(
+          hitWorld.x - anchor.origin.x,
+          0,
+          hitWorld.z - anchor.origin.z,
+        );
+        landmarks.add(
+          ArLandmark(
+            localOffset: localOffset,
+            template: template,
+            normX: norm.dx,
+            normY: norm.dy,
+          ),
+        );
+      }
+      if (landmarks.length >= 6) {
+        _keyframes.add(ArKeyframe(pose: frame.pose, landmarks: landmarks));
+      }
+    }
+
+    _prevScanFrame = frame;
+
+    final landmarkFactor = (totalLandmarks / 32.0).clamp(0.0, 1.0);
+    final keyframeFactor = (_keyframes.length / 3.0).clamp(0.0, 1.0);
+    final frameFactor = (_scanFramesProcessed / 28.0).clamp(0.0, 1.0);
+    final progress =
+        landmarkFactor * 0.45 + keyframeFactor * 0.40 + frameFactor * 0.15;
+
+    final isComplete =
+        (_keyframes.length >= 3 && totalLandmarks >= 20) ||
+        (_keyframes.length >= 2 && _scanFramesProcessed >= 35) ||
+        (_keyframes.isNotEmpty && _scanFramesProcessed >= 55);
+
+    return ArScanStatus(
+      progress: isComplete ? 1.0 : progress.clamp(0.0, 0.99),
+      keyframeCount: _keyframes.length,
+      landmarkCount: totalLandmarks,
+      calibratedFocalScale: calibratedFocalScale,
+      previewFeatureNorms: previewNorms,
+      isComplete: isComplete,
+    );
+  }
+
+  bool _shouldCaptureKeyframe(ArPose pose) {
+    if (_keyframes.isEmpty) return true;
+    if (_keyframes.length >= 4) return false;
+
+    const minAngleCos = 0.996; // 約 5.1°
+    var maxDot = -1.0;
+    for (final kf in _keyframes) {
+      final d = kf.pose.forward.dot(pose.forward);
+      if (d > maxDot) maxDot = d;
+    }
+    if (maxDot < minAngleCos) return true;
+    return _keyframes.length < 2 && _scanFramesProcessed >= 15;
+  }
+
+  void _tryCalibrateFocal(
+    ArFrameSample prev,
+    ArFrameSample curr,
+    Size viewport,
+  ) {
+    final dYaw = curr.pose.forward.dot(prev.pose.right);
+    final dPitch = curr.pose.forward.dot(prev.pose.up);
+    final rotMag = math.sqrt(dYaw * dYaw + dPitch * dPitch);
+    if (rotMag < 0.014 || rotMag > 0.25) return;
+
+    final corners = _detectCorners(
+      prev.luma,
+      prev.width,
+      prev.height,
+      maxCount: 10,
+    );
+    if (corners.length < 4) return;
+
+    final dxs = <double>[];
+    final dys = <double>[];
+    for (final c in corners) {
+      final template = _extractNormalizedPatch(prev.luma, prev.width, c.x, c.y);
+      if (template == null) continue;
+      final hit = _findZnccMatch(
+        template: template,
+        currLuma: curr.luma,
+        width: curr.width,
+        height: curr.height,
+        predX: c.x.toDouble(),
+        predY: c.y.toDouble(),
+        minZncc: 0.78,
+      );
+      if (hit == null) continue;
+      dxs.add((hit.x - c.x) * (viewport.width / curr.width));
+      dys.add((hit.y - c.y) * (viewport.height / curr.height));
+    }
+
+    if (dxs.length < 4) return;
+    dxs.sort();
+    dys.sort();
+    final duPx = dxs[dxs.length ~/ 2];
+    final dvPx = dys[dys.length ~/ 2];
+
+    final ex = -dYaw;
+    final ey = dPitch;
+    final fPx = (duPx * ex + dvPx * ey) / (rotMag * rotMag);
+    final fScale = fPx / math.max(viewport.width, viewport.height);
+    if (fScale < 0.55 || fScale > 1.35) return;
+
+    _focalSamples.add(fScale);
+    final sorted = List<double>.from(_focalSamples)..sort();
+    calibratedFocalScale = sorted[sorted.length ~/ 2];
+  }
+
+  /// 登録済みキーフレームと現在映像を照合し、アンカー位置・姿勢のズレ補正量を返す。
+  ArLocalizationUpdate? localize({
     required ArFrameSample current,
     required ArPlaneAnchor anchor,
     required Size viewport,
   }) {
-    final prev = _prev;
-    _prev = current;
-    if (prev == null ||
-        prev.width != current.width ||
-        prev.height != current.height ||
-        viewport.width <= 0 ||
-        viewport.height <= 0) {
+    if (_keyframes.isEmpty || viewport.width <= 0 || viewport.height <= 0) {
       return null;
     }
 
-    final prevOrigin = projectWorldPoint(anchor.origin, prev.pose, viewport);
-    final currOrigin = projectWorldPoint(anchor.origin, current.pose, viewport);
-    if (prevOrigin == null || currOrigin == null) return null;
+    var bestKf = _keyframes.first;
+    var bestDot = bestKf.pose.forward.dot(current.pose.forward);
+    for (var i = 1; i < _keyframes.length; i++) {
+      final d = _keyframes[i].pose.forward.dot(current.pose.forward);
+      if (d > bestDot) {
+        bestDot = d;
+        bestKf = _keyframes[i];
+      }
+    }
 
     final w = current.width;
     final h = current.height;
-    final predDx =
-        ((currOrigin.dx - prevOrigin.dx) / viewport.width) * w;
-    final predDy =
-        ((currOrigin.dy - prevOrigin.dy) / viewport.height) * h;
+    final matches = <_LandmarkMatch>[];
 
-    final margin = _patchHalf + _searchRadius + 1;
-    if (w <= margin * 2 + 4 || h <= margin * 2 + 4) return null;
+    for (final lm in bestKf.landmarks) {
+      final worldPos = anchor.origin + lm.localOffset;
+      final screenPt = projectWorldPoint(
+        worldPos,
+        current.pose,
+        viewport,
+        focalScale: calibratedFocalScale,
+      );
+      if (screenPt == null) continue;
 
-    final centerX = ((prevOrigin.dx / viewport.width) * w)
-        .round()
-        .clamp(margin + 8, w - margin - 9);
-    final centerY = ((prevOrigin.dy / viewport.height) * h)
-        .round()
-        .clamp(margin + 8, h - margin - 9);
-
-    final predDxInt = predDx.round();
-    final predDyInt = predDy.round();
-    final inliers = <_TrackedPatch>[];
-
-    const stepX = 10;
-    const stepY = 8;
-    for (var gy = -1; gy <= 1; gy++) {
-      for (var gx = -1; gx <= 1; gx++) {
-        final px = (centerX + gx * stepX).clamp(margin, w - margin - 1);
-        final py = (centerY + gy * stepY).clamp(margin, h - margin - 1);
-
-        if (_patchVariance(prev.luma, w, px, py) < _minVariance) continue;
-
-        final match = _findBestMatch(
-          prevLuma: prev.luma,
-          currLuma: current.luma,
-          width: w,
-          height: h,
-          px: px,
-          py: py,
-          predDx: predDxInt,
-          predDy: predDyInt,
-        );
-        if (match == null) continue;
-
-        inliers.add(
-          _TrackedPatch(
-            prevPos: Offset(px.toDouble(), py.toDouble()),
-            currPos: Offset(px + match.dx, py + match.dy),
-            residualDx: match.dx - predDx,
-            residualDy: match.dy - predDy,
-          ),
-        );
+      final predX = (screenPt.dx / viewport.width) * w;
+      final predY = (screenPt.dy / viewport.height) * h;
+      if (predX < _patchHalf + 2 ||
+          predX >= w - _patchHalf - 2 ||
+          predY < _patchHalf + 2 ||
+          predY >= h - _patchHalf - 2) {
+        continue;
       }
-    }
 
-    if (inliers.length < 3) {
-      return ArTrackDelta(
-        residualDxNorm: 0,
-        residualDyNorm: 0,
-        scaleRatio: 1.0,
-        inlierCount: inliers.length,
-        confident: false,
+      final found = _findZnccMatch(
+        template: lm.template,
+        currLuma: current.luma,
+        width: w,
+        height: h,
+        predX: predX,
+        predY: predY,
+        minZncc: 0.72,
+      );
+      if (found == null) continue;
+
+      matches.add(
+        _LandmarkMatch(
+          predPos: Offset(predX, predY),
+          measPos: Offset(found.x, found.y),
+          errX: found.x - predX,
+          errY: found.y - predY,
+        ),
       );
     }
 
-    final dxs = [for (final p in inliers) p.residualDx]..sort();
-    final dys = [for (final p in inliers) p.residualDy]..sort();
-    final medDx = dxs[dxs.length ~/ 2];
-    final medDy = dys[dys.length ~/ 2];
+    if (matches.length < 4) {
+      return ArLocalizationUpdate(
+        dxPx: 0,
+        dyPx: 0,
+        scaleRatio: 1.0,
+        yawCorrectionRad: 0,
+        matchedLandmarks: matches.length,
+        locked: false,
+      );
+    }
+
+    final rawEx = [for (final m in matches) m.errX]..sort();
+    final rawEy = [for (final m in matches) m.errY]..sort();
+    final medEx = rawEx[rawEx.length ~/ 2];
+    final medEy = rawEy[rawEy.length ~/ 2];
+
+    final inliers = [
+      for (final m in matches)
+        if ((m.errX - medEx).abs() <= 3.0 && (m.errY - medEy).abs() <= 3.0) m,
+    ];
+    if (inliers.length < 4) {
+      return ArLocalizationUpdate(
+        dxPx: 0,
+        dyPx: 0,
+        scaleRatio: 1.0,
+        yawCorrectionRad: 0,
+        matchedLandmarks: inliers.length,
+        locked: false,
+      );
+    }
+
+    final exs = [for (final m in inliers) m.errX]..sort();
+    final eys = [for (final m in inliers) m.errY]..sort();
+    final finalEx = exs[exs.length ~/ 2];
+    final finalEy = eys[eys.length ~/ 2];
 
     var scaleRatio = 1.0;
-    if (inliers.length >= 4) {
-      final ratios = <double>[];
-      for (var i = 0; i < inliers.length; i++) {
-        for (var j = i + 1; j < inliers.length; j++) {
-          final prevDist = (inliers[i].prevPos - inliers[j].prevPos).distance;
-          if (prevDist < 8.0) continue;
-          final currDist = (inliers[i].currPos - inliers[j].currPos).distance;
-          ratios.add(currDist / prevDist);
-        }
-      }
-      if (ratios.isNotEmpty) {
-        ratios.sort();
-        final medScale = ratios[ratios.length ~/ 2];
-        if ((medScale - 1.0).abs() >= 0.006) {
-          scaleRatio = medScale.clamp(0.97, 1.03);
-        }
+    var yawCorrectionRad = 0.0;
+    final ratios = <double>[];
+    final angles = <double>[];
+    for (var i = 0; i < inliers.length; i++) {
+      for (var j = i + 1; j < inliers.length; j++) {
+        final pVec = inliers[j].predPos - inliers[i].predPos;
+        final pDist = pVec.distance;
+        if (pDist < 10.0) continue;
+        final mVec = inliers[j].measPos - inliers[i].measPos;
+        final mDist = mVec.distance;
+        if (mDist < 4.0) continue;
+        ratios.add(mDist / pDist);
+
+        final cross = pVec.dx * mVec.dy - pVec.dy * mVec.dx;
+        final dot = pVec.dx * mVec.dx + pVec.dy * mVec.dy;
+        angles.add(math.atan2(cross, dot));
       }
     }
 
-    return ArTrackDelta(
-      residualDxNorm: medDx / w,
-      residualDyNorm: medDy / h,
+    if (ratios.isNotEmpty) {
+      ratios.sort();
+      final medScale = ratios[ratios.length ~/ 2];
+      if ((medScale - 1.0).abs() >= 0.012) {
+        scaleRatio = medScale.clamp(0.97, 1.03);
+      }
+    }
+    if (angles.isNotEmpty) {
+      angles.sort();
+      final medTheta = angles[angles.length ~/ 2];
+      if (medTheta.abs() >= 0.015) {
+        yawCorrectionRad = (-medTheta).clamp(-0.04, 0.04);
+      }
+    }
+
+    return ArLocalizationUpdate(
+      dxPx: (finalEx / w) * viewport.width,
+      dyPx: (finalEy / h) * viewport.height,
       scaleRatio: scaleRatio,
-      inlierCount: inliers.length,
-      confident: true,
+      yawCorrectionRad: yawCorrectionRad,
+      matchedLandmarks: inliers.length,
+      locked: true,
     );
   }
 
-  double _patchVariance(Uint8List luma, int width, int px, int py) {
-    var sum = 0;
-    var sumSq = 0;
-    var count = 0;
-    for (var dy = -_patchHalf; dy <= _patchHalf; dy++) {
-      final row = (py + dy) * width;
-      for (var dx = -_patchHalf; dx <= _patchHalf; dx++) {
-        final v = luma[row + px + dx];
-        sum += v;
-        sumSq += v * v;
-        count++;
+  List<_Corner> _detectCorners(
+    Uint8List luma,
+    int width,
+    int height, {
+    int maxCount = 20,
+  }) {
+    const margin = 12;
+    if (width <= margin * 2 + 4 || height <= margin * 2 + 4) return const [];
+
+    final minX = math.max(margin, (width * 0.11).round());
+    final maxX = math.min(width - margin - 1, (width * 0.89).round());
+    final minY = math.max(margin, (height * 0.11).round());
+    final maxY = math.min(height - margin - 1, (height * 0.89).round());
+
+    final candidates = <_Corner>[];
+    for (var y = minY; y <= maxY; y += 2) {
+      for (var x = minX; x <= maxX; x += 2) {
+        var sxx = 0.0;
+        var syy = 0.0;
+        var sxy = 0.0;
+        for (var dy = -2; dy <= 2; dy++) {
+          final row = (y + dy) * width;
+          final rowUp = (y + dy - 1) * width;
+          final rowDn = (y + dy + 1) * width;
+          for (var dx = -2; dx <= 2; dx++) {
+            final ix = (luma[row + x + dx + 1] - luma[row + x + dx - 1])
+                .toDouble();
+            final iy = (luma[rowDn + x + dx] - luma[rowUp + x + dx]).toDouble();
+            sxx += ix * ix;
+            syy += iy * iy;
+            sxy += ix * iy;
+          }
+        }
+        final det = sxx * syy - sxy * sxy;
+        final trace = sxx + syy;
+        final resp = det - 0.05 * trace * trace;
+        if (resp > 5e4) {
+          candidates.add(_Corner(x, y, resp));
+        }
       }
     }
-    final mean = sum / count;
-    return (sumSq / count) - mean * mean;
+
+    candidates.sort((a, b) => b.score.compareTo(a.score));
+
+    final selected = <_Corner>[];
+    const minDistSq = 100; // 10px
+    for (final c in candidates) {
+      var tooClose = false;
+      for (final s in selected) {
+        final dx = c.x - s.x;
+        final dy = c.y - s.y;
+        if (dx * dx + dy * dy < minDistSq) {
+          tooClose = true;
+          break;
+        }
+      }
+      if (tooClose) continue;
+      selected.add(c);
+      if (selected.length >= maxCount) break;
+    }
+    return selected;
   }
 
-  ({double dx, double dy})? _findBestMatch({
-    required Uint8List prevLuma,
+  Float32List? _extractNormalizedPatch(
+    Uint8List luma,
+    int width,
+    int px,
+    int py,
+  ) {
+    var sum = 0.0;
+    var sumSq = 0.0;
+    for (var dy = -_patchHalf; dy <= _patchHalf; dy++) {
+      final row = (py + dy) * width + px;
+      for (var dx = -_patchHalf; dx <= _patchHalf; dx++) {
+        final v = luma[row + dx].toDouble();
+        sum += v;
+        sumSq += v * v;
+      }
+    }
+    final mean = sum / _patchPixels;
+    final variance = (sumSq / _patchPixels) - mean * mean;
+    if (variance < _minPatchStd * _minPatchStd) return null;
+
+    final norm = math.sqrt(variance * _patchPixels);
+    final out = Float32List(_patchPixels);
+    var k = 0;
+    for (var dy = -_patchHalf; dy <= _patchHalf; dy++) {
+      final row = (py + dy) * width + px;
+      for (var dx = -_patchHalf; dx <= _patchHalf; dx++) {
+        out[k++] = (luma[row + dx] - mean) / norm;
+      }
+    }
+    return out;
+  }
+
+  ({double x, double y})? _findZnccMatch({
+    required Float32List template,
     required Uint8List currLuma,
     required int width,
     required int height,
-    required int px,
-    required int py,
-    required int predDx,
-    required int predDy,
+    required double predX,
+    required double predY,
+    required double minZncc,
   }) {
-    const side = _searchRadius * 2 + 1;
-    final sads = List<int>.filled(side * side, 1 << 29);
+    final baseX = predX.round();
+    final baseY = predY.round();
 
-    var bestSad = 1 << 29;
-    var bestSx = 0;
-    var bestSy = 0;
-    var totalSad = 0;
-    var validCount = 0;
+    var coarseBestZncc = -1.0;
+    var coarseX = baseX;
+    var coarseY = baseY;
 
-    for (var sy = -_searchRadius; sy <= _searchRadius; sy++) {
-      final cy = py + predDy + sy;
+    // 段階1: 2px 刻みで粗探索
+    for (var sy = -_searchRadius; sy <= _searchRadius; sy += 2) {
+      final cy = baseY + sy;
       if (cy - _patchHalf < 0 || cy + _patchHalf >= height) continue;
-      for (var sx = -_searchRadius; sx <= _searchRadius; sx++) {
-        final cx = px + predDx + sx;
+      for (var sx = -_searchRadius; sx <= _searchRadius; sx += 2) {
+        final cx = baseX + sx;
         if (cx - _patchHalf < 0 || cx + _patchHalf >= width) continue;
-
-        var sad = 0;
-        for (var dy = -_patchHalf; dy <= _patchHalf; dy++) {
-          final pRow = (py + dy) * width + px;
-          final cRow = (cy + dy) * width + cx;
-          for (var dx = -_patchHalf; dx <= _patchHalf; dx++) {
-            sad += (prevLuma[pRow + dx] - currLuma[cRow + dx]).abs();
-          }
-        }
-        final idx = (sy + _searchRadius) * side + (sx + _searchRadius);
-        sads[idx] = sad;
-        totalSad += sad;
-        validCount++;
-        if (sad < bestSad) {
-          bestSad = sad;
-          bestSx = sx;
-          bestSy = sy;
+        final z = _evalZncc(template, currLuma, width, cx, cy);
+        if (z > coarseBestZncc) {
+          coarseBestZncc = z;
+          coarseX = cx;
+          coarseY = cy;
         }
       }
     }
 
-    if (validCount < 9) return null;
-    final meanSad = totalSad / validCount;
-    const patchPixels = (_patchHalf * 2 + 1) * (_patchHalf * 2 + 1);
-    if (bestSad >= meanSad * 0.72 || (bestSad / patchPixels) >= 38.0) {
-      return null;
+    // 段階2: 粗探索の最良点周辺 ±2px を 1px 刻みで精探索（3×3 grid 保持でサブピクセル補間）
+    const fineR = 2;
+    const fineSide = fineR * 2 + 1;
+    final grid = List<double>.filled(fineSide * fineSide, -1.0);
+    var bestZncc = -1.0;
+    var bestFx = 0;
+    var bestFy = 0;
+
+    for (var fy = -fineR; fy <= fineR; fy++) {
+      final cy = coarseY + fy;
+      if (cy - _patchHalf < 0 || cy + _patchHalf >= height) continue;
+      for (var fx = -fineR; fx <= fineR; fx++) {
+        final cx = coarseX + fx;
+        if (cx - _patchHalf < 0 || cx + _patchHalf >= width) continue;
+        final z = _evalZncc(template, currLuma, width, cx, cy);
+        grid[(fy + fineR) * fineSide + (fx + fineR)] = z;
+        if (z > bestZncc) {
+          bestZncc = z;
+          bestFx = fx;
+          bestFy = fy;
+        }
+      }
     }
 
-    // サブピクセル補間（放物線フィッティング）
+    if (bestZncc < minZncc) return null;
+
     var subX = 0.0;
     var subY = 0.0;
-    final ix = bestSx + _searchRadius;
-    final iy = bestSy + _searchRadius;
-    if (ix > 0 && ix < side - 1) {
-      final sL = sads[iy * side + (ix - 1)].toDouble();
-      final sC = bestSad.toDouble();
-      final sR = sads[iy * side + (ix + 1)].toDouble();
-      final denom = 2.0 * (sL - 2.0 * sC + sR);
-      if (denom.abs() > 1e-3) {
-        subX = ((sL - sR) / denom).clamp(-0.5, 0.5);
+    final ix = bestFx + fineR;
+    final iy = bestFy + fineR;
+    if (ix > 0 && ix < fineSide - 1) {
+      final zL = grid[iy * fineSide + (ix - 1)];
+      final zC = bestZncc;
+      final zR = grid[iy * fineSide + (ix + 1)];
+      if (zL > 0 && zR > 0) {
+        final denom = 2.0 * (zL - 2.0 * zC + zR);
+        if (denom.abs() > 1e-4) {
+          subX = ((zL - zR) / denom).clamp(-0.5, 0.5);
+        }
       }
     }
-    if (iy > 0 && iy < side - 1) {
-      final sU = sads[(iy - 1) * side + ix].toDouble();
-      final sC = bestSad.toDouble();
-      final sD = sads[(iy + 1) * side + ix].toDouble();
-      final denom = 2.0 * (sU - 2.0 * sC + sD);
-      if (denom.abs() > 1e-3) {
-        subY = ((sU - sD) / denom).clamp(-0.5, 0.5);
+    if (iy > 0 && iy < fineSide - 1) {
+      final zU = grid[(iy - 1) * fineSide + ix];
+      final zC = bestZncc;
+      final zD = grid[(iy + 1) * fineSide + ix];
+      if (zU > 0 && zD > 0) {
+        final denom = 2.0 * (zU - 2.0 * zC + zD);
+        if (denom.abs() > 1e-4) {
+          subY = ((zU - zD) / denom).clamp(-0.5, 0.5);
+        }
       }
     }
 
-    return (dx: predDx + bestSx + subX, dy: predDy + bestSy + subY);
+    return (x: coarseX + bestFx + subX, y: coarseY + bestFy + subY);
+  }
+
+  double _evalZncc(
+    Float32List template,
+    Uint8List luma,
+    int width,
+    int cx,
+    int cy,
+  ) {
+    var dot = 0.0;
+    var sumC = 0.0;
+    var sumSqC = 0.0;
+    var k = 0;
+    for (var dy = -_patchHalf; dy <= _patchHalf; dy++) {
+      final row = (cy + dy) * width + cx;
+      for (var dx = -_patchHalf; dx <= _patchHalf; dx++) {
+        final c = luma[row + dx].toDouble();
+        dot += template[k++] * c;
+        sumC += c;
+        sumSqC += c * c;
+      }
+    }
+    final varSq = sumSqC - (sumC * sumC) / _patchPixels;
+    if (varSq < _minPatchStd * _minPatchStd * _patchPixels) return -1.0;
+    return dot / math.sqrt(varSq);
   }
 }
