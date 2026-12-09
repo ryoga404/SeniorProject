@@ -176,7 +176,7 @@ class AppUser {
 
 /// ユーザー画面に出す、本人の個人情報。
 ///
-/// 学生・教員は個人情報マスタ（student_masters / teacher_masters）の内容、管理者は表示名とメールアドレスを持つ。
+/// 学生・教員は個人情報マスタ（student_masters / teacher_masters）の内容、管理者は表示名と基本情報を持つ。
 class UserProfile {
   const UserProfile({
     required this.user,

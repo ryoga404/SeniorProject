@@ -14,10 +14,7 @@ import 'package:nexus/features/class_room/class_room_screen.dart';
 import 'package:nexus/features/class_room/local_file_service.dart';
 import 'package:nexus/features/school_class/school_class.dart';
 
-NewUser _student({
-  String email = 'taro@example.com',
-  String number = 'S001',
-}) =>
+NewUser _student({String email = 'taro@example.com', String number = 'S001'}) =>
     NewUser(
       role: UserRole.student,
       email: email,
@@ -36,20 +33,19 @@ NewUser _teacher({
   UserRole role = UserRole.teacher,
   String email = 't@example.com',
   String number = 'T001',
-}) =>
-    NewUser(
-      role: role,
-      email: email,
-      password: 'password1',
-      lastName: '佐藤',
-      firstName: '先生',
-      lastNameKana: 'さとう',
-      firstNameKana: 'せんせい',
-      number: number,
-      address: '群馬県太田市あいう町4-5-6',
-      birthDate: '19800315',
-      phone2: '08011112222',
-    );
+}) => NewUser(
+  role: role,
+  email: email,
+  password: 'password1',
+  lastName: '佐藤',
+  firstName: '先生',
+  lastNameKana: 'さとう',
+  firstNameKana: 'せんせい',
+  number: number,
+  address: '群馬県太田市あいう町4-5-6',
+  birthDate: '19800315',
+  phone2: '08011112222',
+);
 
 /// 指定の大きさの単色のPNG（画像の縮小・表示のテスト用）
 Future<Uint8List> _makePng(int width, int height) async {
@@ -115,10 +111,9 @@ void _contract(String label, Future<AuthRepository> Function() open) {
       expect(profile.address, '群馬県太田市あいう町1-2-3');
       expect(profile.phone2, '09012345678');
       expect(profile.user.number, 'S001');
-      expect(
-        [for (final e in profile.emails) e.address],
-        contains('taro@example.com'),
-      );
+      expect([
+        for (final e in profile.emails) e.address,
+      ], contains('taro@example.com'));
     });
 
     test('教員のプロフィールに、職種のロールと教員番号が入る', () async {
@@ -270,11 +265,11 @@ void main() {
       await tester.pump();
 
       CircleAvatar avatarOf(String key) => tester.widget<CircleAvatar>(
-            find.descendant(
-              of: find.byKey(ValueKey(key)),
-              matching: find.byType(CircleAvatar),
-            ),
-          );
+        find.descendant(
+          of: find.byKey(ValueKey(key)),
+          matching: find.byType(CircleAvatar),
+        ),
+      );
       expect(avatarOf('with').backgroundImage, isA<MemoryImage>());
       expect(avatarOf('without').backgroundImage, isNull);
       expect(
@@ -289,7 +284,9 @@ void main() {
     testWidgets('キャッシュが無い（ログインしていない）ときは、いつも人型のマーク', (tester) async {
       await tester.pumpWidget(
         const MaterialApp(
-          home: Scaffold(body: UserAvatar(userId: 'x', name: 'だれか')),
+          home: Scaffold(
+            body: UserAvatar(userId: 'x', name: 'だれか'),
+          ),
         ),
       );
       expect(find.byIcon(Icons.person_outline), findsOneWidget);
@@ -330,10 +327,9 @@ void main() {
       AuthRepository repo,
       NewUser user, {
       UserRole creator = UserRole.admin,
-    }) async =>
-        (await tester.runAsync(
-          () => repo.createUser(creatorRole: creator, user: user),
-        ))!;
+    }) async => (await tester.runAsync(
+      () => repo.createUser(creatorRole: creator, user: user),
+    ))!;
 
     Future<void> pumpProfile(
       WidgetTester tester, {
@@ -364,10 +360,7 @@ void main() {
       final user = await createUser(tester, repo, _student());
       await pumpProfile(tester, repo: repo, user: user);
 
-      expect(
-        tester.widget<Text>(find.byKey(kProfileRoleKey)).data,
-        '学生',
-      );
+      expect(tester.widget<Text>(find.byKey(kProfileRoleKey)).data, '学生');
       expect(find.text('山田 太郎'), findsWidgets);
       expect(find.text('やまだ たろう'), findsOneWidget);
       expect(find.text('学籍番号'), findsOneWidget);
@@ -411,16 +404,10 @@ void main() {
       );
       await pumpProfile(tester, repo: repo, user: user);
 
-      expect(
-        tester.widget<Text>(find.byKey(kProfileRoleKey)).data,
-        '教員（上位）',
-      );
+      expect(tester.widget<Text>(find.byKey(kProfileRoleKey)).data, '教員（上位）');
       expect(find.text('教員番号'), findsOneWidget);
       expect(find.text('T001'), findsOneWidget);
-      expect(
-        find.text('教員（通常）、教員（就職）、教員（事務）、教員（広報）、学生'),
-        findsOneWidget,
-      );
+      expect(find.text('教員（通常）、教員（就職）、教員（事務）、教員（広報）、学生'), findsOneWidget);
     });
 
     testWidgets('就職の教員は、作れるユーザーが「なし」と出る', (tester) async {
@@ -432,30 +419,51 @@ void main() {
       );
       await pumpProfile(tester, repo: repo, user: user);
 
-      expect(
-        tester.widget<Text>(find.byKey(kProfileRoleKey)).data,
-        '教員（就職）',
-      );
+      expect(tester.widget<Text>(find.byKey(kProfileRoleKey)).data, '教員（就職）');
       expect(find.text('なし'), findsOneWidget);
     });
 
-    testWidgets('管理者は登録名を表示し、個人情報の欄は出さない', (tester) async {
+    testWidgets('管理者は登録名と登録済みの基本情報を表示する', (tester) async {
+      tester.view.physicalSize = const Size(800, 1200);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
       final repo = InMemoryAuthRepository();
       final admin = (await tester.runAsync(
         () => repo.createInitialAdmin(
           email: 'admin@example.com',
           password: 'password1',
           displayName: '管理者 太郎',
+          gender: '男性',
+          birthDate: '19800102',
+          address: '東京都千代田区1-2-3',
+          phone2: '09012345678',
         ),
       ))!;
       await pumpProfile(tester, repo: repo, user: admin);
 
       expect(tester.widget<Text>(find.byKey(kProfileRoleKey)).data, '管理者');
-      expect(find.text('基本情報'), findsNothing);
+      expect(find.text('基本情報'), findsOneWidget);
       expect(find.text('管理者 太郎'), findsWidgets);
       expect(find.text('管理者名'), findsOneWidget);
+      expect(find.text('男性'), findsOneWidget);
+      expect(find.text('1980年1月2日'), findsOneWidget);
+      expect(find.text('東京都千代田区1-2-3'), findsNothing);
+      expect(find.text('09012345678'), findsNothing);
       expect(find.text('admin@example.com'), findsNothing);
-      expect(find.text('*******'), findsOneWidget);
+      expect(find.text('*******'), findsWidgets);
+
+      for (final (label, value) in [
+        ('住所', '東京都千代田区1-2-3'),
+        ('電話番号②', '09012345678'),
+      ]) {
+        final reveal = find.byTooltip('$labelを表示');
+        await tester.ensureVisible(reveal);
+        await tester.tap(reveal);
+        await tester.pumpAndSettle();
+        expect(find.text(value), findsOneWidget);
+      }
     });
 
     testWidgets('画像を選ぶとアイコンが保存され、削除ボタンが出る。削除すると戻る', (tester) async {

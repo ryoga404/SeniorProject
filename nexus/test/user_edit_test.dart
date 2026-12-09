@@ -10,20 +10,19 @@ NewUser _student({
   String number = 'S001',
   String lastName = '山田',
   String firstName = '太郎',
-}) =>
-    NewUser(
-      role: UserRole.student,
-      email: email,
-      lastName: lastName,
-      firstName: firstName,
-      lastNameKana: 'やまだ',
-      firstNameKana: 'たろう',
-      number: number,
-      gender: '男性',
-      address: '群馬県太田市1-2-3',
-      birthDate: '20050401',
-      phone2: '09012345678',
-    );
+}) => NewUser(
+  role: UserRole.student,
+  email: email,
+  lastName: lastName,
+  firstName: firstName,
+  lastNameKana: 'やまだ',
+  firstNameKana: 'たろう',
+  number: number,
+  gender: '男性',
+  address: '群馬県太田市1-2-3',
+  birthDate: '20050401',
+  phone2: '09012345678',
+);
 
 NewUser _teacher({
   UserRole role = UserRole.teacher,
@@ -31,25 +30,27 @@ NewUser _teacher({
   String number = 'T001',
   String lastName = '佐藤',
   String firstName = '先生',
-}) =>
-    NewUser(
-      role: role,
-      email: email,
-      password: 'password1',
-      lastName: lastName,
-      firstName: firstName,
-      lastNameKana: 'さとう',
-      firstNameKana: 'せんせい',
-      number: number,
-      gender: '女性',
-      address: '群馬県太田市4-5-6',
-      birthDate: '19800315',
-      phone2: '08011112222',
-    );
+}) => NewUser(
+  role: role,
+  email: email,
+  password: 'password1',
+  lastName: lastName,
+  firstName: firstName,
+  lastNameKana: 'さとう',
+  firstNameKana: 'せんせい',
+  number: number,
+  gender: '女性',
+  address: '群馬県太田市4-5-6',
+  birthDate: '19800315',
+  phone2: '08011112222',
+);
 
 void main() {
   group('updateUser リポジトリ契約テスト', () {
-    void testUpdateUser(String label, Future<AuthRepository> Function() openRepo) {
+    void testUpdateUser(
+      String label,
+      Future<AuthRepository> Function() openRepo,
+    ) {
       group(label, () {
         late AuthRepository repo;
         late AppUser admin;
@@ -195,7 +196,10 @@ void main() {
           );
           // 既存パスワードで認証成功
           expect(
-            await repo.confirmPassword(userId: teacher.id, password: 'password1'),
+            await repo.confirmPassword(
+              userId: teacher.id,
+              password: 'password1',
+            ),
             isTrue,
           );
 
@@ -219,7 +223,10 @@ void main() {
           );
           // 旧パスワードは失敗、新パスワードは成功
           expect(
-            await repo.confirmPassword(userId: teacher.id, password: 'password1'),
+            await repo.confirmPassword(
+              userId: teacher.id,
+              password: 'password1',
+            ),
             isFalse,
           );
           expect(
@@ -233,7 +240,10 @@ void main() {
       });
     }
 
-    testUpdateUser('InMemoryAuthRepository', () async => InMemoryAuthRepository());
+    testUpdateUser(
+      'InMemoryAuthRepository',
+      () async => InMemoryAuthRepository(),
+    );
   });
 
   group('UserEditScreen & UserListScreen 画面連携テスト', () {
@@ -256,10 +266,7 @@ void main() {
     testWidgets('詳細シートから編集画面を開き、姓を変更して保存できる', (tester) async {
       await tester.pumpWidget(
         MaterialApp(
-          home: UserListScreen(
-            repository: repo,
-            currentUser: admin,
-          ),
+          home: UserListScreen(repository: repo, currentUser: admin),
         ),
       );
       await tester.pumpAndSettle();
@@ -311,20 +318,26 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byKey(kEditUserDisplayNameKey), findsOneWidget);
-      await tester.enterText(
-        find.byKey(kEditUserDisplayNameKey),
-        '管理者 新名',
-      );
+      expect(find.byKey(kEditUserGenderKey), findsOneWidget);
+      expect(find.byKey(kEditUserAddressKey), findsOneWidget);
+      await tester.enterText(find.byKey(kEditUserDisplayNameKey), '管理者 新名');
+      await tester.enterText(find.byKey(kEditUserAddressKey), '東京都港区1-2-3');
+      await tester.enterText(find.byKey(kEditUserPhone2Key), '09012345678');
       await tester.ensureVisible(find.byKey(kEditUserSubmitKey));
       await tester.tap(find.byKey(kEditUserSubmitKey));
       await tester.pumpAndSettle();
 
       expect(find.text('管理者 新名'), findsOneWidget);
       expect(
-        (await repo.allUsers()).singleWhere((user) => user.id == admin.id).displayName,
+        (await repo.allUsers())
+            .singleWhere((user) => user.id == admin.id)
+            .displayName,
         '管理者 新名',
       );
       expect(updatedCurrentUser?.displayName, '管理者 新名');
+      final profile = await repo.profile(admin.id);
+      expect(profile.address, '東京都港区1-2-3');
+      expect(profile.phone2, '09012345678');
     });
   });
 }

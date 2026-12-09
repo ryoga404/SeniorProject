@@ -16,8 +16,8 @@ const Key kProfileRoleKey = ValueKey('profile_role');
 ///
 /// - 上: アイコン・氏名・ロール。アイコンは画像を選んで変更・削除できる（端末のローカルDBに保存し、
 ///   再起動しても残る。クラスルームの投稿者名の横にも出る）
-/// - アカウント: ロール、学籍番号／教員番号、作れるユーザーの種類
-/// - 基本情報: 氏名・ふりがな・性別・生年月日・住所（管理者は個人情報を持たないので出ない）
+/// - アカウント: ロール、管理者名または学籍番号／教員番号、作れるユーザーの種類
+/// - 基本情報: 氏名・ふりがな・性別・生年月日・住所（管理者は登録済みの情報を表示）
 /// - 連絡先: 電話番号と、登録しているメールアドレス。住所・電話番号・ログイン用メールは初期状態で非表示
 ///
 /// 見られるのは本人の情報だけ。
@@ -148,12 +148,12 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
               value: user.role.label,
               valueKey: kProfileRoleKey,
             ),
-            if (user.role.isAdmin)
-              _Row(label: '管理者名', value: user.displayName),
-            _Row(
-              label: user.role.isStudent ? '学籍番号' : '教員番号',
-              value: user.number ?? '',
-            ),
+            if (user.role.isAdmin) _Row(label: '管理者名', value: user.displayName),
+            if (!user.role.isAdmin)
+              _Row(
+                label: user.role.isStudent ? '学籍番号' : '教員番号',
+                value: user.number ?? '',
+              ),
             _Row(
               label: '作成できるユーザー',
               value: creatable.isEmpty
@@ -162,13 +162,18 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
             ),
           ],
         ),
-        if (!user.role.isAdmin) ...[
+        if (!user.role.isAdmin ||
+            profile.gender.isNotEmpty ||
+            profile.birthDate.isNotEmpty ||
+            profile.address.isNotEmpty) ...[
           const SizedBox(height: 16),
           _Section(
             title: '基本情報',
             rows: [
-              _Row(label: '氏名', value: profile.fullName),
-              _Row(label: 'ふりがな', value: profile.fullNameKana),
+              if (!user.role.isAdmin) ...[
+                _Row(label: '氏名', value: profile.fullName),
+                _Row(label: 'ふりがな', value: profile.fullNameKana),
+              ],
               _Row(label: '性別', value: profile.gender),
               _Row(label: '生年月日', value: profile.birthDateLabel),
               _Row(label: '住所', value: profile.address, sensitive: true),
@@ -192,8 +197,9 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
         const SizedBox(height: 8),
         Text(
           'この情報は本人だけに表示されます。',
-          style: theme.textTheme.bodySmall
-              ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
         ),
       ],
     );
@@ -215,8 +221,9 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
         const SizedBox(height: 12),
         Text(
           name,
-          style: theme.textTheme.headlineSmall
-              ?.copyWith(fontWeight: FontWeight.bold),
+          style: theme.textTheme.headlineSmall?.copyWith(
+            fontWeight: FontWeight.bold,
+          ),
           textAlign: TextAlign.center,
         ),
         const SizedBox(height: 4),
@@ -275,8 +282,9 @@ class _Section extends StatelessWidget {
           children: [
             Text(
               title,
-              style: theme.textTheme.titleSmall
-                  ?.copyWith(color: theme.colorScheme.primary),
+              style: theme.textTheme.titleSmall?.copyWith(
+                color: theme.colorScheme.primary,
+              ),
             ),
             const SizedBox(height: 4),
             for (final row in visible) row,
@@ -312,8 +320,9 @@ class _Row extends StatelessWidget {
             width: 120,
             child: Text(
               label,
-              style: theme.textTheme.bodyMedium
-                  ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
             ),
           ),
           Expanded(

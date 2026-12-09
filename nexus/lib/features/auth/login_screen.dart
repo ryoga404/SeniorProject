@@ -14,6 +14,11 @@ import 'user.dart';
 /// 画面をテストで探すためのキー
 const Key kLoginEmailKey = ValueKey('login_email');
 const Key kLoginDisplayNameKey = ValueKey('login_display_name');
+const Key kLoginAdminGenderKey = ValueKey('login_admin_gender');
+const Key kLoginAdminBirthDateKey = ValueKey('login_admin_birth_date');
+const Key kLoginAdminAddressKey = ValueKey('login_admin_address');
+const Key kLoginAdminPhone1Key = ValueKey('login_admin_phone1');
+const Key kLoginAdminPhone2Key = ValueKey('login_admin_phone2');
 const Key kLoginPasswordKey = ValueKey('login_password');
 const Key kLoginConfirmKey = ValueKey('login_confirm');
 const Key kLoginSubmitKey = ValueKey('login_submit');
@@ -57,6 +62,10 @@ class LoginScreen extends StatefulWidget {
 class _LoginScreenState extends State<LoginScreen> {
   final _formKey = GlobalKey<FormState>();
   final _displayName = TextEditingController();
+  final _adminAddress = TextEditingController();
+  final _adminBirthDate = TextEditingController();
+  final _adminPhone1 = TextEditingController();
+  final _adminPhone2 = TextEditingController();
   final _email = TextEditingController();
   final _password = TextEditingController();
   final _confirm = TextEditingController();
@@ -65,6 +74,7 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _obscure = true;
   bool _busy = false;
   String? _error;
+  String _adminGender = '';
 
   _Step _step = _Step.email;
   List<LoginDestination> _destinations = const [];
@@ -113,6 +123,10 @@ class _LoginScreenState extends State<LoginScreen> {
     HardwareKeyboard.instance.removeHandler(_onHardwareKey);
     _email.dispose();
     _displayName.dispose();
+    _adminAddress.dispose();
+    _adminBirthDate.dispose();
+    _adminPhone1.dispose();
+    _adminPhone2.dispose();
     _password.dispose();
     _confirm.dispose();
     _code.dispose();
@@ -149,6 +163,11 @@ class _LoginScreenState extends State<LoginScreen> {
           _email.text,
           _password.text,
           displayName: _displayName.text,
+          gender: _adminGender,
+          address: _adminAddress.text,
+          birthDate: _adminBirthDate.text,
+          phone1: _adminPhone1.text,
+          phone2: _adminPhone2.text,
         ),
       );
       return;
@@ -172,18 +191,16 @@ class _LoginScreenState extends State<LoginScreen> {
   void _openF24() {
     _email.clear();
     setState(() => _error = null);
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => const F24View()),
-    );
+    Navigator.of(context)
+        .push(MaterialPageRoute<void>(builder: (_) => const F24View()));
   }
 
   void _openAr() {
     FocusScope.of(context).unfocus();
     _email.clear();
     setState(() => _error = null);
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => const ArView()),
-    );
+    Navigator.of(context)
+        .push(MaterialPageRoute<void>(builder: (_) => const ArView()));
   }
 
   /// 送信先の候補を調べる。1つだけならそのまま送り、複数なら選ばせる
@@ -368,6 +385,95 @@ class _LoginScreenState extends State<LoginScreen> {
         validator: (value) {
           try {
             validateDisplayName(value ?? '');
+          } on InvalidUserInputException catch (e) {
+            return e.message;
+          }
+          return null;
+        },
+      ),
+      const SizedBox(height: 16),
+      Text('基本情報（任意）', style: Theme.of(context).textTheme.titleSmall),
+      const SizedBox(height: 8),
+      DropdownButtonFormField<String>(
+        key: kLoginAdminGenderKey,
+        initialValue: _adminGender.isEmpty ? null : _adminGender,
+        decoration: const InputDecoration(
+          labelText: '性別',
+          border: OutlineInputBorder(),
+        ),
+        items: [
+          for (final gender in kGenderOptions)
+            DropdownMenuItem(value: gender, child: Text(gender)),
+        ],
+        onChanged: (value) => setState(() => _adminGender = value ?? ''),
+      ),
+      const SizedBox(height: 12),
+      TextFormField(
+        key: kLoginAdminBirthDateKey,
+        controller: _adminBirthDate,
+        keyboardType: TextInputType.number,
+        decoration: const InputDecoration(
+          labelText: '生年月日（数字8桁、例: 20050401）',
+          border: OutlineInputBorder(),
+        ),
+        validator: (value) {
+          if ((value ?? '').isEmpty) return null;
+          try {
+            validateBirthDate(value!);
+          } on InvalidUserInputException catch (e) {
+            return e.message;
+          }
+          return null;
+        },
+      ),
+      const SizedBox(height: 12),
+      TextFormField(
+        key: kLoginAdminAddressKey,
+        controller: _adminAddress,
+        decoration: const InputDecoration(
+          labelText: '住所',
+          border: OutlineInputBorder(),
+        ),
+        validator: (value) {
+          if ((value ?? '').trim().isEmpty) return null;
+          try {
+            validateAddress(value!);
+          } on InvalidUserInputException catch (e) {
+            return e.message;
+          }
+          return null;
+        },
+      ),
+      const SizedBox(height: 12),
+      TextFormField(
+        key: kLoginAdminPhone1Key,
+        controller: _adminPhone1,
+        keyboardType: TextInputType.phone,
+        decoration: const InputDecoration(
+          labelText: '電話番号①（固定・任意）',
+          border: OutlineInputBorder(),
+        ),
+        validator: (value) {
+          try {
+            validatePhone(value ?? '', '電話番号①', required: false);
+          } on InvalidUserInputException catch (e) {
+            return e.message;
+          }
+          return null;
+        },
+      ),
+      const SizedBox(height: 12),
+      TextFormField(
+        key: kLoginAdminPhone2Key,
+        controller: _adminPhone2,
+        keyboardType: TextInputType.phone,
+        decoration: const InputDecoration(
+          labelText: '電話番号②（携帯・任意）',
+          border: OutlineInputBorder(),
+        ),
+        validator: (value) {
+          try {
+            validatePhone(value ?? '', '電話番号②', required: false);
           } on InvalidUserInputException catch (e) {
             return e.message;
           }

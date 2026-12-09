@@ -73,6 +73,11 @@ class ApiAuthRepository implements AuthRepository {
     required String email,
     required String password,
     String displayName = '',
+    String gender = '',
+    String address = '',
+    String birthDate = '',
+    String phone1 = '',
+    String phone2 = '',
   }) async {
     try {
       final data = await _client.postJson(
@@ -81,6 +86,11 @@ class ApiAuthRepository implements AuthRepository {
           'email': email,
           'password': password,
           'displayName': displayName,
+          'gender': gender,
+          'address': address,
+          'birthDate': birthDate,
+          'phone1': phone1,
+          'phone2': phone2,
         },
       );
       return await _acceptAuthResponse(data);
@@ -266,7 +276,9 @@ class ApiAuthRepository implements AuthRepository {
     try {
       final data = await _client.getJson('/users', query: {'role': 'student'});
       final list = data['users'] as List<dynamic>? ?? const [];
-      return [for (final item in list.cast<Map<String, dynamic>>()) _parseUser(item)];
+      return [
+        for (final item in list.cast<Map<String, dynamic>>()) _parseUser(item),
+      ];
     } on ApiException catch (e) {
       _rethrowAuth(e);
     }
@@ -277,7 +289,9 @@ class ApiAuthRepository implements AuthRepository {
     try {
       final data = await _client.getJson('/users');
       final list = data['users'] as List<dynamic>? ?? const [];
-      return [for (final item in list.cast<Map<String, dynamic>>()) _parseUser(item)];
+      return [
+        for (final item in list.cast<Map<String, dynamic>>()) _parseUser(item),
+      ];
     } on ApiException catch (e) {
       _rethrowAuth(e);
     }
@@ -368,10 +382,10 @@ class ApiAuthRepository implements AuthRepository {
   }
 
   static AppUser _parseUser(Map<String, dynamic> map) => AppUser(
-        id: map['id'] as String,
-        email: map['email'] as String,
-        role: UserRole.fromDbValue(map['role'] as String),
-        displayName: map['displayName'] as String,
-        number: map['number'] as String?,
-      );
+    id: map['id'] as String,
+    email: map['email'] as String,
+    role: UserRole.fromDbValue(map['role'] as String),
+    displayName: map['displayName'] as String,
+    number: map['number'] as String?,
+  );
 }

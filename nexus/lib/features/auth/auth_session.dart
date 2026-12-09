@@ -17,12 +17,8 @@ import 'user_avatar.dart';
 class AuthSession extends ChangeNotifier {
   /// [sender] を省略すると、コードをデバッグコンソールに出すだけの開発用になる。
   /// [store] を省略すると、ログイン状態は覚えない
-  AuthSession(
-    this.repository, {
-    OtpSender? sender,
-    this.store,
-    this.onLogout,
-  }) : sender = sender ?? const DebugOtpSender();
+  AuthSession(this.repository, {OtpSender? sender, this.store, this.onLogout})
+    : sender = sender ?? const DebugOtpSender();
 
   final AuthRepository repository;
   final OtpSender sender;
@@ -139,11 +135,21 @@ class AuthSession extends ChangeNotifier {
     String email,
     String password, {
     String displayName = '',
+    String gender = '',
+    String address = '',
+    String birthDate = '',
+    String phone1 = '',
+    String phone2 = '',
   }) async {
     final admin = await repository.createInitialAdmin(
       email: email,
       password: password,
       displayName: displayName,
+      gender: gender,
+      address: address,
+      birthDate: birthDate,
+      phone1: phone1,
+      phone2: phone2,
     );
     _needsSetup = false;
     await _signIn(admin);

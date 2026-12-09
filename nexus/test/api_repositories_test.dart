@@ -63,7 +63,10 @@ void main() {
 
     test('throws S3_UPLOAD_FAILED on non-2xx (e.g. 307 redirect)', () async {
       final mock = MockClient((_) async => http.Response('', 307));
-      final client = ApiClient(baseUrl: 'https://example.test', httpClient: mock);
+      final client = ApiClient(
+        baseUrl: 'https://example.test',
+        httpClient: mock,
+      );
 
       await expectLater(
         () => client.uploadBytesToPresignedUrl(
@@ -95,11 +98,16 @@ void main() {
         }, 401),
       );
 
-      final client = ApiClient(baseUrl: 'https://example.test', httpClient: mock)
-        ..onSessionInvalid = (code, msg) => events.add('$code:$msg');
+      final client = ApiClient(
+        baseUrl: 'https://example.test',
+        httpClient: mock,
+      )..onSessionInvalid = (code, msg) => events.add('$code:$msg');
 
       // Without token: should NOT fire onSessionInvalid
-      await expectLater(client.getJson('/courses'), throwsA(isA<ApiException>()));
+      await expectLater(
+        client.getJson('/courses'),
+        throwsA(isA<ApiException>()),
+      );
       expect(events, isEmpty);
 
       // With token: fires onSessionInvalid and ApiAuthRepository maps to InvalidCredentialsException
@@ -120,6 +128,8 @@ void main() {
         expect(request.method, 'POST');
         expect(request.url.path, '/auth/initial-admin');
         expect(jsonDecode(request.body)['displayName'], '管理者 太郎');
+        expect(jsonDecode(request.body)['address'], '東京都千代田区1-2-3');
+        expect(jsonDecode(request.body)['phone2'], '09012345678');
         return _jsonResponse({
           'token': 'issued-jwt-abc',
           'user': {
@@ -131,7 +141,10 @@ void main() {
           },
         }, 201);
       });
-      final client = ApiClient(baseUrl: 'https://example.test', httpClient: mock);
+      final client = ApiClient(
+        baseUrl: 'https://example.test',
+        httpClient: mock,
+      );
       final repo = ApiAuthRepository(
         client,
         onTokenIssued: (t) async => persistedToken = t,
@@ -141,6 +154,8 @@ void main() {
         email: 'admin@example.com',
         password: 'password123',
         displayName: '管理者 太郎',
+        address: '東京都千代田区1-2-3',
+        phone2: '09012345678',
       );
       expect(user.id, 'user-1');
       expect(user.role, UserRole.admin);
@@ -183,21 +198,39 @@ void main() {
             request.method == 'GET') {
           return http.Response.bytes([9, 8, 7], 200);
         }
-        return _jsonResponse({'code': 'DUPLICATE_EMAIL', 'message': 'dup', 'details': {'email': 'a@b.c'}}, 409);
+        return _jsonResponse({
+          'code': 'DUPLICATE_EMAIL',
+          'message': 'dup',
+          'details': {'email': 'a@b.c'},
+        }, 409);
       });
 
-      final client = ApiClient(baseUrl: 'https://api.example.test', httpClient: mock);
+      final client = ApiClient(
+        baseUrl: 'https://api.example.test',
+        httpClient: mock,
+      );
       final repo = ApiAuthRepository(client);
 
       await expectLater(
         () => repo.issueLoginCode(email: 'a@b.c', kind: EmailKind.login),
-        throwsA(isA<OtpTooSoonException>().having((e) => e.message, 'message', contains('12秒後'))),
+        throwsA(
+          isA<OtpTooSoonException>().having(
+            (e) => e.message,
+            'message',
+            contains('12秒後'),
+          ),
+        ),
       );
 
       await repo.setUserIcon('u1', Uint8List.fromList([9, 8, 7]));
       final downloaded = await repo.userIcon('u1');
       expect(downloaded, [9, 8, 7]);
-      expect(steps, contains('PUT bucket.s3.ap-southeast-2.amazonaws.com/icons/users/u1.png'));
+      expect(
+        steps,
+        contains(
+          'PUT bucket.s3.ap-southeast-2.amazonaws.com/icons/users/u1.png',
+        ),
+      );
     });
 
     test('sends and parses student courseIds on createUser, updateUser, and profile', () async {
@@ -227,7 +260,8 @@ void main() {
             },
           });
         }
-        if (request.method == 'GET' && request.url.path == '/users/u-stu/profile') {
+        if (request.method == 'GET' &&
+            request.url.path == '/users/u-stu/profile') {
           return _jsonResponse({
             'profile': {
               'user': {
@@ -249,7 +283,10 @@ void main() {
         return _jsonResponse({}, 404);
       });
 
-      final client = ApiClient(baseUrl: 'https://api.example.test', httpClient: mock);
+      final client = ApiClient(
+        baseUrl: 'https://api.example.test',
+        httpClient: mock,
+      );
       final repo = ApiAuthRepository(client);
 
       await repo.createUser(
@@ -300,231 +337,275 @@ void main() {
   });
 
   group('ApiClassRepository', () {
-    test('parses courses, extraGrades, and maps duplicate/conflict errors', () async {
-      final mock = MockClient((request) async {
-        if (request.method == 'GET' && request.url.path == '/courses') {
-          return _jsonResponse({
-            'courses': [
-              {'id': 'IS', 'name': '情報システム科', 'years': 3},
-            ],
-          });
-        }
-        if (request.method == 'POST' && request.url.path == '/courses') {
-          return _jsonResponse({
-            'code': 'DUPLICATE_COURSE',
-            'message': 'dup',
-            'details': {'courseId': 'IS'},
-          }, 409);
-        }
-        if (request.method == 'PUT' && request.url.path == '/classes/C1') {
-          return _jsonResponse({
-            'code': 'DUPLICATE_CLASS_NAME',
-            'message': 'dup name',
-            'details': {
-              'schoolClass': {
-                'id': 'C1',
-                'year': 2026,
-                'courseId': 'IS',
-                'grade': 1,
-                'name': '1B',
+    test(
+      'parses courses, extraGrades, and maps duplicate/conflict errors',
+      () async {
+        final mock = MockClient((request) async {
+          if (request.method == 'GET' && request.url.path == '/courses') {
+            return _jsonResponse({
+              'courses': [
+                {'id': 'IS', 'name': '情報システム科', 'years': 3},
+              ],
+            });
+          }
+          if (request.method == 'POST' && request.url.path == '/courses') {
+            return _jsonResponse({
+              'code': 'DUPLICATE_COURSE',
+              'message': 'dup',
+              'details': {'courseId': 'IS'},
+            }, 409);
+          }
+          if (request.method == 'PUT' && request.url.path == '/classes/C1') {
+            return _jsonResponse({
+              'code': 'DUPLICATE_CLASS_NAME',
+              'message': 'dup name',
+              'details': {
+                'schoolClass': {
+                  'id': 'C1',
+                  'year': 2026,
+                  'courseId': 'IS',
+                  'grade': 1,
+                  'name': '1B',
+                },
               },
-            },
-          }, 409);
-        }
-        if (request.method == 'GET' && request.url.path == '/classes') {
-          return _jsonResponse({
-            'classes': [
-              {
-                'id': 'C1',
-                'year': 2026,
-                'courseId': 'IS',
-                'grade': 1,
-                'name': '1A',
-                'createdBy': 'u-admin',
-                'extraGrades': [2, 3],
-              },
-            ],
-          });
-        }
-        return _jsonResponse({}, 404);
-      });
-      final client = ApiClient(baseUrl: 'https://api.example.test', httpClient: mock);
-      final repo = ApiClassRepository(client);
+            }, 409);
+          }
+          if (request.method == 'GET' && request.url.path == '/classes') {
+            return _jsonResponse({
+              'classes': [
+                {
+                  'id': 'C1',
+                  'year': 2026,
+                  'courseId': 'IS',
+                  'grade': 1,
+                  'name': '1A',
+                  'createdBy': 'u-admin',
+                  'extraGrades': [2, 3],
+                },
+              ],
+            });
+          }
+          return _jsonResponse({}, 404);
+        });
+        final client = ApiClient(
+          baseUrl: 'https://api.example.test',
+          httpClient: mock,
+        );
+        final repo = ApiClassRepository(client);
 
-      final courses = await repo.courses();
-      expect(courses.single.name, '情報システム科');
+        final courses = await repo.courses();
+        expect(courses.single.name, '情報システム科');
 
-      final classes = await repo.search(const ClassQuery(grade: 2));
-      expect(classes.single.extraGrades, [2, 3]);
+        final classes = await repo.search(const ClassQuery(grade: 2));
+        expect(classes.single.extraGrades, [2, 3]);
 
-      await expectLater(
-        () => repo.addCourse(const Course(id: 'IS', name: '情報システム科', years: 3)),
-        throwsA(isA<DuplicateCourseException>()),
-      );
-      await expectLater(
-        () => repo.update(
-          const SchoolClass(id: 'C1', year: 2026, courseId: 'IS', grade: 1, name: '1B'),
-        ),
-        throwsA(isA<DuplicateClassNameException>()),
-      );
-    });
+        await expectLater(
+          () =>
+              repo.addCourse(const Course(id: 'IS', name: '情報システム科', years: 3)),
+          throwsA(isA<DuplicateCourseException>()),
+        );
+        await expectLater(
+          () => repo.update(
+            const SchoolClass(
+              id: 'C1',
+              year: 2026,
+              courseId: 'IS',
+              grade: 1,
+              name: '1B',
+            ),
+          ),
+          throwsA(isA<DuplicateClassNameException>()),
+        );
+      },
+    );
   });
 
   group('ApiSubjectRepository & ApiTimetableRepository', () {
-    test('parses subjects, timetable entries, events, and domain exceptions', () async {
-      final mock = MockClient((request) async {
-        if (request.url.path == '/subjects' && request.method == 'GET') {
+    test(
+      'parses subjects, timetable entries, events, and domain exceptions',
+      () async {
+        final mock = MockClient((request) async {
+          if (request.url.path == '/subjects' && request.method == 'GET') {
+            return _jsonResponse({
+              'subjects': [
+                {
+                  'id': 'NW',
+                  'name': 'ネットワーク',
+                  'term': 'firstHalf',
+                  'grade': 1,
+                  'department': '情報システム科',
+                  'absenceLimit': 5,
+                  'credits': 2,
+                  'teacherNumbers': ['T001'],
+                },
+              ],
+            });
+          }
+          if (request.url.path == '/timetable/entries' &&
+              request.method == 'GET') {
+            return _jsonResponse({
+              'entries': [
+                {
+                  'classId': 'C1',
+                  'date': '2026-10-05',
+                  'period': 1,
+                  'subjectId': 'NW',
+                  'subjectName': 'ネットワーク',
+                  'teacher': '山田太郎',
+                  'room': 'A101',
+                  'notice': '',
+                  'isExam': true,
+                },
+              ],
+            });
+          }
+          if (request.url.path == '/timetable/events' &&
+              request.method == 'PUT') {
+            return _jsonResponse({
+              'code': 'INVALID_TIMETABLE_EVENT',
+              'message': '行事名が不正です',
+            }, 400);
+          }
           return _jsonResponse({
-            'subjects': [
-              {
-                'id': 'NW',
-                'name': 'ネットワーク',
-                'term': 'firstHalf',
-                'grade': 1,
-                'department': '情報システム科',
-                'absenceLimit': 5,
-                'credits': 2,
-                'teacherNumbers': ['T001'],
-              },
-            ],
-          });
-        }
-        if (request.url.path == '/timetable/entries' && request.method == 'GET') {
-          return _jsonResponse({
-            'entries': [
-              {
-                'classId': 'C1',
-                'date': '2026-10-05',
-                'period': 1,
-                'subjectId': 'NW',
-                'subjectName': 'ネットワーク',
-                'teacher': '山田太郎',
-                'room': 'A101',
-                'notice': '',
-                'isExam': true,
-              },
-            ],
-          });
-        }
-        if (request.url.path == '/timetable/events' && request.method == 'PUT') {
-          return _jsonResponse({
-            'code': 'INVALID_TIMETABLE_EVENT',
-            'message': '行事名が不正です',
-          }, 400);
-        }
-        return _jsonResponse({'code': 'TIMETABLE_ENTRY_NOT_FOUND', 'message': 'not found', 'details': {'date': '2026-10-05', 'period': 1}}, 404);
-      });
+            'code': 'TIMETABLE_ENTRY_NOT_FOUND',
+            'message': 'not found',
+            'details': {'date': '2026-10-05', 'period': 1},
+          }, 404);
+        });
 
-      final client = ApiClient(baseUrl: 'https://api.example.test', httpClient: mock);
-      final subjects = ApiSubjectRepository(client);
-      final timetable = ApiTimetableRepository(client);
+        final client = ApiClient(
+          baseUrl: 'https://api.example.test',
+          httpClient: mock,
+        );
+        final subjects = ApiSubjectRepository(client);
+        final timetable = ApiTimetableRepository(client);
 
-      final subList = await subjects.search(const SubjectQuery());
-      expect(subList.single.teacherNumbers, ['T001']);
-      expect(subList.single.absenceLimit, 5);
-      expect(subList.single.credits, 2);
+        final subList = await subjects.search(const SubjectQuery());
+        expect(subList.single.teacherNumbers, ['T001']);
+        expect(subList.single.absenceLimit, 5);
+        expect(subList.single.credits, 2);
 
-      final entry = await timetable.find('C1', DateTime(2026, 10, 5), 1);
-      expect(entry?.isExam, isTrue);
-      expect(entry?.subjectName, 'ネットワーク');
+        final entry = await timetable.find('C1', DateTime(2026, 10, 5), 1);
+        expect(entry?.isExam, isTrue);
+        expect(entry?.subjectName, 'ネットワーク');
 
-      await expectLater(
-        () => timetable.saveEvent(
-          TimetableEvent(classId: 'C1', date: DateTime(2026, 10, 5), title: '遠足'),
-        ),
-        throwsA(isA<InvalidTimetableEventException>()),
-      );
-      await expectLater(
-        () => timetable.delete('C1', DateTime(2026, 10, 5), 1),
-        throwsA(isA<TimetableEntryNotFoundException>()),
-      );
-    });
-
-    test('parses isPersonal and maps TIMETABLE_CELL_LOCKED exception', () async {
-      final mock = MockClient((request) async {
-        if (request.url.path == '/timetable/entries' && request.method == 'GET') {
-          return _jsonResponse({
-            'entries': [
-              {
-                'classId': 'C1',
-                'date': '2026-12-08',
-                'period': 1,
-                'subjectId': 'NW',
-                'subjectName': 'ネットワーク',
-                'teacher': '',
-                'room': '自分用',
-                'notice': '',
-                'isExam': false,
-                'isPersonal': true,
-              },
-            ],
-          });
-        }
-        return _jsonResponse({
-          'code': 'TIMETABLE_CELL_LOCKED',
-          'message': '教員が設定したコマは編集できません',
-        }, 409);
-      });
-
-      final client = ApiClient(baseUrl: 'https://api.example.test', httpClient: mock);
-      final timetable = ApiTimetableRepository(client);
-
-      final entries = await timetable.findAll(classId: 'C1');
-      expect(entries.single.isPersonal, isTrue);
-      expect(entries.single.room, '自分用');
-
-      await expectLater(
-        () => timetable.save(
-          TimetableEntry(
-            classId: 'C1',
-            date: DateTime(2026, 12, 8),
-            period: 1,
-            subjectId: 'NW',
-            subjectName: 'ネットワーク',
+        await expectLater(
+          () => timetable.saveEvent(
+            TimetableEvent(
+              classId: 'C1',
+              date: DateTime(2026, 10, 5),
+              title: '遠足',
+            ),
           ),
-        ),
-        throwsA(isA<TimetableCellLockedException>()),
-      );
-      await expectLater(
-        () => timetable.delete('C1', DateTime(2026, 12, 8), 1),
-        throwsA(isA<TimetableCellLockedException>()),
-      );
-    });
+          throwsA(isA<InvalidTimetableEventException>()),
+        );
+        await expectLater(
+          () => timetable.delete('C1', DateTime(2026, 10, 5), 1),
+          throwsA(isA<TimetableEntryNotFoundException>()),
+        );
+      },
+    );
 
-    test('sends credits on create and explicit null on update to clear credits', () async {
-      final captured = <Map<String, dynamic>>[];
-      final mock = MockClient((request) async {
-        captured.add(jsonDecode(request.body) as Map<String, dynamic>);
-        return _jsonResponse({'ok': true}, request.method == 'POST' ? 201 : 200);
-      });
+    test(
+      'parses isPersonal and maps TIMETABLE_CELL_LOCKED exception',
+      () async {
+        final mock = MockClient((request) async {
+          if (request.url.path == '/timetable/entries' &&
+              request.method == 'GET') {
+            return _jsonResponse({
+              'entries': [
+                {
+                  'classId': 'C1',
+                  'date': '2026-12-08',
+                  'period': 1,
+                  'subjectId': 'NW',
+                  'subjectName': 'ネットワーク',
+                  'teacher': '',
+                  'room': '自分用',
+                  'notice': '',
+                  'isExam': false,
+                  'isPersonal': true,
+                },
+              ],
+            });
+          }
+          return _jsonResponse({
+            'code': 'TIMETABLE_CELL_LOCKED',
+            'message': '教員が設定したコマは編集できません',
+          }, 409);
+        });
 
-      final client = ApiClient(baseUrl: 'https://api.example.test', httpClient: mock);
-      final subjects = ApiSubjectRepository(client);
+        final client = ApiClient(
+          baseUrl: 'https://api.example.test',
+          httpClient: mock,
+        );
+        final timetable = ApiTimetableRepository(client);
 
-      await subjects.create(
-        const Subject(
-          id: 'NW',
-          name: 'ネットワーク',
-          term: Term.firstHalf,
-          grade: 1,
-          department: '情報システム科',
-          credits: 4,
-        ),
-      );
-      expect(captured[0]['credits'], 4);
+        final entries = await timetable.findAll(classId: 'C1');
+        expect(entries.single.isPersonal, isTrue);
+        expect(entries.single.room, '自分用');
 
-      await subjects.update(
-        const Subject(
-          id: 'NW',
-          name: 'ネットワーク',
-          term: Term.firstHalf,
-          grade: 1,
-          department: '情報システム科',
-        ),
-      );
-      expect(captured[1].containsKey('credits'), isTrue);
-      expect(captured[1]['credits'], isNull);
-    });
+        await expectLater(
+          () => timetable.save(
+            TimetableEntry(
+              classId: 'C1',
+              date: DateTime(2026, 12, 8),
+              period: 1,
+              subjectId: 'NW',
+              subjectName: 'ネットワーク',
+            ),
+          ),
+          throwsA(isA<TimetableCellLockedException>()),
+        );
+        await expectLater(
+          () => timetable.delete('C1', DateTime(2026, 12, 8), 1),
+          throwsA(isA<TimetableCellLockedException>()),
+        );
+      },
+    );
+
+    test(
+      'sends credits on create and explicit null on update to clear credits',
+      () async {
+        final captured = <Map<String, dynamic>>[];
+        final mock = MockClient((request) async {
+          captured.add(jsonDecode(request.body) as Map<String, dynamic>);
+          return _jsonResponse({
+            'ok': true,
+          }, request.method == 'POST' ? 201 : 200);
+        });
+
+        final client = ApiClient(
+          baseUrl: 'https://api.example.test',
+          httpClient: mock,
+        );
+        final subjects = ApiSubjectRepository(client);
+
+        await subjects.create(
+          const Subject(
+            id: 'NW',
+            name: 'ネットワーク',
+            term: Term.firstHalf,
+            grade: 1,
+            department: '情報システム科',
+            credits: 4,
+          ),
+        );
+        expect(captured[0]['credits'], 4);
+
+        await subjects.update(
+          const Subject(
+            id: 'NW',
+            name: 'ネットワーク',
+            term: Term.firstHalf,
+            grade: 1,
+            department: '情報システム科',
+          ),
+        );
+        expect(captured[1].containsKey('credits'), isTrue);
+        expect(captured[1]['credits'], isNull);
+      },
+    );
   });
 
   group('ApiClassRoomRepository', () {
@@ -538,7 +619,8 @@ void main() {
             's3Key': 'classroom/C1/files/abc',
           });
         }
-        if (request.url.host == 's3.ap-southeast-2.amazonaws.com' && request.method == 'PUT') {
+        if (request.url.host == 's3.ap-southeast-2.amazonaws.com' &&
+            request.method == 'PUT') {
           expect(request.bodyBytes, [1, 2, 3, 4]);
           return http.Response('', 200);
         }
@@ -559,7 +641,10 @@ void main() {
         return _jsonResponse({}, 404);
       });
 
-      final client = ApiClient(baseUrl: 'https://api.example.test', httpClient: mock);
+      final client = ApiClient(
+        baseUrl: 'https://api.example.test',
+        httpClient: mock,
+      );
       final repo = ApiClassRoomRepository(client);
 
       final file = await repo.addFile(
@@ -581,40 +666,45 @@ void main() {
   });
 
   group('ApiChatRepository', () {
-    test('withdraws a message through DELETE and parses the tombstone', () async {
-      String? capturedRequest;
-      final mock = MockClient((request) async {
-        capturedRequest = '${request.method} ${request.url.path}';
-        return _jsonResponse({
-          'message': {
-            'id': 8,
-            'roomId': 'D:u1:u2',
-            'senderId': 'u1',
-            'body': '',
-            'sentAt': '2026-10-05T01:02:03Z',
-            'hasImage': false,
-            'fileName': null,
-            'fileSize': 0,
-            'editedAt': null,
-            'deletedAt': '2026-10-05T01:03:03Z',
-          },
+    test(
+      'withdraws a message through DELETE and parses the tombstone',
+      () async {
+        String? capturedRequest;
+        final mock = MockClient((request) async {
+          capturedRequest = '${request.method} ${request.url.path}';
+          return _jsonResponse({
+            'message': {
+              'id': 8,
+              'roomId': 'D:u1:u2',
+              'senderId': 'u1',
+              'body': '',
+              'sentAt': '2026-10-05T01:02:03Z',
+              'hasImage': false,
+              'fileName': null,
+              'fileSize': 0,
+              'editedAt': null,
+              'deletedAt': '2026-10-05T01:03:03Z',
+            },
+          });
         });
-      });
-      final repo = ApiChatRepository(
-        ApiClient(baseUrl: 'https://api.example.test', httpClient: mock),
-      );
+        final repo = ApiChatRepository(
+          ApiClient(baseUrl: 'https://api.example.test', httpClient: mock),
+        );
 
-      final message = await repo.withdraw(messageId: 8, userId: 'u1');
+        final message = await repo.withdraw(messageId: 8, userId: 'u1');
 
-      expect(capturedRequest, 'DELETE /chat/messages/8');
-      expect(message.isDeleted, isTrue);
-      expect(message.body, isEmpty);
-    });
+        expect(capturedRequest, 'DELETE /chat/messages/8');
+        expect(message.isDeleted, isTrue);
+        expect(message.body, isEmpty);
+      },
+    );
 
     test('uploads chat image via regional S3 URL and URL-encodes direct roomId with colons', () async {
       final rawPaths = <String>[];
       final mock = MockClient((request) async {
-        rawPaths.add('${request.method} ${request.url.host}${request.url.path}');
+        rawPaths.add(
+          '${request.method} ${request.url.host}${request.url.path}',
+        );
         if (request.url.path.endsWith('/attachments/presign')) {
           return _jsonResponse({
             'uploadUrl': 'https://bucket.s3.ap-southeast-2.amazonaws.com/chat/D%3Au1%3Au2/img-1.png',
@@ -627,7 +717,8 @@ void main() {
           expect(request.bodyBytes, [137, 80, 78, 71]);
           return http.Response('', 200);
         }
-        if (request.url.path.endsWith('/messages') && request.method == 'POST') {
+        if (request.url.path.endsWith('/messages') &&
+            request.method == 'POST') {
           final body = jsonDecode(request.body) as Map<String, dynamic>;
           expect((body['image'] as Map)['s3Key'], 'chat/D:u1:u2/img-1.png');
           return _jsonResponse({
@@ -644,7 +735,8 @@ void main() {
             },
           }, 201);
         }
-        if (request.url.path == '/chat/messages/7/image' && request.method == 'GET') {
+        if (request.url.path == '/chat/messages/7/image' &&
+            request.method == 'GET') {
           return _jsonResponse({
             'image': {
               'mime': 'image/png',
@@ -659,14 +751,20 @@ void main() {
         return _jsonResponse({}, 404);
       });
 
-      final client = ApiClient(baseUrl: 'https://api.example.test', httpClient: mock);
+      final client = ApiClient(
+        baseUrl: 'https://api.example.test',
+        httpClient: mock,
+      );
       final repo = ApiChatRepository(client);
 
       final msg = await repo.send(
         roomId: 'D:u1:u2',
         senderId: 'u1',
         body: '画像です',
-        image: ChatImage(bytes: Uint8List.fromList([137, 80, 78, 71]), mime: 'image/png'),
+        image: ChatImage(
+          bytes: Uint8List.fromList([137, 80, 78, 71]),
+          mime: 'image/png',
+        ),
       );
       expect(msg.id, 7);
       expect(msg.hasImage, isTrue);
@@ -674,54 +772,69 @@ void main() {
       final img = await repo.image(7, userId: 'u1');
       expect(img?.mime, 'image/png');
       expect(img?.bytes, [137, 80, 78, 71]);
-      expect(rawPaths.first, 'POST api.example.test/chat/rooms/D%3Au1%3Au2/attachments/presign');
-    });
-
-    test('leaveGroup calls POST /chat/rooms/{roomId}/leave and maps access errors', () async {
-      var notified = 0;
-      String? capturedPath;
-      final mock = MockClient((request) async {
-        capturedPath = '${request.method} ${request.url.path}';
-        if (request.url.path == '/chat/rooms/grp%3A1/leave') {
-          return _jsonResponse({'ok': true});
-        }
-        return _jsonResponse({'code': 'CHAT_ROOM_ACCESS', 'message': 'アクセス不可'}, 403);
-      });
-
-      final client = ApiClient(baseUrl: 'https://api.example.test', httpClient: mock);
-      final repo = ApiChatRepository(client);
-      repo.changes.addListener(() => notified++);
-
-      await repo.leaveGroup(roomId: 'grp:1', userId: 'u2');
-      expect(capturedPath, 'POST /chat/rooms/grp%3A1/leave');
-      expect(notified, 1);
-
-      await expectLater(
-        () => repo.leaveGroup(roomId: 'D:u1:u2', userId: 'u1'),
-        throwsA(isA<ChatRoomAccessException>()),
+      expect(
+        rawPaths.first,
+        'POST api.example.test/chat/rooms/D%3Au1%3Au2/attachments/presign',
       );
     });
+
+    test(
+      'leaveGroup calls POST /chat/rooms/{roomId}/leave and maps access errors',
+      () async {
+        var notified = 0;
+        String? capturedPath;
+        final mock = MockClient((request) async {
+          capturedPath = '${request.method} ${request.url.path}';
+          if (request.url.path == '/chat/rooms/grp%3A1/leave') {
+            return _jsonResponse({'ok': true});
+          }
+          return _jsonResponse({
+            'code': 'CHAT_ROOM_ACCESS',
+            'message': 'アクセス不可',
+          }, 403);
+        });
+
+        final client = ApiClient(
+          baseUrl: 'https://api.example.test',
+          httpClient: mock,
+        );
+        final repo = ApiChatRepository(client);
+        repo.changes.addListener(() => notified++);
+
+        await repo.leaveGroup(roomId: 'grp:1', userId: 'u2');
+        expect(capturedPath, 'POST /chat/rooms/grp%3A1/leave');
+        expect(notified, 1);
+
+        await expectLater(
+          () => repo.leaveGroup(roomId: 'D:u1:u2', userId: 'u1'),
+          throwsA(isA<ChatRoomAccessException>()),
+        );
+      },
+    );
   });
 
   group('ApiNotificationRepository, ApiApplicationRepository & ApiAcademicRecordsRepository', () {
-    test('deletes read notifications through the authenticated endpoint', () async {
-      String? capturedRequest;
-      final mock = MockClient((request) async {
-        if (request.method == 'DELETE' &&
-            request.url.path == '/notifications/read') {
-          capturedRequest = '${request.method} ${request.url.path}';
-          return _jsonResponse({'ok': true});
-        }
-        return _jsonResponse({}, 404);
-      });
+    test(
+      'deletes read notifications through the authenticated endpoint',
+      () async {
+        String? capturedRequest;
+        final mock = MockClient((request) async {
+          if (request.method == 'DELETE' &&
+              request.url.path == '/notifications/read') {
+            capturedRequest = '${request.method} ${request.url.path}';
+            return _jsonResponse({'ok': true});
+          }
+          return _jsonResponse({}, 404);
+        });
 
-      final notifications = ApiNotificationRepository(
-        ApiClient(baseUrl: 'https://api.example.test', httpClient: mock),
-      );
-      await notifications.deleteRead('u1');
+        final notifications = ApiNotificationRepository(
+          ApiClient(baseUrl: 'https://api.example.test', httpClient: mock),
+        );
+        await notifications.deleteRead('u1');
 
-      expect(capturedRequest, 'DELETE /notifications/read');
-    });
+        expect(capturedRequest, 'DELETE /notifications/read');
+      },
+    );
 
     test('handles notifications, multi-step applications, and records error mapping', () async {
       final mock = MockClient((request) async {
@@ -767,11 +880,18 @@ void main() {
         if (request.url.path == '/records/grades' && request.method == 'PUT') {
           final body = jsonDecode(request.body) as Map<String, dynamic>;
           if ((body['score'] as num) > 100) {
-            return _jsonResponse({'code': 'INVALID_INPUT', 'message': '点数範囲外'}, 400);
+            return _jsonResponse({
+              'code': 'INVALID_INPUT',
+              'message': '点数範囲外',
+            }, 400);
           }
-          return _jsonResponse({'code': 'RECORDS_PERMISSION_DENIED', 'message': '権限なし'}, 403);
+          return _jsonResponse({
+            'code': 'RECORDS_PERMISSION_DENIED',
+            'message': '権限なし',
+          }, 403);
         }
-        if (request.url.path == '/records/attendance' && request.method == 'GET') {
+        if (request.url.path == '/records/attendance' &&
+            request.method == 'GET') {
           return _jsonResponse({
             'records': [
               {
@@ -791,7 +911,10 @@ void main() {
         return _jsonResponse({}, 404);
       });
 
-      final client = ApiClient(baseUrl: 'https://api.example.test', httpClient: mock);
+      final client = ApiClient(
+        baseUrl: 'https://api.example.test',
+        httpClient: mock,
+      );
       final notifications = ApiNotificationRepository(client);
       final applications = ApiApplicationRepository(client);
       final records = ApiAcademicRecordsRepository(client);
@@ -808,7 +931,10 @@ void main() {
       expect(app.isMultiStep, isTrue);
       expect(app.nextStepRoleIds, {'teacher', 'admin'});
 
-      final att = await records.attendance(userId: 'u-stu', role: UserRole.student);
+      final att = await records.attendance(
+        userId: 'u-stu',
+        role: UserRole.student,
+      );
       expect(att.single.status, AttendanceStatus.present);
 
       // 400 INVALID_INPUT must surface as ApiException (not RecordsPermissionException)
@@ -826,7 +952,9 @@ void main() {
           actorId: 'u-teacher',
           actorRole: UserRole.teacher,
         ),
-        throwsA(isA<ApiException>().having((e) => e.code, 'code', 'INVALID_INPUT')),
+        throwsA(
+          isA<ApiException>().having((e) => e.code, 'code', 'INVALID_INPUT'),
+        ),
       );
 
       // 403 must surface as RecordsPermissionException
@@ -850,55 +978,63 @@ void main() {
   });
 
   group('ApiAcademicConfigStore', () {
-    test('returns null on 404, parses GET response, and sends PUT payload', () async {
-      Map<String, dynamic>? savedBody;
-      var saved = false;
-      final mock = MockClient((request) async {
-        if (request.url.path == '/settings/academic' && request.method == 'GET') {
-          if (!saved) {
-            return _jsonResponse({
-              'code': 'ACADEMIC_CONFIG_NOT_FOUND',
-              'message': 'not found',
-            }, 404);
+    test(
+      'returns null on 404, parses GET response, and sends PUT payload',
+      () async {
+        Map<String, dynamic>? savedBody;
+        var saved = false;
+        final mock = MockClient((request) async {
+          if (request.url.path == '/settings/academic' &&
+              request.method == 'GET') {
+            if (!saved) {
+              return _jsonResponse({
+                'code': 'ACADEMIC_CONFIG_NOT_FOUND',
+                'message': 'not found',
+              }, 404);
+            }
+            return _jsonResponse(savedBody!);
           }
-          return _jsonResponse(savedBody!);
-        }
-        if (request.url.path == '/settings/academic' && request.method == 'PUT') {
-          savedBody = jsonDecode(request.body) as Map<String, dynamic>;
-          saved = true;
-          return _jsonResponse({'ok': true, ...savedBody!});
-        }
-        return _jsonResponse({}, 404);
-      });
+          if (request.url.path == '/settings/academic' &&
+              request.method == 'PUT') {
+            savedBody = jsonDecode(request.body) as Map<String, dynamic>;
+            saved = true;
+            return _jsonResponse({'ok': true, ...savedBody!});
+          }
+          return _jsonResponse({}, 404);
+        });
 
-      final client = ApiClient(baseUrl: 'https://api.example.test', httpClient: mock);
-      final store = ApiAcademicConfigStore(client);
+        final client = ApiClient(
+          baseUrl: 'https://api.example.test',
+          httpClient: mock,
+        );
+        final store = ApiAcademicConfigStore(client);
 
-      expect(await store.load(), isNull);
+        expect(await store.load(), isNull);
 
-      const config = AcademicConfig(
-        terms: [
-          AcademicTerm(id: 'term1', label: '夏期'),
-          AcademicTerm(id: 'term2', label: '冬期'),
-          AcademicTerm(id: 'term3', label: '春期'),
-        ],
-        gradeLabels: ['初級', '中級', '上級'],
-      );
-      await store.save(config);
-      expect(savedBody, {
-        'terms': [
-          {'id': 'term1', 'label': '夏期'},
-          {'id': 'term2', 'label': '冬期'},
-          {'id': 'term3', 'label': '春期'},
-        ],
-        'grades': {
-          'count': 3,
-          'labels': ['初級', '中級', '上級'],
-        },
-      });
+        const config = AcademicConfig(
+          terms: [
+            AcademicTerm(id: 'term1', label: '夏期'),
+            AcademicTerm(id: 'term2', label: '冬期'),
+            AcademicTerm(id: 'term3', label: '春期'),
+          ],
+          gradeLabels: ['初級', '中級', '上級'],
+        );
+        await store.save(config);
+        expect(savedBody, {
+          'terms': [
+            {'id': 'term1', 'label': '夏期'},
+            {'id': 'term2', 'label': '冬期'},
+            {'id': 'term3', 'label': '春期'},
+          ],
+          'grades': {
+            'count': 3,
+            'labels': ['初級', '中級', '上級'],
+          },
+        });
 
-      final loaded = await store.load();
-      expect(loaded, config);
-    });
+        final loaded = await store.load();
+        expect(loaded, config);
+      },
+    );
   });
 }

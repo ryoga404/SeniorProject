@@ -237,6 +237,13 @@ void validateNewUser(NewUser user) {
     if (user.displayName.trim().isNotEmpty) {
       validateDisplayName(user.displayName);
     }
+    _validateOptionalAdminProfile(
+      gender: user.gender,
+      address: user.address,
+      birthDate: user.birthDate,
+      phone1: user.phone1,
+      phone2: user.phone2,
+    );
     return;
   }
 
@@ -351,6 +358,13 @@ void validateUpdateUser(UpdateUserData user) {
   validateEmail(user.email);
   if (user.role == UserRole.admin) {
     validateDisplayName(user.displayName);
+    _validateOptionalAdminProfile(
+      gender: user.gender,
+      address: user.address,
+      birthDate: user.birthDate,
+      phone1: user.phone1,
+      phone2: user.phone2,
+    );
     return;
   }
 
@@ -391,6 +405,20 @@ const String kAtLeastOneEmailMessage = 'メールアドレスを1つ以上入力
 /// 表示名の入力チェック（必須、最大 [kMaxNameLength] 文字）
 void validateDisplayName(String value) {
   _requireText(value, '名前', kMaxNameLength);
+}
+
+void _validateOptionalAdminProfile({
+  required String gender,
+  required String address,
+  required String birthDate,
+  required String phone1,
+  required String phone2,
+}) {
+  if (gender.isNotEmpty) validateGender(gender);
+  if (birthDate.isNotEmpty) validateBirthDate(birthDate);
+  if (address.trim().isNotEmpty) validateAddress(address);
+  validatePhone(phone1, '電話番号①', required: false);
+  validatePhone(phone2, '電話番号②', required: false);
 }
 
 final RegExp _kanaPattern = RegExp(r'^[\u3041-\u3096\u30A1-\u30FA\u30FC]+$');
@@ -533,6 +561,11 @@ abstract class AuthRepository {
     required String email,
     required String password,
     String displayName = '',
+    String gender = '',
+    String address = '',
+    String birthDate = '',
+    String phone1 = '',
+    String phone2 = '',
   });
 
   /// ユーザーを作る。作る人の役割 [creatorRole] が作れない役割（[UserRole.creatableRoles] に無いもの）は
@@ -639,6 +672,11 @@ class InMemoryAuthRepository implements AuthRepository {
     required String email,
     required String password,
     String displayName = '',
+    String gender = '',
+    String address = '',
+    String birthDate = '',
+    String phone1 = '',
+    String phone2 = '',
   }) async {
     if (_users.isNotEmpty) throw const InitialSetupAlreadyDoneException();
     return _add(
@@ -647,6 +685,11 @@ class InMemoryAuthRepository implements AuthRepository {
         displayName: displayName,
         email: email,
         password: password,
+        gender: gender,
+        address: address,
+        birthDate: birthDate,
+        phone1: phone1,
+        phone2: phone2,
       ),
     );
   }
@@ -889,12 +932,11 @@ class InMemoryAuthRepository implements AuthRepository {
 
   @override
   Future<List<AppUser>> allUsers() async {
-    return _users.values.map((u) => u.user).toList()
-      ..sort((a, b) {
-        final roleCmp = b.role.level.compareTo(a.role.level);
-        if (roleCmp != 0) return roleCmp;
-        return (a.number ?? a.displayName).compareTo(b.number ?? b.displayName);
-      });
+    return _users.values.map((u) => u.user).toList()..sort((a, b) {
+      final roleCmp = b.role.level.compareTo(a.role.level);
+      if (roleCmp != 0) return roleCmp;
+      return (a.number ?? a.displayName).compareTo(b.number ?? b.displayName);
+    });
   }
 
   final Map<String, Uint8List> _icons = {};

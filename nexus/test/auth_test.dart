@@ -43,20 +43,19 @@ NewUser _student({
   String birthDate = '20050401',
   String phone2 = '090-1234-5678',
   String schoolEmail1 = '',
-}) =>
-    NewUser(
-      role: UserRole.student,
-      email: email,
-      lastName: '山田',
-      firstName: '太郎',
-      lastNameKana: lastNameKana,
-      firstNameKana: 'たろう',
-      number: number,
-      address: address,
-      birthDate: birthDate,
-      phone2: phone2,
-      schoolEmail1: schoolEmail1,
-    );
+}) => NewUser(
+  role: UserRole.student,
+  email: email,
+  lastName: '山田',
+  firstName: '太郎',
+  lastNameKana: lastNameKana,
+  firstNameKana: 'たろう',
+  number: number,
+  address: address,
+  birthDate: birthDate,
+  phone2: phone2,
+  schoolEmail1: schoolEmail1,
+);
 
 /// 教員はログインにはメールアドレスだけを使うが、パスワードも設定する。[role] で職種を選べる
 NewUser _teacher({
@@ -64,20 +63,19 @@ NewUser _teacher({
   String number = 'T001',
   String password = 'password1',
   UserRole role = UserRole.teacher,
-}) =>
-    NewUser(
-      role: role,
-      email: email,
-      password: password,
-      lastName: '佐藤',
-      firstName: '先生',
-      lastNameKana: 'さとう',
-      firstNameKana: 'せんせい',
-      number: number,
-      address: '群馬県太田市あいう町4-5-6',
-      birthDate: '19800315',
-      phone2: '08011112222',
-    );
+}) => NewUser(
+  role: role,
+  email: email,
+  password: password,
+  lastName: '佐藤',
+  firstName: '先生',
+  lastNameKana: 'さとう',
+  firstNameKana: 'せんせい',
+  number: number,
+  address: '群馬県太田市あいう町4-5-6',
+  birthDate: '19800315',
+  phone2: '08011112222',
+);
 
 /// 認証コードを発行してログインする（メールの代わりに、発行されたコードを直接使う）
 Future<AppUser> _loginWithCode(AuthRepository repo, String email) async {
@@ -160,11 +158,23 @@ void main() {
 
       // 就職(430)は事務(400)・広報(370)よりレベルが高いが、系統が違うので作れない
       expect(UserRole.careerTeacher.canCreate(UserRole.clerkTeacher), isFalse);
-      expect(UserRole.careerTeacher.canCreate(UserRole.publicityTeacher), isFalse);
+      expect(
+        UserRole.careerTeacher.canCreate(UserRole.publicityTeacher),
+        isFalse,
+      );
       expect(UserRole.clerkTeacher.canCreate(UserRole.careerTeacher), isFalse);
-      expect(UserRole.clerkTeacher.canCreate(UserRole.publicityTeacher), isFalse);
-      expect(UserRole.publicityTeacher.canCreate(UserRole.careerTeacher), isFalse);
-      expect(UserRole.publicityTeacher.canCreate(UserRole.clerkTeacher), isFalse);
+      expect(
+        UserRole.clerkTeacher.canCreate(UserRole.publicityTeacher),
+        isFalse,
+      );
+      expect(
+        UserRole.publicityTeacher.canCreate(UserRole.careerTeacher),
+        isFalse,
+      );
+      expect(
+        UserRole.publicityTeacher.canCreate(UserRole.clerkTeacher),
+        isFalse,
+      );
       // 同じ系統・上位の教員も作れない
       expect(UserRole.careerTeacher.canCreate(UserRole.careerTeacher), isFalse);
       expect(UserRole.careerTeacher.canCreate(UserRole.teacher), isFalse);
@@ -172,9 +182,21 @@ void main() {
 
     test('上位・通常の教員は、就職・事務・広報のどれも作れる', () {
       for (final creator in [UserRole.seniorTeacher, UserRole.teacher]) {
-        expect(creator.canCreate(UserRole.careerTeacher), isTrue, reason: creator.label);
-        expect(creator.canCreate(UserRole.clerkTeacher), isTrue, reason: creator.label);
-        expect(creator.canCreate(UserRole.publicityTeacher), isTrue, reason: creator.label);
+        expect(
+          creator.canCreate(UserRole.careerTeacher),
+          isTrue,
+          reason: creator.label,
+        );
+        expect(
+          creator.canCreate(UserRole.clerkTeacher),
+          isTrue,
+          reason: creator.label,
+        );
+        expect(
+          creator.canCreate(UserRole.publicityTeacher),
+          isTrue,
+          reason: creator.label,
+        );
       }
     });
 
@@ -199,10 +221,7 @@ void main() {
         throwsA(isA<UserPermissionDeniedException>()),
       );
       await expectLater(
-        repo.createUser(
-          creatorRole: UserRole.careerTeacher,
-          user: _student(),
-        ),
+        repo.createUser(creatorRole: UserRole.careerTeacher, user: _student()),
         throwsA(isA<UserPermissionDeniedException>()),
       );
 
@@ -260,9 +279,18 @@ void main() {
 
   group('個人情報の入力チェック', () {
     test('ふりがなは必須で、ひらがな／カタカナのみ。保存時はひらがなにそろえる', () {
-      expect(() => validateKana('', 'せい'), throwsA(isA<InvalidUserInputException>()));
-      expect(() => validateKana('山田', 'せい'), throwsA(isA<InvalidUserInputException>()));
-      expect(() => validateKana('yamada', 'せい'), throwsA(isA<InvalidUserInputException>()));
+      expect(
+        () => validateKana('', 'せい'),
+        throwsA(isA<InvalidUserInputException>()),
+      );
+      expect(
+        () => validateKana('山田', 'せい'),
+        throwsA(isA<InvalidUserInputException>()),
+      );
+      expect(
+        () => validateKana('yamada', 'せい'),
+        throwsA(isA<InvalidUserInputException>()),
+      );
       expect(() => validateKana('やまだ', 'せい'), returnsNormally);
       expect(() => validateKana('ヤマダ', 'せい'), returnsNormally);
       expect(normalizeKana('ヤマダ '), 'やまだ');
@@ -271,14 +299,12 @@ void main() {
 
     test('生年月日は実在する過去の日付の8桁だけ', () {
       final today = DateTime(2026, 10, 9);
-      void ok(String v) => expect(
-            () => validateBirthDate(v, today: today),
-            returnsNormally,
-          );
+      void ok(String v) =>
+          expect(() => validateBirthDate(v, today: today), returnsNormally);
       void ng(String v) => expect(
-            () => validateBirthDate(v, today: today),
-            throwsA(isA<InvalidUserInputException>()),
-          );
+        () => validateBirthDate(v, today: today),
+        throwsA(isA<InvalidUserInputException>()),
+      );
 
       ok('20050401');
       ok('20040229'); // うるう年
@@ -340,14 +366,22 @@ void main() {
       Future<void> create(NewUser user) =>
           repo.createUser(creatorRole: UserRole.teacher, user: user);
 
-      expect(() => create(_student(address: '')),
-          throwsA(isA<InvalidUserInputException>()));
-      expect(() => create(_student(lastNameKana: '')),
-          throwsA(isA<InvalidUserInputException>()));
-      expect(() => create(_student(birthDate: '')),
-          throwsA(isA<InvalidUserInputException>()));
-      expect(() => create(_student(phone2: '')),
-          throwsA(isA<InvalidUserInputException>()));
+      expect(
+        () => create(_student(address: '')),
+        throwsA(isA<InvalidUserInputException>()),
+      );
+      expect(
+        () => create(_student(lastNameKana: '')),
+        throwsA(isA<InvalidUserInputException>()),
+      );
+      expect(
+        () => create(_student(birthDate: '')),
+        throwsA(isA<InvalidUserInputException>()),
+      );
+      expect(
+        () => create(_student(phone2: '')),
+        throwsA(isA<InvalidUserInputException>()),
+      );
       expect(await repo.hasUsers(), isFalse);
     });
   });
@@ -403,8 +437,10 @@ void main() {
 
     test('学生はパスワードなし（メールアドレスだけ）で作れ、認証コードでログインできる', () async {
       final repo = InMemoryAuthRepository();
-      final created =
-          await repo.createUser(creatorRole: UserRole.teacher, user: _student());
+      final created = await repo.createUser(
+        creatorRole: UserRole.teacher,
+        user: _student(),
+      );
 
       final user = await _loginWithCode(repo, 'taro@example.com');
       expect(user, created);
@@ -415,8 +451,10 @@ void main() {
 
     test('学生はパスワードを持たないので、どんなパスワードでも本人確認できない', () async {
       final repo = InMemoryAuthRepository();
-      final student =
-          await repo.createUser(creatorRole: UserRole.teacher, user: _student());
+      final student = await repo.createUser(
+        creatorRole: UserRole.teacher,
+        user: _student(),
+      );
 
       for (final password in ['', 'password1']) {
         expect(
@@ -469,8 +507,10 @@ void main() {
         throwsA(isA<InvalidUserInputException>()),
       );
 
-      final teacher =
-          await repo.createUser(creatorRole: UserRole.admin, user: _teacher());
+      final teacher = await repo.createUser(
+        creatorRole: UserRole.admin,
+        user: _teacher(),
+      );
       expect(
         await repo.confirmPassword(userId: teacher.id, password: 'password1'),
         isTrue,
@@ -493,10 +533,10 @@ void main() {
       );
 
       final destinations = await repo.loginDestinations('taro@example.com');
-      expect(
-        destinations.map((d) => d.kind),
-        [EmailKind.login, EmailKind.school1],
-      );
+      expect(destinations.map((d) => d.kind), [
+        EmailKind.login,
+        EmailKind.school1,
+      ]);
 
       final issued = await repo.issueLoginCode(
         email: 'taro@example.com',
@@ -588,8 +628,10 @@ void main() {
         );
         expect(created.role, role);
       }
-      final student =
-          await repo.createUser(creatorRole: UserRole.admin, user: _student());
+      final student = await repo.createUser(
+        creatorRole: UserRole.admin,
+        user: _student(),
+      );
       expect(student.role, UserRole.student);
 
       expect(
@@ -658,10 +700,8 @@ void main() {
       );
       await repo.verifyLoginCode(email: 'taro@example.com', code: issued!.code);
       expect(
-        () => repo.verifyLoginCode(
-          email: 'taro@example.com',
-          code: issued.code,
-        ),
+        () =>
+            repo.verifyLoginCode(email: 'taro@example.com', code: issued.code),
         throwsA(isA<InvalidLoginCodeException>()),
       );
       // 登録のないアドレスには、コードを発行しない（何も送らない）
@@ -700,21 +740,29 @@ void main() {
       Future<void> create(NewUser user) =>
           repo.createUser(creatorRole: UserRole.teacher, user: user);
 
-      NewUser student({String email = 'a@example.com', String lastName = '山田'}) =>
-          NewUser(
-            role: UserRole.student,
-            email: email,
-            lastName: lastName,
-            firstName: '太郎',
-            number: 'S1',
-          );
+      NewUser student({
+        String email = 'a@example.com',
+        String lastName = '山田',
+      }) => NewUser(
+        role: UserRole.student,
+        email: email,
+        lastName: lastName,
+        firstName: '太郎',
+        number: 'S1',
+      );
 
-      expect(() => create(student(email: '')),
-          throwsA(isA<InvalidUserInputException>()));
-      expect(() => create(student(email: 'not-an-email')),
-          throwsA(isA<InvalidUserInputException>()));
-      expect(() => create(student(lastName: '')),
-          throwsA(isA<InvalidUserInputException>()));
+      expect(
+        () => create(student(email: '')),
+        throwsA(isA<InvalidUserInputException>()),
+      );
+      expect(
+        () => create(student(email: 'not-an-email')),
+        throwsA(isA<InvalidUserInputException>()),
+      );
+      expect(
+        () => create(student(lastName: '')),
+        throwsA(isA<InvalidUserInputException>()),
+      );
     });
   });
 
@@ -745,8 +793,11 @@ void main() {
       await expectLater(
         session.sendLoginCode('none@example.com', EmailKind.contact),
         throwsA(
-          isA<InvalidCredentialsException>()
-              .having((e) => e.message, 'message', 'ログインできません'),
+          isA<InvalidCredentialsException>().having(
+            (e) => e.message,
+            'message',
+            'ログインできません',
+          ),
         ),
       );
 
@@ -830,28 +881,34 @@ void main() {
       await tester.tap(find.text('北海道').last);
       await tester.pumpAndSettle();
       await tester.enterText(find.byKey(kNewUserCityKey), '札幌市中央区');
-      await tester.enterText(
-        find.byKey(kNewUserAddressKey),
-        'あいう町1-2-3',
-      );
+      await tester.enterText(find.byKey(kNewUserAddressKey), 'あいう町1-2-3');
       await tester.enterText(find.byKey(kNewUserPhone2Key), '09012345678');
     }
 
     testWidgets('ユーザーがいないときは初期管理者の作成になり、作るとログインされる', (tester) async {
-      await pumpApp(tester, InMemoryAuthRepository());
+      final repo = InMemoryAuthRepository();
+      final session = await pumpApp(tester, repo);
 
       expect(find.text('初期管理者の作成'), findsOneWidget);
 
       await tester.enterText(find.byKey(kLoginDisplayNameKey), '管理者 太郎');
+      await tester.enterText(find.byKey(kLoginAdminBirthDateKey), '19800102');
+      await tester.enterText(find.byKey(kLoginAdminAddressKey), '東京都千代田区1-2-3');
+      await tester.enterText(find.byKey(kLoginAdminPhone2Key), '09012345678');
       await tester.enterText(find.byKey(kLoginEmailKey), 'admin@example.com');
       await tester.enterText(find.byKey(kLoginPasswordKey), 'password1');
       await tester.enterText(find.byKey(kLoginConfirmKey), 'password1');
+      await tester.ensureVisible(find.byKey(kLoginSubmitKey));
       await tester.tap(find.byKey(kLoginSubmitKey));
       await tester.pumpAndSettle();
 
       expect(find.text('時間割'), findsOneWidget);
       expect(find.text('管理者 太郎'), findsWidgets);
       expect(find.textContaining('管理者'), findsWidgets);
+      final profile = await repo.profile(session.currentUser!.id);
+      expect(profile.birthDate, '19800102');
+      expect(profile.address, '東京都千代田区1-2-3');
+      expect(profile.phone2, '09012345678');
     });
 
     testWidgets('初期管理者のパスワード確認が違うと作れない', (tester) async {
@@ -861,6 +918,7 @@ void main() {
       await tester.enterText(find.byKey(kLoginEmailKey), 'admin@example.com');
       await tester.enterText(find.byKey(kLoginPasswordKey), 'password1');
       await tester.enterText(find.byKey(kLoginConfirmKey), 'different1');
+      await tester.ensureVisible(find.byKey(kLoginSubmitKey));
       await tester.tap(find.byKey(kLoginSubmitKey));
       await tester.pumpAndSettle();
 
@@ -992,7 +1050,10 @@ void main() {
       await tester.enterText(find.byKey(kNewUserFirstNameKey), '花子');
       await tester.enterText(find.byKey(kNewUserNumberKey), 'S100');
       await fillPersonal(tester);
-      await tester.enterText(find.byKey(kNewUserEmailKey), 'hanako@example.com');
+      await tester.enterText(
+        find.byKey(kNewUserEmailKey),
+        'hanako@example.com',
+      );
       await tester.ensureVisible(find.byKey(kNewUserSubmitKey));
       await tester.tap(find.byKey(kNewUserSubmitKey));
       await tester.pumpAndSettle();
@@ -1095,7 +1156,10 @@ void main() {
       await tester.enterText(find.byKey(kNewUserLastNameKey), '鈴木');
       await tester.enterText(find.byKey(kNewUserFirstNameKey), '花子');
       await tester.enterText(find.byKey(kNewUserNumberKey), 'S100');
-      await tester.enterText(find.byKey(kNewUserEmailKey), 'hanako@example.com');
+      await tester.enterText(
+        find.byKey(kNewUserEmailKey),
+        'hanako@example.com',
+      );
       await tester.ensureVisible(find.byKey(kNewUserSubmitKey));
       await tester.tap(find.byKey(kNewUserSubmitKey));
       await tester.pumpAndSettle();
