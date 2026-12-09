@@ -249,22 +249,21 @@ class _WebArMrSession implements ArMrSession {
 
     // 優先的に右コントローラーの targetRaySpace を Hit-Test 元にし、無ければ viewer を使う
     JSObject? preferredInput;
-    final inputsAny = session.getProperty('inputSources'.toJS);
-    if (inputsAny != null && inputsAny.isA<JSArray>()) {
-      final list = (inputsAny as JSArray).toDart;
-      for (final raw in list) {
-        if (raw == null || !raw.isA<JSObject>()) continue;
-        final src = raw as JSObject;
-        final mode = src.getProperty('targetRayMode'.toJS);
-        if (mode == null || !mode.isA<JSString>() || (mode as JSString).toDart != 'tracked-pointer') {
-          continue;
-        }
-        preferredInput ??= src;
-        final hand = src.getProperty('handedness'.toJS);
-        if (hand != null && hand.isA<JSString>() && (hand as JSString).toDart == 'right') {
-          preferredInput = src;
-          break;
-        }
+    final inputs = _readJsObjects(session.getProperty('inputSources'.toJS));
+    for (final src in inputs) {
+      final mode = src.getProperty('targetRayMode'.toJS);
+      if (mode == null ||
+          !mode.isA<JSString>() ||
+          (mode as JSString).toDart != 'tracked-pointer') {
+        continue;
+      }
+      preferredInput ??= src;
+      final hand = src.getProperty('handedness'.toJS);
+      if (hand != null &&
+          hand.isA<JSString>() &&
+          (hand as JSString).toDart == 'right') {
+        preferredInput = src;
+        break;
       }
     }
 
@@ -355,8 +354,11 @@ class _WebArMrSession implements ArMrSession {
         if (h == 'left') return 0;
         if (h == 'right') return 1;
       }
+      for (final entry in _sourceByHand.entries) {
+        if (entry.value == src) return entry.key;
+      }
     }
-    return 1;
+    return _sourceByHand.isNotEmpty ? _sourceByHand.keys.first : 1;
   }
 
   Future<void> _createAnchorFromLastHit() async {
@@ -444,28 +446,23 @@ class _WebArMrSession implements ArMrSession {
     if (engine.stage == ArMrStage.placing) {
       final hitSource = _hitTestSource;
       if (hitSource != null) {
-        final resultsAny = frame.callMethod<JSAny?>(
-          'getHitTestResults'.toJS,
-          hitSource,
+        final results = _readJsObjects(
+          frame.callMethod<JSAny?>('getHitTestResults'.toJS, hitSource),
         );
-        if (resultsAny != null && resultsAny.isA<JSArray>()) {
-          final results = (resultsAny as JSArray).toDart;
-          if (results.isNotEmpty && results.first.isA<JSObject>()) {
-            final firstHit = results.first as JSObject;
-            final poseAny = firstHit.callMethod<JSAny?>(
-              'getPose'.toJS,
-              refSpace,
-            );
-            if (poseAny != null &&
-                !poseAny.isUndefinedOrNull &&
-                poseAny.isA<JSObject>()) {
-              final hitT =
-                  (poseAny as JSObject).getProperty('transform'.toJS)
-                      as JSObject;
-              hitMatrix = _copyMat4(hitT.getProperty('matrix'.toJS));
-              if (hitMatrix != null) {
-                _lastHitResult = firstHit;
-              }
+        if (results.isNotEmpty) {
+          final firstHit = results.first;
+          final poseAny = firstHit.callMethod<JSAny?>(
+            'getPose'.toJS,
+            refSpace,
+          );
+          if (poseAny != null &&
+              !poseAny.isUndefinedOrNull &&
+              poseAny.isA<JSObject>()) {
+            final hitT =
+                (poseAny as JSObject).getProperty('transform'.toJS) as JSObject;
+            hitMatrix = _copyMat4(hitT.getProperty('matrix'.toJS));
+            if (hitMatrix != null) {
+              _lastHitResult = firstHit;
             }
           }
         }
@@ -506,13 +503,8 @@ class _WebArMrSession implements ArMrSession {
     renderer.syncHudTexture(engine, frameOut.hoveredAction);
     renderer.beginFrame(layer.getProperty('framebuffer'.toJS));
 
-    final viewsAny = viewerPose.getProperty('views'.toJS);
-    if (viewsAny == null || !viewsAny.isA<JSArray>()) return;
-    final views = (viewsAny as JSArray).toDart;
-
-    for (final rawView in views) {
-      if (rawView == null || !rawView.isA<JSObject>()) continue;
-      final view = rawView as JSObject;
+    final views = _readJsObjects(viewerPose.getProperty('views'.toJS));
+    for (final view in views) {
       final vpAny = layer.callMethod<JSAny?>('getViewport'.toJS, view);
       if (vpAny == null || vpAny.isUndefinedOrNull || !vpAny.isA<JSObject>()) {
         continue;
@@ -551,16 +543,15 @@ class _WebArMrSession implements ArMrSession {
   ) {
     _sourceByHand.clear();
     final out = <ArMrControllerPose>[];
-    final inputsAny = session.getProperty('inputSources'.toJS);
-    if (inputsAny == null || !inputsAny.isA<JSArray>()) return out;
-    final list = (inputsAny as JSArray).toDart;
+    // XRInputSourceArray は JS Array ではない（Array.isArray == false）ため length + インデックスで走査する
+    final list = _readJsObjects(session.getProperty('inputSources'.toJS));
 
     var fallbackIdx = 2;
-    for (final raw in list) {
-      if (raw == null || !raw.isA<JSObject>()) continue;
-      final src = raw as JSObject;
+    for (final src in list) {
       final mode = src.getProperty('targetRayMode'.toJS);
-      if (mode == null || !mode.isA<JSString>() || (mode as JSString).toDart != 'tracked-pointer') {
+      if (mode == null ||
+          !mode.isA<JSString>() ||
+          (mode as JSString).toDart != 'tracked-pointer') {
         continue;
       }
 
@@ -621,15 +612,11 @@ class _WebArMrSession implements ArMrSession {
       var thumbY = 0.0;
       final gpAny = src.getProperty('gamepad'.toJS);
       if (gpAny != null && !gpAny.isUndefinedOrNull && gpAny.isA<JSObject>()) {
-        final axesAny = (gpAny as JSObject).getProperty('axes'.toJS);
-        if (axesAny != null && axesAny.isA<JSArray>()) {
-          final axes = (axesAny as JSArray).toDart;
-          final rawAxis = axes.length >= 4
-              ? axes[3]
-              : (axes.length >= 2 ? axes[1] : null);
-          if (rawAxis != null && rawAxis.isA<JSNumber>()) {
-            thumbY = (rawAxis as JSNumber).toDartDouble;
-          }
+        final axes = _readJsNumbers((gpAny as JSObject).getProperty('axes'.toJS));
+        if (axes.length >= 4) {
+          thumbY = axes[3];
+        } else if (axes.length >= 2) {
+          thumbY = axes[1];
         }
       }
 
@@ -659,11 +646,11 @@ class _WebArMrSession implements ArMrSession {
       if (gpAny == null || gpAny.isUndefinedOrNull || !gpAny.isA<JSObject>()) {
         return;
       }
-      final actsAny = (gpAny as JSObject).getProperty('hapticActuators'.toJS);
-      if (actsAny == null || !actsAny.isA<JSArray>()) return;
-      final acts = (actsAny as JSArray).toDart;
-      if (acts.isEmpty || !acts.first.isA<JSObject>()) return;
-      (acts.first as JSObject).callMethod<JSAny?>(
+      final acts = _readJsObjects(
+        (gpAny as JSObject).getProperty('hapticActuators'.toJS),
+      );
+      if (acts.isEmpty) return;
+      acts.first.callMethod<JSAny?>(
         'pulse'.toJS,
         pulse.intensity.clamp(0.0, 1.0).toJS,
         pulse.durationMs.toJS,
@@ -671,6 +658,45 @@ class _WebArMrSession implements ArMrSession {
     } catch (_) {
       // ハプティクス非対応入力ソース（ハンドトラッキング等）は無視
     }
+  }
+
+  /// JS の Array だけでなく XRInputSourceArray 等の array-like オブジェクトを安全に走査する。
+  static List<JSObject> _readJsObjects(JSAny? raw) {
+    if (raw == null || raw.isUndefinedOrNull || !raw.isA<JSObject>()) {
+      return const [];
+    }
+    final obj = raw as JSObject;
+    final lenAny = obj.getProperty('length'.toJS);
+    if (lenAny == null || !lenAny.isA<JSNumber>()) return const [];
+    final len = (lenAny as JSNumber).toDartInt;
+    if (len <= 0) return const [];
+    final out = <JSObject>[];
+    for (var i = 0; i < len; i++) {
+      final item = obj.getProperty(i.toJS);
+      if (item != null && !item.isUndefinedOrNull && item.isA<JSObject>()) {
+        out.add(item as JSObject);
+      }
+    }
+    return out;
+  }
+
+  static List<double> _readJsNumbers(JSAny? raw) {
+    if (raw == null || raw.isUndefinedOrNull || !raw.isA<JSObject>()) {
+      return const [];
+    }
+    final obj = raw as JSObject;
+    final lenAny = obj.getProperty('length'.toJS);
+    if (lenAny == null || !lenAny.isA<JSNumber>()) return const [];
+    final len = (lenAny as JSNumber).toDartInt;
+    if (len <= 0) return const [];
+    final out = <double>[];
+    for (var i = 0; i < len; i++) {
+      final item = obj.getProperty(i.toJS);
+      if (item != null && item.isA<JSNumber>()) {
+        out.add((item as JSNumber).toDartDouble);
+      }
+    }
+    return out;
   }
 
   static Float32List? _copyMat4(JSAny? raw) {

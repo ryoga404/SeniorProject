@@ -522,25 +522,25 @@ class ArMrRendererWeb {
   }
 
   void _drawLaserRay(ArMrControllerPose c, ArMrControllerHover? hover) {
-    final len = hover?.rayLength ?? 1.4;
+    final len = hover?.rayLength ?? 1.5;
     final hasHit = hover?.hoveredAction != null || hover?.hoveredSpotIndex != null;
-    final r = hasHit ? 0.0 : 0.65;
-    final g = hasHit ? 0.95 : 0.90;
-    final b = 1.0;
+    final r = hasHit ? 0.0 : 0.45;
+    final g = hasHit ? 1.0 : 0.92;
+    final b = hasHit ? 0.65 : 1.0;
 
     final mid = c.rayOrigin + c.rayDir * (len * 0.5);
-    final rayMat = _orientAlongZ(mid, c.rayDir, 0.003, 0.003, len);
-    _drawMesh(_boxMesh!, rayMat, r, g, b, hasHit ? 0.85 : 0.45);
+    final rayMat = _orientAlongZ(mid, c.rayDir, 0.005, 0.005, len);
+    _drawMesh(_boxMesh!, rayMat, r, g, b, hasHit ? 0.95 : 0.72);
 
     final hitPt = hover?.hitPointWorld;
     if (hitPt != null) {
       _drawMesh(
         _sphereMesh!,
-        _trs(hitPt.x, hitPt.y, hitPt.z, 0.011, 0.011, 0.011),
+        _trs(hitPt.x, hitPt.y, hitPt.z, 0.015, 0.015, 0.015),
         r,
         g,
         b,
-        0.95,
+        0.98,
       );
     }
   }
