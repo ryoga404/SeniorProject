@@ -31,6 +31,9 @@ class _WebArXrSession implements ArXrSession {
   bool _locked = false;
 
   @override
+  bool get hasNativeXrApi => _getXrObject() != null;
+
+  @override
   bool get isRunning => _running;
 
   JSObject? _getXrObject() {

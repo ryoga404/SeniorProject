@@ -79,27 +79,26 @@ class _AuxKeyframe {
   });
 
   final List<ArBinaryDescriptor> descriptors;
-
-  /// 基準キーフレーム R0 → この補助キーフレームへのホモグラフィ。
   final ArHomography refToAux;
 }
 
-/// 4 段階ビジュアル慣性（VIO）平面ホモグラフィトラッカー。
+/// 高速・高安定 4 段階 VIO 平面トラッカー（iPhone Safari JS 最適化版）。
 ///
-/// 1. 4 象限 Shi-Tomasi 事前スキャン＋基準キーフレーム R0 登録
-/// 2. IMU 事前予測付き 3 階層ピラミッド KLT＋Forward-Backward 誤差チェック
-/// 3. 局所ヤコビアンによるアフィン変形 R0 直接照合（ゼロドリフト核）
-/// 4. rBRIEF 記述子＋RANSAC による自動再検出
+/// 1. コントラスト適応型 Shi-Tomasi 事前スキャン＋基準キーフレーム R0 登録
+/// 2. IMU 事前予測付き 2 階層ピラミッド 5×5 インライン KLT＋FB 誤差チェック
+/// 3. 局所アフィン変形 R0 直接照合＋4-DOF 相似変換ベース（条件付き 8-DOF）でゼロドリフト＆暴走防止
+/// 4. L1 ピラミッド rBRIEF 記述子＋RANSAC による低負荷自動再検出
 class ArSurfaceTracker {
-  static const int _patchHalf = 3; // 7×7 パッチ
+  static const int _patchHalf = 2; // 5×5 パッチ
   static const int _patchSide = _patchHalf * 2 + 1;
-  static const int _patchPixels = _patchSide * _patchSide; // 49
+  static const int _patchPixels = _patchSide * _patchSide; // 25
+  static const int _maxLostToleranceFrames = 6; // タップ振動・瞬間ブレ耐性（約 200ms）
 
   ArTrackingState state = ArTrackingState.scanning;
   double calibratedFocalScale = 0.80;
 
   ArImagePyramid? _refPyramid;
-  Size _refSize = const Size(160, 214);
+  Size _refSize = const Size(108, 144);
   final List<_RefPatch> _refPatches = [];
   List<ArBinaryDescriptor> _refDescriptors = const [];
   final List<_AuxKeyframe> _auxKeyframes = [];
@@ -109,11 +108,17 @@ class ArSurfaceTracker {
   ArHomography _currentH = ArHomography.identity();
   final ArCornerStabilizer _stabilizer = ArCornerStabilizer();
 
-  // スキャン中の状態
+  // 作業用再利用バッファ（GC 負荷削減）
+  final Float64List _srcBuf = Float64List(_patchPixels);
+  final Float64List _dstBuf = Float64List(_patchPixels);
+  final Float64List _gxBuf = Float64List(_patchPixels);
+  final Float64List _gyBuf = Float64List(_patchPixels);
+
   int _scanFrames = 0;
   int _stableGoodFrames = 0;
   final List<double> _focalSamples = [];
   int _lostFrames = 0;
+  int _lastRelocMs = 0;
 
   bool get hasReference => _refPyramid != null;
   Size get referenceSize => _refSize;
@@ -134,9 +139,10 @@ class ArSurfaceTracker {
     _stableGoodFrames = 0;
     _focalSamples.clear();
     _lostFrames = 0;
+    _lastRelocMs = 0;
   }
 
-  /// Stage 1: 4 象限バランス＆鮮明度を満たす基準キーフレーム R0 を構築する。
+  /// Stage 1: 実機の机でも高速にロックできる適応型事前スキャン。
   ArScanStatus processScanFrame(ArFrameSample frame) {
     _scanFrames++;
     final sampleSize = Size(frame.width.toDouble(), frame.height.toDouble());
@@ -148,7 +154,6 @@ class ArSurfaceTracker {
         Offset(kp.x / frame.width, kp.y / frame.height),
     ];
 
-    // センサー併用時はスキャン中のわずかな回転から実画角を自動校正する
     if (_prevPyramid != null &&
         _prevPose != null &&
         frame.pose != null &&
@@ -164,12 +169,12 @@ class ArSurfaceTracker {
     }
 
     final coveredQuadrants = detected.quadrantCounts
-        .where((c) => c >= 5)
+        .where((c) => c >= 3)
         .length;
     final goodFrame =
-        detected.keypoints.length >= 24 &&
-        coveredQuadrants >= 3 &&
-        detected.sharpness >= 36.0;
+        detected.keypoints.length >= 14 &&
+        coveredQuadrants >= 2 &&
+        detected.sharpness >= 12.0;
 
     if (goodFrame) {
       _stableGoodFrames++;
@@ -180,13 +185,13 @@ class ArSurfaceTracker {
     _prevPyramid = pyr;
     _prevPose = frame.pose;
 
-    final countFactor = (detected.keypoints.length / 28.0).clamp(0.0, 1.0);
-    final quadFactor = (coveredQuadrants / 4.0).clamp(0.0, 1.0);
-    final stableFactor = (_stableGoodFrames / 3.0).clamp(0.0, 1.0);
+    final countFactor = (detected.keypoints.length / 18.0).clamp(0.0, 1.0);
+    final quadFactor = (coveredQuadrants / 3.0).clamp(0.0, 1.0);
+    final stableFactor = (_stableGoodFrames / 2.0).clamp(0.0, 1.0);
     final progress =
-        countFactor * 0.35 + quadFactor * 0.35 + stableFactor * 0.30;
+        countFactor * 0.35 + quadFactor * 0.30 + stableFactor * 0.35;
 
-    final isComplete = _stableGoodFrames >= 3;
+    final isComplete = _stableGoodFrames >= 2;
     if (isComplete) {
       _lockReferenceKeyframe(pyr, detected.keypoints, sampleSize, frame.pose);
     }
@@ -196,7 +201,7 @@ class ArSurfaceTracker {
       featureCount: detected.keypoints.length,
       quadrantCounts: detected.quadrantCounts,
       previewFeatureNorms: previewNorms,
-      needsTextureHint: _scanFrames >= 10 && detected.keypoints.length < 18,
+      needsTextureHint: _scanFrames >= 10 && detected.keypoints.length < 12,
       isComplete: isComplete,
     );
   }
@@ -212,7 +217,7 @@ class ArSurfaceTracker {
     _refPatches
       ..clear()
       ..addAll(_extractRefPatches(pyr.levels[0], keypoints));
-    _refDescriptors = extractDescriptors(pyr.levels[0], keypoints);
+    _refDescriptors = extractDescriptors(pyr, keypoints);
     _auxKeyframes.clear();
     _prevPyramid = pyr;
     _prevPose = pose;
@@ -222,10 +227,11 @@ class ArSurfaceTracker {
     state = ArTrackingState.locked;
   }
 
-  /// Stage 2 + 3 + 4: 毎フレームのホモグラフィ追跡およびロスト時の自動再検出。
+  /// Stage 2 + 3 + 4: 毎フレームの軽量平面追跡およびロスト時の自動再検出。
   ArTrackUpdate processTrackFrame(
     ArFrameSample frame, {
     double dtSeconds = 1.0 / 30.0,
+    int? nowMs,
   }) {
     final sampleSize = Size(frame.width.toDouble(), frame.height.toDouble());
     if (_refPyramid == null ||
@@ -241,9 +247,23 @@ class ArSurfaceTracker {
     }
 
     final currPyr = ArImagePyramid.build(frame.luma, frame.width, frame.height);
+    final currentMs = nowMs ?? DateTime.now().millisecondsSinceEpoch;
 
-    // Stage 4: ロスト時は rBRIEF + RANSAC で基準キーフレームから直接再検出
+    // Stage 4: ロスト時は 120ms 間隔で L1 rBRIEF 再検出を実行（UI スパイク防止）
     if (state == ArTrackingState.lost) {
+      if (_lastRelocMs > 0 && (currentMs - _lastRelocMs) < 120) {
+        _prevPyramid = currPyr;
+        _prevPose = frame.pose;
+        return ArTrackUpdate(
+          state: ArTrackingState.lost,
+          homography: null,
+          inlierCount: 0,
+          calibratedFocalScale: calibratedFocalScale,
+          sampleSize: sampleSize,
+        );
+      }
+      _lastRelocMs = currentMs;
+
       final recovered = _tryRelocalize(currPyr, sampleSize);
       if (recovered != null) {
         final refined = _refineAgainstReference(
@@ -252,13 +272,14 @@ class ArSurfaceTracker {
           sampleSize: sampleSize,
         );
         final finalH = refined?.homography ?? recovered;
-        final inliers = refined?.inliers.length ?? 10;
+        final inliers = refined?.inliers.length ?? 6;
         _stabilizer.reset();
         _currentH = finalH;
         final displayH = _stabilizer.filter(finalH, sampleSize, dtSeconds);
         _prevPyramid = currPyr;
         _prevPose = frame.pose;
         _lostFrames = 0;
+        _lastRelocMs = 0;
         state = ArTrackingState.locked;
         return ArTrackUpdate(
           state: ArTrackingState.locked,
@@ -279,7 +300,7 @@ class ArSurfaceTracker {
       );
     }
 
-    // Stage 2: IMU 事前予測付き 3 階層ピラミッド KLT + FB 誤差チェック
+    // Stage 2: IMU 事前予測付き 2 階層 5×5 KLT（Similarity RANSAC で暴走防止）
     final hRot = (frame.pose != null && _prevPose != null)
         ? rotationHomographyFromPoses(
             fromPose: _prevPose!,
@@ -290,6 +311,7 @@ class ArSurfaceTracker {
         : ArHomography.identity();
 
     var hPred = hRot.multiply(_currentH);
+    ArHomography? kltComposed;
     if (_prevPyramid != null) {
       final incH = _trackIncrementalKlt(
         prevPyr: _prevPyramid!,
@@ -303,34 +325,22 @@ class ArSurfaceTracker {
         final composed = incH.multiply(_currentH);
         if (composed.isPhysicallyValid(sampleSize)) {
           hPred = composed;
+          kltComposed = composed;
         }
       }
     }
 
-    // Stage 3: 基準キーフレーム R0 へ局所アフィン変形で直接照合（ゼロドリフト核）
-    var refined = _refineAgainstReference(
+    // Stage 3: 基準キーフレーム R0 へ局所アフィン変形で直接照合（ゼロドリフト）
+    final refined = _refineAgainstReference(
       hPred: hPred,
       currLevel: currPyr.levels[0],
       sampleSize: sampleSize,
     );
 
-    // 急激な移動で hPred が外れた場合は rBRIEF でその場リカバリを試行
-    if (refined == null) {
-      final recovered = _tryRelocalize(currPyr, sampleSize);
-      if (recovered != null) {
-        refined = _refineAgainstReference(
-          hPred: recovered,
-          currLevel: currPyr.levels[0],
-          sampleSize: sampleSize,
-        );
-      }
-    }
-
     _prevPyramid = currPyr;
     _prevPose = frame.pose;
 
     if (refined != null) {
-      // 内部状態 _currentH には遅延ゼロの厳密解を保持し、表示出力のみ 1-Euro で平滑化する
       _currentH = refined.homography;
       final displayH = _stabilizer.filter(
         refined.homography,
@@ -354,9 +364,12 @@ class ArSurfaceTracker {
       );
     }
 
+    // タップ振動などの瞬間ブレ（最大 6 フレーム ≈ 200ms）は KLT 結果か直前ロックで粘り、
+    // 超過したら確実に lost へ遷移（視点追従モードには落とさない）
     _lostFrames++;
-    if (_lostFrames >= 2) {
+    if (_lostFrames >= _maxLostToleranceFrames) {
       state = ArTrackingState.lost;
+      _lastRelocMs = 0;
       _stabilizer.reset();
       return ArTrackUpdate(
         state: ArTrackingState.lost,
@@ -367,10 +380,12 @@ class ArSurfaceTracker {
       );
     }
 
-    // 1 フレームの瞬間ブレだけ直前のロックを維持（2 フレーム連続で即 lost）
+    if (kltComposed != null) {
+      _currentH = kltComposed;
+    }
     return ArTrackUpdate(
       state: ArTrackingState.locked,
-      homography: _currentH,
+      homography: _stabilizer.filter(_currentH, sampleSize, dtSeconds),
       inlierCount: 0,
       calibratedFocalScale: calibratedFocalScale,
       sampleSize: sampleSize,
@@ -387,7 +402,7 @@ class ArSurfaceTracker {
   }) {
     final prevPts = <Offset>[];
     final currPts = <Offset>[];
-    const margin = 8.0;
+    const margin = 6.0;
     final w = sampleSize.width;
     final h = sampleSize.height;
 
@@ -405,27 +420,25 @@ class ArSurfaceTracker {
       final fwd = _kltPyramidTrack(prevPyr, currPyr, ptPrev, guess);
       if (fwd == null) continue;
 
-      // Forward-Backward チェックで遮蔽・誤追従を除外
       final bwd = _kltPyramidTrack(currPyr, prevPyr, fwd, ptPrev);
-      if (bwd == null || (bwd - ptPrev).distance > 0.85) continue;
+      if (bwd == null || (bwd - ptPrev).distance > 1.8) continue;
 
       prevPts.add(ptPrev);
       currPts.add(fwd);
     }
 
-    if (prevPts.length < 8) return null;
+    if (prevPts.length < 6) return null;
 
-    final est = estimateHomographyRansac(
+    final est = estimateSimilarityRansac(
       src: prevPts,
       dst: currPts,
       frameSize: sampleSize,
-      thresholdPx: 1.8,
-      maxIterations: 90,
-      minInliers: 8,
+      thresholdPx: 2.2,
+      maxIterations: 60,
+      minInliers: 6,
     );
     if (est == null) return null;
 
-    // IMU 整合性ガード：端末が静止中なのに盤面中心が不自然に大きく跳んだら棄却
     if (prevPose != null && currPose != null) {
       final dot = prevPose.forward.dot(currPose.forward).clamp(-1.0, 1.0);
       final imuAngle = math.acos(dot);
@@ -433,7 +446,7 @@ class ArSurfaceTracker {
       final shifted = est.homography.project(center);
       if (imuAngle < 0.008 &&
           shifted != null &&
-          (shifted - center).distance > 22.0) {
+          (shifted - center).distance > 20.0) {
         return null;
       }
     }
@@ -441,67 +454,84 @@ class ArSurfaceTracker {
     return est.homography;
   }
 
+  /// インライン 2 階層 5×5 KLT（オブジェクト生成ゼロで iOS Safari JS を高速化）。
   Offset? _kltPyramidTrack(
     ArImagePyramid srcPyr,
     ArImagePyramid dstPyr,
     Offset srcPt,
     Offset initDstPt,
   ) {
-    var gx = initDstPt.dx / 4.0;
-    var gy = initDstPt.dy / 4.0;
+    var gx = initDstPt.dx * 0.5;
+    var gy = initDstPt.dy * 0.5;
 
-    for (var lvl = 2; lvl >= 0; lvl--) {
-      final scale = 1 << lvl;
-      final sx = srcPt.dx / scale;
-      final sy = srcPt.dy / scale;
+    for (var lvl = 1; lvl >= 0; lvl--) {
+      final sx = lvl == 1 ? srcPt.dx * 0.5 : srcPt.dx;
+      final sy = lvl == 1 ? srcPt.dy * 0.5 : srcPt.dy;
       final srcLv = srcPyr.levels[lvl];
       final dstLv = dstPyr.levels[lvl];
+      final sw = srcLv.width;
+      final sh = srcLv.height;
+      final dw = dstLv.width;
+      final dh = dstLv.height;
 
       if (sx < _patchHalf + 1 ||
-          sx >= srcLv.width - _patchHalf - 1 ||
+          sx >= sw - _patchHalf - 1 ||
           sy < _patchHalf + 1 ||
-          sy >= srcLv.height - _patchHalf - 1) {
+          sy >= sh - _patchHalf - 1) {
         return null;
       }
 
-      // ソースパッチの平均除去（明度変化耐性）
-      final srcPatch = Float64List(_patchPixels);
       var srcMean = 0.0;
       var k = 0;
       for (var dy = -_patchHalf; dy <= _patchHalf; dy++) {
         for (var dx = -_patchHalf; dx <= _patchHalf; dx++) {
           final v = srcLv.sampleBilinear(sx + dx, sy + dy);
-          srcPatch[k++] = v;
+          _srcBuf[k++] = v;
           srcMean += v;
         }
       }
       srcMean /= _patchPixels;
       for (var i = 0; i < _patchPixels; i++) {
-        srcPatch[i] -= srcMean;
+        _srcBuf[i] -= srcMean;
       }
 
-      for (var iter = 0; iter < 5; iter++) {
+      final dstLuma = dstLv.luma;
+      for (var iter = 0; iter < 4; iter++) {
         if (gx < _patchHalf + 1 ||
-            gx >= dstLv.width - _patchHalf - 1 ||
+            gx >= dw - _patchHalf - 1 ||
             gy < _patchHalf + 1 ||
-            gy >= dstLv.height - _patchHalf - 1) {
+            gy >= dh - _patchHalf - 1) {
           return null;
         }
 
-        final dstPatch = Float64List(_patchPixels);
-        final gxs = Float64List(_patchPixels);
-        final gys = Float64List(_patchPixels);
         var dstMean = 0.0;
         var idx = 0;
         for (var dy = -_patchHalf; dy <= _patchHalf; dy++) {
+          final py = gy + dy;
+          final y0 = py.toInt();
+          final fy = py - y0;
+          final row0 = y0 * dw;
+          final row1 = row0 + dw;
           for (var dx = -_patchHalf; dx <= _patchHalf; dx++) {
             final px = gx + dx;
-            final py = gy + dy;
-            final v = dstLv.sampleBilinear(px, py);
-            final g = dstLv.gradientAt(px, py);
-            dstPatch[idx] = v;
-            gxs[idx] = g.gx;
-            gys[idx] = g.gy;
+            final x0 = px.toInt();
+            final fx = px - x0;
+
+            final i00 = dstLuma[row0 + x0];
+            final i10 = dstLuma[row0 + x0 + 1];
+            final i01 = dstLuma[row1 + x0];
+            final i11 = dstLuma[row1 + x0 + 1];
+
+            final top = i00 + (i10 - i00) * fx;
+            final bot = i01 + (i11 - i01) * fx;
+            final v = top + (bot - top) * fy;
+            // 双線形補間の解析勾配（余分な周辺サンプリング不要！）
+            final gradX = (i10 - i00) * (1.0 - fy) + (i11 - i01) * fy;
+            final gradY = (i01 - i00) * (1.0 - fx) + (i11 - i10) * fx;
+
+            _dstBuf[idx] = v;
+            _gxBuf[idx] = gradX;
+            _gyBuf[idx] = gradY;
             dstMean += v;
             idx++;
           }
@@ -514,9 +544,9 @@ class ArSurfaceTracker {
         var bx = 0.0;
         var by = 0.0;
         for (var i = 0; i < _patchPixels; i++) {
-          final err = srcPatch[i] - (dstPatch[i] - dstMean);
-          final ix = gxs[i];
-          final iy = gys[i];
+          final err = _srcBuf[i] - (_dstBuf[i] - dstMean);
+          final ix = _gxBuf[i];
+          final iy = _gyBuf[i];
           gxx += ix * ix;
           gxy += ix * iy;
           gyy += iy * iy;
@@ -533,7 +563,7 @@ class ArSurfaceTracker {
         if (du * du + dv * dv < 1e-4) break;
       }
 
-      if (lvl > 0) {
+      if (lvl == 1) {
         gx *= 2.0;
         gy *= 2.0;
       }
@@ -548,8 +578,7 @@ class ArSurfaceTracker {
     return Offset(gx, gy);
   }
 
-  /// Stage 3: 基準キーフレーム R0 の各特徴点パッチを H_pred の局所ヤコビアンで
-  /// アフィン変形してライブ映像と直接照合し、絶対ホモグラフィ R0 → live を算出する。
+  /// Stage 3: 基準キーフレーム R0 への 5×5 アフィン変形直接照合＋Similarity ベース推定。
   ({ArHomography homography, List<int> inliers})? _refineAgainstReference({
     required ArHomography hPred,
     required ArImageLevel currLevel,
@@ -557,9 +586,10 @@ class ArSurfaceTracker {
   }) {
     final srcPts = <Offset>[];
     final dstPts = <Offset>[];
-    final w = currLevel.width.toDouble();
-    final h = currLevel.height.toDouble();
-    const border = 7.0;
+    final w = currLevel.width;
+    final h = currLevel.height;
+    final luma = currLevel.luma;
+    const border = 5.0;
 
     for (final rp in _refPatches) {
       final refPt = Offset(rp.keypoint.x, rp.keypoint.y);
@@ -581,12 +611,9 @@ class ArSurfaceTracker {
 
       var cx = pred.dx;
       var cy = pred.dy;
-      final liveVals = Float64List(_patchPixels);
-      final gxs = Float64List(_patchPixels);
-      final gys = Float64List(_patchPixels);
-
       var outOfBounds = false;
-      for (var iter = 0; iter < 5; iter++) {
+
+      for (var iter = 0; iter < 4; iter++) {
         var liveMean = 0.0;
         var k = 0;
         for (var dy = -_patchHalf; dy <= _patchHalf; dy++) {
@@ -597,12 +624,24 @@ class ArSurfaceTracker {
               outOfBounds = true;
               break;
             }
-            final v = currLevel.sampleBilinear(lx, ly);
-            final g = currLevel.gradientAt(lx, ly);
-            liveVals[k] = v;
-            gxs[k] = g.gx;
-            gys[k] = g.gy;
-            liveMean += v;
+            final x0 = lx.toInt();
+            final y0 = ly.toInt();
+            final fx = lx - x0;
+            final fy = ly - y0;
+            final r0 = y0 * w + x0;
+            final r1 = r0 + w;
+
+            final i00 = luma[r0];
+            final i10 = luma[r0 + 1];
+            final i01 = luma[r1];
+            final i11 = luma[r1 + 1];
+
+            final top = i00 + (i10 - i00) * fx;
+            final bot = i01 + (i11 - i01) * fx;
+            _dstBuf[k] = top + (bot - top) * fy;
+            _gxBuf[k] = (i10 - i00) * (1.0 - fy) + (i11 - i01) * fy;
+            _gyBuf[k] = (i01 - i00) * (1.0 - fx) + (i11 - i10) * fx;
+            liveMean += _dstBuf[k];
             k++;
           }
           if (outOfBounds) break;
@@ -616,9 +655,9 @@ class ArSurfaceTracker {
         var bx = 0.0;
         var by = 0.0;
         for (var i = 0; i < _patchPixels; i++) {
-          final err = rp.zeroMean[i] - (liveVals[i] - liveMean);
-          final ix = gxs[i];
-          final iy = gys[i];
+          final err = rp.zeroMean[i] - (_dstBuf[i] - liveMean);
+          final ix = _gxBuf[i];
+          final iy = _gyBuf[i];
           gxx += ix * ix;
           gxy += ix * iy;
           gyy += iy * iy;
@@ -635,10 +674,8 @@ class ArSurfaceTracker {
       }
 
       if (outOfBounds) continue;
-      final shift = Offset(cx - pred.dx, cy - pred.dy).distance;
-      if (shift > 7.5) continue;
+      if (Offset(cx - pred.dx, cy - pred.dy).distance > 7.5) continue;
 
-      // 最終位置での ZNCC 品質検証
       var liveMean = 0.0;
       var k = 0;
       for (var dy = -_patchHalf; dy <= _patchHalf; dy++) {
@@ -650,7 +687,7 @@ class ArSurfaceTracker {
             break;
           }
           final v = currLevel.sampleBilinear(lx, ly);
-          liveVals[k++] = v;
+          _dstBuf[k++] = v;
           liveMean += v;
         }
         if (outOfBounds) break;
@@ -661,43 +698,41 @@ class ArSurfaceTracker {
       var dot = 0.0;
       var liveNormSq = 0.0;
       for (var i = 0; i < _patchPixels; i++) {
-        final lv = liveVals[i] - liveMean;
+        final lv = _dstBuf[i] - liveMean;
         dot += rp.zeroMean[i] * lv;
         liveNormSq += lv * lv;
       }
       if (liveNormSq < 1e-3) continue;
       final zncc = dot / (rp.norm * math.sqrt(liveNormSq));
-      if (zncc < 0.70) continue;
+      if (zncc < 0.58) continue;
 
       srcPts.add(refPt);
       dstPts.add(Offset(cx, cy));
     }
 
-    if (srcPts.length < 10) return null;
+    if (srcPts.length < 6) return null;
 
-    return estimateHomographyRansac(
+    return estimateRobustPlanarTransform(
       src: srcPts,
       dst: dstPts,
       frameSize: sampleSize,
-      thresholdPx: 1.6,
-      maxIterations: 120,
-      minInliers: 10,
+      thresholdPx: 2.0,
+      minInliers: 6,
     );
   }
 
-  /// Stage 4: rBRIEF 記述子照合＋RANSAC により R0（または補助キーフレーム）から H を復元する。
+  /// Stage 4: L1 rBRIEF 記述子照合＋Similarity RANSAC で R0（または補助 KF）から復元。
   ArHomography? _tryRelocalize(ArImagePyramid currPyr, Size sampleSize) {
     final det = detectBalancedCorners(
       currPyr.levels[0],
-      maxPerQuadrant: 16,
-      minSpacing: 8,
+      maxPerQuadrant: 10,
+      minSpacing: 7,
     );
-    if (det.keypoints.length < 10) return null;
-    final liveDesc = extractDescriptors(currPyr.levels[0], det.keypoints);
-    if (liveDesc.length < 10) return null;
+    if (det.keypoints.length < 6) return null;
+    final liveDesc = extractDescriptors(currPyr, det.keypoints);
+    if (liveDesc.length < 6) return null;
 
-    // まず基準キーフレーム R0 と照合
-    final direct = _matchAndSolveHomography(
+    final direct = _matchAndSolve(
       refDesc: _refDescriptors,
       liveDesc: liveDesc,
       refToSource: ArHomography.identity(),
@@ -705,9 +740,8 @@ class ArSurfaceTracker {
     );
     if (direct != null) return direct;
 
-    // 補助キーフレーム群と照合して R0 → live を合成復元
     for (final aux in _auxKeyframes) {
-      final viaAux = _matchAndSolveHomography(
+      final viaAux = _matchAndSolve(
         refDesc: aux.descriptors,
         liveDesc: liveDesc,
         refToSource: aux.refToAux,
@@ -718,14 +752,14 @@ class ArSurfaceTracker {
     return null;
   }
 
-  ArHomography? _matchAndSolveHomography({
+  ArHomography? _matchAndSolve({
     required List<ArBinaryDescriptor> refDesc,
     required List<ArBinaryDescriptor> liveDesc,
     required ArHomography refToSource,
     required Size sampleSize,
   }) {
     final matches = matchDescriptors(refDesc, liveDesc);
-    if (matches.length < 8) return null;
+    if (matches.length < 6) return null;
 
     final src = [
       for (final m in matches)
@@ -736,13 +770,13 @@ class ArSurfaceTracker {
         Offset(liveDesc[m.liveIdx].keypoint.x, liveDesc[m.liveIdx].keypoint.y),
     ];
 
-    final est = estimateHomographyRansac(
+    final est = estimateSimilarityRansac(
       src: src,
       dst: dst,
       frameSize: sampleSize,
       thresholdPx: 3.5,
-      maxIterations: 180,
-      minInliers: 8,
+      maxIterations: 90,
+      minInliers: 6,
     );
     if (est == null) return null;
 
@@ -756,7 +790,7 @@ class ArSurfaceTracker {
     int inliers,
     Size sampleSize,
   ) {
-    if (_auxKeyframes.length >= 2 || inliers < 22) return;
+    if (_auxKeyframes.length >= 3 || inliers < 14) return;
     final center = Offset(sampleSize.width * 0.5, sampleSize.height * 0.5);
     final projCenter = refToCurr.project(center);
     if (projCenter == null) return;
@@ -764,15 +798,16 @@ class ArSurfaceTracker {
 
     for (final aux in _auxKeyframes) {
       final auxC = aux.refToAux.project(center);
-      if (auxC != null && (auxC - projCenter).distance < sampleSize.width * 0.1) {
+      if (auxC != null &&
+          (auxC - projCenter).distance < sampleSize.width * 0.1) {
         return;
       }
     }
 
     final det = detectBalancedCorners(currPyr.levels[0]);
-    if (det.keypoints.length < 18) return;
-    final desc = extractDescriptors(currPyr.levels[0], det.keypoints);
-    if (desc.length < 16) return;
+    if (det.keypoints.length < 14) return;
+    final desc = extractDescriptors(currPyr, det.keypoints);
+    if (desc.length < 12) return;
     _auxKeyframes.add(_AuxKeyframe(descriptors: desc, refToAux: refToCurr));
   }
 
@@ -790,13 +825,13 @@ class ArSurfaceTracker {
 
     final dxs = <double>[];
     final dys = <double>[];
-    final count = math.min(keypoints.length, 16);
+    final count = math.min(keypoints.length, 14);
     for (var i = 0; i < count; i++) {
       final pt = Offset(keypoints[i].x, keypoints[i].y);
       final fwd = _kltPyramidTrack(prevPyr, currPyr, pt, pt);
       if (fwd == null) continue;
       final bwd = _kltPyramidTrack(currPyr, prevPyr, fwd, pt);
-      if (bwd == null || (bwd - pt).distance > 0.7) continue;
+      if (bwd == null || (bwd - pt).distance > 1.2) continue;
       dxs.add(fwd.dx - pt.dx);
       dys.add(fwd.dy - pt.dy);
     }
@@ -845,7 +880,7 @@ class ArSurfaceTracker {
         vals[i] -= mean;
         normSq += vals[i] * vals[i];
       }
-      if (normSq < 64.0 * _patchPixels) continue;
+      if (normSq < 25.0 * _patchPixels) continue;
       out.add(_RefPatch(keypoint: kp, zeroMean: vals, norm: math.sqrt(normSq)));
     }
     return out;

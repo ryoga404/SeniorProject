@@ -4,6 +4,9 @@ import 'ar_xr_session.dart';
 
 class _StubArXrSession implements ArXrSession {
   @override
+  bool get hasNativeXrApi => false;
+
+  @override
   bool get isRunning => false;
 
   @override

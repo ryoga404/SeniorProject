@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui_web' as ui_web;
 
@@ -50,6 +51,8 @@ class _WebCameraViewState extends State<_WebCameraView> {
   int? _vfcHandle;
   JSFunction? _vfcCallback;
   int _lastFrameMs = 0;
+  int _minIntervalMs = 30;
+  bool _processingFrame = false;
   ArCameraStatus _status = ArCameraStatus.loading;
   bool _disposed = false;
 
@@ -137,7 +140,7 @@ class _WebCameraViewState extends State<_WebCameraView> {
         _vfcCallback = ((JSAny? now, JSAny? metadata) {
           if (_disposed) return;
           final ms = DateTime.now().millisecondsSinceEpoch;
-          if (ms - _lastFrameMs >= 28) {
+          if (!_processingFrame && ms - _lastFrameMs >= _minIntervalMs) {
             _lastFrameMs = ms;
             _captureFrame();
           }
@@ -149,10 +152,13 @@ class _WebCameraViewState extends State<_WebCameraView> {
     }
 
     _frameTimer?.cancel();
-    _frameTimer = Timer.periodic(
-      const Duration(milliseconds: 33),
-      (_) => _captureFrame(),
-    );
+    _frameTimer = Timer.periodic(const Duration(milliseconds: 33), (_) {
+      final ms = DateTime.now().millisecondsSinceEpoch;
+      if (!_processingFrame && ms - _lastFrameMs >= _minIntervalMs) {
+        _lastFrameMs = ms;
+        _captureFrame();
+      }
+    });
   }
 
   void _scheduleVideoFrameCallback() {
@@ -171,7 +177,14 @@ class _WebCameraViewState extends State<_WebCameraView> {
       _canvas = web.HTMLCanvasElement()
         ..width = dims.width
         ..height = dims.height;
-      _ctx = _canvas!.getContext('2d') as web.CanvasRenderingContext2D?;
+      // willReadFrequently: true で iOS Safari の毎フレーム GPU リードバック停滞を防ぐ
+      final opts = JSObject()..setProperty('willReadFrequently'.toJS, true.toJS);
+      final ctxAny = (_canvas! as JSObject).callMethod<JSAny?>(
+        'getContext'.toJS,
+        '2d'.toJS,
+        opts,
+      );
+      _ctx = ctxAny as web.CanvasRenderingContext2D?;
       _canvasW = dims.width;
       _canvasH = dims.height;
     } else if (_canvasW != dims.width || _canvasH != dims.height) {
@@ -215,6 +228,8 @@ class _WebCameraViewState extends State<_WebCameraView> {
       }
     }
 
+    _processingFrame = true;
+    final swStart = DateTime.now().millisecondsSinceEpoch;
     try {
       ctx.drawImage(video, sx, sy, sw, sh, 0, 0, dims.width, dims.height);
       final rgba = ctx
@@ -228,6 +243,11 @@ class _WebCameraViewState extends State<_WebCameraView> {
       cb(luma, dims.width, dims.height);
     } catch (_) {
       // ビデオ初期化直後の一時エラーは無視
+    } finally {
+      final elapsed = DateTime.now().millisecondsSinceEpoch - swStart;
+      // 処理負荷に応じてフレーム間隔を自動調整し UI スレッドの詰まりを防ぐ
+      _minIntervalMs = elapsed > 20 ? math.min(66, elapsed * 2) : 30;
+      _processingFrame = false;
     }
   }
 

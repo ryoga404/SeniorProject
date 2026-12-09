@@ -24,6 +24,9 @@ class ArXrFrameData {
 
 /// OS 標準 AR（Android Chrome WebXR / ARCore）セッションの共通インターフェース。
 abstract class ArXrSession {
+  /// ブラウザに `navigator.xr` API 自体が存在するか（同期判定）。
+  bool get hasNativeXrApi;
+
   Future<bool> isSupported();
 
   Future<bool> start(

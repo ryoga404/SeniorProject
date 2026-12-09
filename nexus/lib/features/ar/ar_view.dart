@@ -71,12 +71,11 @@ class _ArViewState extends State<ArView> with SingleTickerProviderStateMixin {
   ArPose? _lastLockedPose;
   int _lastVisualLockMs = 0;
   ArHomography? _lockedH;
-  Size _sampleSize = const Size(160, 214);
+  Size _sampleSize = const Size(108, 144);
   Offset _refBoardCenterNorm = const Offset(0.5, 0.54);
   int _inlierCount = 0;
   double _scanProgress = 0.0;
   int _scanFeatures = 0;
-  List<int> _scanQuadrants = const [0, 0, 0, 0];
   List<Offset> _scanFeatureNorms = const [];
   bool _needsTextureHint = false;
 
@@ -93,9 +92,11 @@ class _ArViewState extends State<ArView> with SingleTickerProviderStateMixin {
       _engine = _ArEngine.vioHomography;
       _stage = _ArStage.ready;
       _lockedH = widget.initialHomographyForTest;
-      _sampleSize = widget.initialSampleSizeForTest ?? const Size(160, 214);
-      _inlierCount = 24;
+      _sampleSize = widget.initialSampleSizeForTest ?? const Size(108, 144);
+      _inlierCount = 16;
       _cameraStatus = ArCameraStatus.active;
+    } else if (!_xrSession.hasNativeXrApi) {
+      _engine = _ArEngine.vioHomography;
     } else {
       unawaited(_detectEngine());
     }
@@ -111,8 +112,37 @@ class _ArViewState extends State<ArView> with SingleTickerProviderStateMixin {
     });
   }
 
+  void _startVioScan() {
+    _tracker.reset();
+    if (mounted) {
+      setState(() {
+        _lockedH = null;
+        _lastLockedPose = null;
+        _trackingLost = false;
+        _scanProgress = 0;
+        _scanFeatures = 0;
+        _scanFeatureNorms = const [];
+        _needsTextureHint = false;
+        _refBoardCenterNorm = const Offset(0.5, 0.54);
+        _stage = _ArStage.scanning;
+      });
+    }
+  }
+
   Future<void> _beginScan() async {
     if (_busyStart) return;
+
+    // iOS Safari 等、WebXR API 自体が存在しない環境では await を挟まず
+    // タップの同期コールスタック内で即座にセンサー許可を要求する
+    if (!_xrSession.hasNativeXrApi) {
+      _engine = _ArEngine.vioHomography;
+      if (!_sensor.isActive) {
+        unawaited(_sensor.requestPermissionAndStart(_onPoseUpdate));
+      }
+      _startVioScan();
+      return;
+    }
+
     setState(() => _busyStart = true);
 
     try {
@@ -138,25 +168,10 @@ class _ArViewState extends State<ArView> with SingleTickerProviderStateMixin {
         _engine = _ArEngine.vioHomography;
       }
 
-      // Engine B: センサー許可（iOS Safari 対応）を試行しつつスキャンを開始（拒否されても視覚のみで続行）
       if (!_sensor.isActive) {
         unawaited(_sensor.requestPermissionAndStart(_onPoseUpdate));
       }
-      _tracker.reset();
-      if (mounted) {
-        setState(() {
-          _lockedH = null;
-          _lastLockedPose = null;
-          _trackingLost = false;
-          _scanProgress = 0;
-          _scanFeatures = 0;
-          _scanQuadrants = const [0, 0, 0, 0];
-          _scanFeatureNorms = const [];
-          _needsTextureHint = false;
-          _refBoardCenterNorm = const Offset(0.5, 0.54);
-          _stage = _ArStage.scanning;
-        });
-      }
+      _startVioScan();
     } finally {
       if (mounted) {
         setState(() => _busyStart = false);
@@ -231,7 +246,6 @@ class _ArViewState extends State<ArView> with SingleTickerProviderStateMixin {
         _sampleSize = Size(width.toDouble(), height.toDouble());
         _scanProgress = status.progress;
         _scanFeatures = status.featureCount;
-        _scanQuadrants = status.quadrantCounts;
         _scanFeatureNorms = status.previewFeatureNorms;
         _needsTextureHint = status.needsTextureHint;
         if (status.isComplete) {
@@ -247,7 +261,11 @@ class _ArViewState extends State<ArView> with SingleTickerProviderStateMixin {
       return;
     }
 
-    final update = _tracker.processTrackFrame(sample, dtSeconds: dtSec);
+    final update = _tracker.processTrackFrame(
+      sample,
+      dtSeconds: dtSec,
+      nowMs: nowMs,
+    );
     setState(() {
       _sampleSize = update.sampleSize;
       if (update.state == ArTrackingState.locked && update.homography != null) {
@@ -307,19 +325,7 @@ class _ArViewState extends State<ArView> with SingleTickerProviderStateMixin {
       });
       return;
     }
-    _tracker.reset();
-    setState(() {
-      _lockedH = null;
-      _lastLockedPose = null;
-      _trackingLost = false;
-      _scanProgress = 0;
-      _scanFeatures = 0;
-      _scanQuadrants = const [0, 0, 0, 0];
-      _scanFeatureNorms = const [];
-      _needsTextureHint = false;
-      _refBoardCenterNorm = const Offset(0.5, 0.54);
-      _stage = _ArStage.scanning;
-    });
+    _startVioScan();
   }
 
   /// Engine B ロック中の 60fps 表示用ホモグラフィ（最大 50ms・8° 以内の微小 IMU 補間のみ）。
@@ -522,7 +528,6 @@ class _ArViewState extends State<ArView> with SingleTickerProviderStateMixin {
                     isScanning: _stage == _ArStage.scanning,
                     isTrackingLost: _trackingLost,
                     scanFeatureNorms: _scanFeatureNorms,
-                    scanQuadrantCounts: _scanQuadrants,
                   ),
                   child: const SizedBox.expand(),
                 ),
@@ -803,7 +808,7 @@ class _ArViewState extends State<ArView> with SingleTickerProviderStateMixin {
             Text(
               _needsTextureHint
                   ? '特徴点が不足しています。\nノート・ペン・コースターなど模様のあるものを机に置いてください'
-                  : '4つの枠に特徴点が揃うよう、カメラを机に向けて静止してください',
+                  : 'カメラを机に向けて少し静止してください',
               textAlign: TextAlign.center,
               style: TextStyle(
                 color: _needsTextureHint ? Colors.amberAccent : Colors.white70,
