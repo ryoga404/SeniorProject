@@ -201,6 +201,7 @@ def main() -> int:
         run_sql_file(conn, db_dir / "001_schema.sql", transactional=False)
         run_sql_file(conn, db_dir / "002_triggers.sql", transactional=False)
         run_sql_file(conn, db_dir / "003_seed_masters.sql", transactional=True)
+        run_sql_file(conn, db_dir / "004_admin_display_name.sql", transactional=True)
     finally:
         conn.close()
 

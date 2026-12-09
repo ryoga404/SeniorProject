@@ -34,7 +34,8 @@ def _load_app_user(user_row: dict[str, Any], tx_id: str | None = None) -> dict[s
     email = user_row["email"]
     role = user_row["role"]
     if is_admin(role):
-        return {"id": uid, "email": email, "role": role, "displayName": email, "number": None}
+        name = str(user_row.get("display_name") or "").strip() or email
+        return {"id": uid, "email": email, "role": role, "displayName": name, "number": None}
 
     if is_student(role):
         row = db.query_one(
@@ -71,7 +72,7 @@ def _load_app_user(user_row: dict[str, Any], tx_id: str | None = None) -> dict[s
 def _user_by_email(email: str, tx_id: str | None = None) -> dict[str, Any] | None:
     return db.query_one(
         """
-        SELECT u.user_id, u.email, u.password_hash, u.role, u.created_at
+        SELECT u.user_id, u.email, u.password_hash, u.role, u.created_at, u.display_name
         FROM user_emails e
         JOIN users u ON u.user_id = e.user_id
         WHERE e.email = :email
@@ -181,6 +182,11 @@ def _create_user_internal(data: dict[str, Any], initial_setup: bool = False) -> 
     number = str(data.get("number") or "").strip()
     last_name = str(data.get("lastName") or "").strip()
     first_name = str(data.get("firstName") or "").strip()
+    display_name = str(data.get("displayName") or "").strip()
+    if is_admin(role) and len(display_name) > 50:
+        raise ApiError(400, "INVALID_USER_INPUT", "管理者名は50文字以内で入力してください")
+    if is_admin(role) and not display_name:
+        display_name = primary_email
 
     if not is_student(role) and len(password) < 6:
         raise ApiError(400, "INVALID_USER_INPUT", "パスワードは6文字以上で入力してください")
@@ -223,10 +229,17 @@ def _create_user_internal(data: dict[str, Any], initial_setup: bool = False) -> 
 
         db.execute(
             """
-            INSERT INTO users (user_id, email, password_hash, role, created_at)
-            VALUES (:uid, :email, :pw, :role, CAST(:created_at AS TIMESTAMPTZ))
+            INSERT INTO users (user_id, email, password_hash, role, display_name, created_at)
+            VALUES (:uid, :email, :pw, :role, :display_name, CAST(:created_at AS TIMESTAMPTZ))
             """,
-            {"uid": uid, "email": primary_email, "pw": password_hash, "role": role, "created_at": now_ts},
+            {
+                "uid": uid,
+                "email": primary_email,
+                "pw": password_hash,
+                "role": role,
+                "display_name": display_name if is_admin(role) else "",
+                "created_at": now_ts,
+            },
             tx_id=tx,
         )
 
@@ -237,7 +250,23 @@ def _create_user_internal(data: dict[str, Any], initial_setup: bool = False) -> 
                 tx_id=tx,
             )
 
-        if is_student(role):
+        if is_admin(role):
+            db.execute(
+                """
+                INSERT INTO admin_masters (user_id, gender, address, birth_date, phone1, phone2)
+                VALUES (:uid, :gender, :addr, :bd, :p1, :p2)
+                """,
+                {
+                    "uid": uid,
+                    "gender": str(data.get("gender") or ""),
+                    "addr": str(data.get("address") or "").strip(),
+                    "bd": str(data.get("birthDate") or "").strip() or None,
+                    "p1": normalize_phone(str(data.get("phone1") or "")),
+                    "p2": normalize_phone(str(data.get("phone2") or "")),
+                },
+                tx_id=tx,
+            )
+        elif is_student(role):
             db.execute(
                 """
                 INSERT INTO student_masters (
@@ -319,7 +348,7 @@ def _create_user_internal(data: dict[str, Any], initial_setup: bool = False) -> 
         "id": uid,
         "email": primary_email,
         "role": role,
-        "displayName": primary_email if is_admin(role) else f"{last_name} {first_name}",
+        "displayName": display_name if is_admin(role) else f"{last_name} {first_name}",
         "number": None if is_admin(role) else number,
     }
 
@@ -344,7 +373,17 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
 
     if method == "POST" and path == "/auth/initial-admin":
         user = _create_user_internal(
-            {"role": "admin", "email": body.get("email", ""), "password": body.get("password", "")},
+            {
+                "role": "admin",
+                "email": body.get("email", ""),
+                "password": body.get("password", ""),
+                "displayName": body.get("displayName", ""),
+                "gender": body.get("gender", ""),
+                "address": body.get("address", ""),
+                "birthDate": body.get("birthDate", ""),
+                "phone1": body.get("phone1", ""),
+                "phone2": body.get("phone2", ""),
+            },
             initial_setup=True,
         )
         token = _issue_session_token(user)
@@ -527,7 +566,7 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
 
         rows = db.query(
             """
-            SELECT u.user_id, u.email, u.role,
+            SELECT u.user_id, u.email, u.role, u.display_name,
                    s.last_name AS s_last, s.first_name AS s_first, s.student_number,
                    t.last_name AS t_last, t.first_name AS t_first, t.teacher_number
             FROM users u
@@ -540,7 +579,13 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
         for r in rows:
             role = r["role"]
             if is_admin(role):
-                users.append({"id": r["user_id"], "email": r["email"], "role": role, "displayName": r["email"], "number": None})
+                users.append({
+                    "id": r["user_id"],
+                    "email": r["email"],
+                    "role": role,
+                    "displayName": str(r.get("display_name") or "").strip() or r["email"],
+                    "number": None,
+                })
             elif is_student(role):
                 users.append({
                     "id": r["user_id"],
@@ -605,11 +650,14 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
             last_name = str(body.get("lastName") or "").strip()
             first_name = str(body.get("firstName") or "").strip()
             password = str(body.get("password") or "")
+            display_name = str(body.get("displayName") or "").strip()
             if not is_admin(new_role):
                 if not last_name or not first_name:
                     raise ApiError(400, "INVALID_USER_INPUT", "氏名を入力してください")
                 if not number:
                     raise ApiError(400, "INVALID_USER_INPUT", "学籍番号または教員番号を入力してください")
+            elif not display_name or len(display_name) > 50:
+                raise ApiError(400, "INVALID_USER_INPUT", "管理者名を1〜50文字で入力してください")
             if password and len(password) < 6:
                 raise ApiError(400, "INVALID_USER_INPUT", "パスワードは6文字以上で入力してください")
 
@@ -636,14 +684,31 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
 
                 if password:
                     db.execute(
-                        "UPDATE users SET email = :email, role = :role, password_hash = :pw WHERE user_id = :uid",
-                        {"email": primary_email, "role": new_role, "pw": auth_jwt.hash_for_storage(password), "uid": target_uid},
+                        """
+                        UPDATE users SET email = :email, role = :role, display_name = :display_name,
+                          password_hash = :pw WHERE user_id = :uid
+                        """,
+                        {
+                            "email": primary_email,
+                            "role": new_role,
+                            "display_name": display_name if is_admin(new_role) else "",
+                            "pw": auth_jwt.hash_for_storage(password),
+                            "uid": target_uid,
+                        },
                         tx_id=tx,
                     )
                 else:
                     db.execute(
-                        "UPDATE users SET email = :email, role = :role WHERE user_id = :uid",
-                        {"email": primary_email, "role": new_role, "uid": target_uid},
+                        """
+                        UPDATE users SET email = :email, role = :role, display_name = :display_name
+                        WHERE user_id = :uid
+                        """,
+                        {
+                            "email": primary_email,
+                            "role": new_role,
+                            "display_name": display_name if is_admin(new_role) else "",
+                            "uid": target_uid,
+                        },
                         tx_id=tx,
                     )
 
@@ -655,7 +720,27 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
                         tx_id=tx,
                     )
 
-                if is_student(new_role):
+                if is_admin(new_role):
+                    db.execute(
+                        """
+                        INSERT INTO admin_masters (user_id, gender, address, birth_date, phone1, phone2)
+                        VALUES (:uid, :gender, :addr, :bd, :p1, :p2)
+                        ON CONFLICT (user_id) DO UPDATE SET
+                          gender = EXCLUDED.gender, address = EXCLUDED.address,
+                          birth_date = EXCLUDED.birth_date, phone1 = EXCLUDED.phone1,
+                          phone2 = EXCLUDED.phone2
+                        """,
+                        {
+                            "uid": target_uid,
+                            "gender": str(body.get("gender") or ""),
+                            "addr": str(body.get("address") or "").strip(),
+                            "bd": str(body.get("birthDate") or "").strip() or None,
+                            "p1": normalize_phone(str(body.get("phone1") or "")),
+                            "p2": normalize_phone(str(body.get("phone2") or "")),
+                        },
+                        tx_id=tx,
+                    )
+                elif is_student(new_role):
                     db.execute(
                         """
                         UPDATE student_masters SET
@@ -727,14 +812,17 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
                     "id": target_uid,
                     "email": primary_email,
                     "role": new_role,
-                    "displayName": primary_email if is_admin(new_role) else f"{last_name} {first_name}",
+                    "displayName": display_name if is_admin(new_role) else f"{last_name} {first_name}",
                     "number": None if is_admin(new_role) else number,
                 }
             }
 
         # GET /users/{id}/profile
         if len(parts) == 3 and parts[2] == "profile" and method == "GET":
-            user_row = db.query_one("SELECT user_id, email, role FROM users WHERE user_id = :uid LIMIT 1", {"uid": target_uid})
+            user_row = db.query_one(
+                "SELECT user_id, email, role, display_name FROM users WHERE user_id = :uid LIMIT 1",
+                {"uid": target_uid},
+            )
             if not user_row:
                 raise ApiError(404, "INVALID_CREDENTIALS", "ユーザーが見つかりません")
             user = _load_app_user(user_row)
@@ -744,7 +832,21 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
             )
             emails = [{"kind": r["kind"], "address": r["email"]} for r in email_rows]
             if is_admin(user["role"]):
-                return 200, {"profile": {"user": user, "emails": emails}}
+                m = db.query_one(
+                    "SELECT * FROM admin_masters WHERE user_id = :uid LIMIT 1",
+                    {"uid": target_uid},
+                ) or {}
+                return 200, {
+                    "profile": {
+                        "user": user,
+                        "gender": m.get("gender") or "",
+                        "address": m.get("address") or "",
+                        "birthDate": m.get("birth_date") or "",
+                        "phone1": m.get("phone1") or "",
+                        "phone2": m.get("phone2") or "",
+                        "emails": emails,
+                    }
+                }
 
             tbl = "student_masters" if is_student(user["role"]) else "teacher_masters"
             m = db.query_one(f"SELECT * FROM {tbl} WHERE user_id = :uid LIMIT 1", {"uid": target_uid}) or {}

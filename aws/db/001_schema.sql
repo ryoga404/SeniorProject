@@ -49,10 +49,21 @@ CREATE TABLE IF NOT EXISTS users (
     'admin', 'teacher_senior', 'teacher', 'teacher_career',
     'teacher_clerk', 'teacher_publicity', 'student'
   )),
+  display_name      TEXT NOT NULL DEFAULT '',
   created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   active_session_id TEXT
 );
 ALTER TABLE users ADD COLUMN IF NOT EXISTS active_session_id TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS display_name TEXT NOT NULL DEFAULT '';
+
+CREATE TABLE IF NOT EXISTS admin_masters (
+  user_id    TEXT PRIMARY KEY REFERENCES users (user_id) ON DELETE CASCADE,
+  gender     TEXT NOT NULL DEFAULT '',
+  address    TEXT NOT NULL DEFAULT '',
+  birth_date TEXT,
+  phone1     TEXT NOT NULL DEFAULT '',
+  phone2     TEXT NOT NULL DEFAULT ''
+);
 
 CREATE TABLE IF NOT EXISTS student_masters (
   user_id         TEXT PRIMARY KEY REFERENCES users (user_id) ON DELETE CASCADE,

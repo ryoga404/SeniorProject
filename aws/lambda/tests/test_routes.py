@@ -269,6 +269,81 @@ class HandlerRoutingAndAuthTest(unittest.TestCase):
 
 
 class AuthRoutesTest(unittest.TestCase):
+    def test_initial_admin_forwards_display_name_and_basic_information(self) -> None:
+        body = {
+            "email": "admin@example.com",
+            "password": "password1",
+            "displayName": "管理者 太郎",
+            "gender": "男性",
+            "address": "東京都千代田区1-2-3",
+            "birthDate": "19800102",
+            "phone1": "0312345678",
+            "phone2": "09012345678",
+        }
+        user = {
+            "id": "u-admin",
+            "email": body["email"],
+            "role": "admin",
+            "displayName": body["displayName"],
+            "number": None,
+        }
+        with mock.patch.object(
+            auth_routes, "_create_user_internal", return_value=user
+        ) as create_user, mock.patch.object(
+            auth_routes, "_issue_session_token", return_value="token"
+        ):
+            status, response = auth_routes.handle(
+                "POST", "/auth/initial-admin", body, {}, None  # type: ignore[misc]
+            )
+
+        self.assertEqual(status, 201)
+        self.assertEqual(response["user"]["displayName"], "管理者 太郎")
+        self.assertEqual(response["token"], "token")
+        create_user.assert_called_once_with(
+            {"role": "admin", **body},
+            initial_setup=True,
+        )
+
+    def test_admin_app_user_uses_registered_display_name(self) -> None:
+        user = auth_routes._load_app_user(
+            {
+                "user_id": "u-admin",
+                "email": "admin@example.com",
+                "role": "admin",
+                "display_name": "管理者 太郎",
+            }
+        )
+        self.assertEqual(user["displayName"], "管理者 太郎")
+
+    def test_create_admin_persists_name_and_basic_information(self) -> None:
+        body = {
+            "role": "admin",
+            "email": "admin@example.com",
+            "password": "password1",
+            "displayName": "管理者 太郎",
+            "gender": "男性",
+            "address": "東京都千代田区1-2-3",
+            "birthDate": "19800102",
+            "phone1": "0312345678",
+            "phone2": "09012345678",
+        }
+        with mock.patch.object(db, "transaction", _fake_tx), mock.patch.object(
+            db, "query_one", return_value=None
+        ), mock.patch.object(db, "execute") as execute:
+            user = auth_routes._create_user_internal(body, initial_setup=True)
+
+        self.assertEqual(user["displayName"], "管理者 太郎")
+        statements = [call.args for call in execute.call_args_list]
+        user_insert = next(args for args in statements if "INSERT INTO users" in args[0])
+        admin_insert = next(
+            args for args in statements if "INSERT INTO admin_masters" in args[0]
+        )
+        self.assertEqual(user_insert[1]["display_name"], "管理者 太郎")
+        self.assertEqual(admin_insert[1]["gender"], "男性")
+        self.assertEqual(admin_insert[1]["addr"], "東京都千代田区1-2-3")
+        self.assertEqual(admin_insert[1]["bd"], "19800102")
+        self.assertEqual(admin_insert[1]["p2"], "09012345678")
+
     def test_teacher_cannot_modify_admin_by_downgrading_role(self) -> None:
         caller = {"user_id": "u-teacher", "role": "teacher"}
         with mock.patch.object(db, "query_one", return_value={"user_id": "u-admin", "role": "admin"}):
