@@ -7,12 +7,14 @@ import 'package:flutter/foundation.dart'
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show MissingPluginException, PlatformException;
 
+import 'ar_3d_scene_controller.dart';
 import 'ar_camera_view.dart';
 
 Widget buildPlatformCameraView({
   ValueChanged<ArCameraStatus>? onStatusChanged,
   ArFrameCallback? onFrame,
   Size? viewportSize,
+  Ar3dSceneController? scene3dController,
 }) {
   return _IoCameraView(
     onStatusChanged: onStatusChanged,

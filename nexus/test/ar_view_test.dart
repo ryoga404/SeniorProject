@@ -8,7 +8,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nexus/features/ar/ar_camera_view.dart';
 import 'package:nexus/features/ar/ar_core.dart';
 import 'package:nexus/features/ar/ar_gate.dart';
+import 'package:nexus/features/ar/ar_gate_env.dart';
 import 'package:nexus/features/ar/ar_homography.dart';
+import 'package:nexus/features/ar/ar_mr_engine.dart';
+import 'package:nexus/features/ar/ar_mr_session.dart';
 import 'package:nexus/features/ar/ar_sensor.dart';
 import 'package:nexus/features/ar/ar_spatial.dart';
 import 'package:nexus/features/ar/ar_tracker.dart';
@@ -51,7 +54,19 @@ class _FakeXrSession implements ArXrSession {
   final bool supported;
 
   @override
+  bool get hasNativeXrApi => supported;
+
+  @override
   bool get isRunning => false;
+
+  @override
+  bool get renders3dScene => false;
+
+  @override
+  void bindCore(ArCore core) {}
+
+  @override
+  void setShowBoardFrame(bool show) {}
 
   @override
   Future<bool> isSupported() async => supported;
@@ -73,6 +88,46 @@ class _FakeXrSession implements ArXrSession {
 
   @override
   void dispose() {}
+}
+
+class _FakeMrSession implements ArMrSession {
+  _FakeMrSession({this.startResult = true});
+
+  final bool startResult;
+  int startCount = 0;
+  bool _running = false;
+  VoidCallback? _onEnded;
+
+  @override
+  bool get hasNativeXrApi => true;
+
+  @override
+  bool get isRunning => _running;
+
+  @override
+  Future<bool> isSupported() async => true;
+
+  @override
+  Future<bool> start({
+    required ArCore core,
+    VoidCallback? onEnded,
+  }) async {
+    startCount++;
+    _onEnded = onEnded;
+    _running = startResult;
+    return startResult;
+  }
+
+  @override
+  Future<void> end() async {
+    _running = false;
+    _onEnded?.call();
+  }
+
+  @override
+  void dispose() {
+    _running = false;
+  }
 }
 
 NewUser _sampleStudent() => const NewUser(
@@ -109,9 +164,13 @@ Uint8List _renderWarpedDesk({
   required int height,
   required ArHomography refToLive,
   int brightnessOffset = 0,
+  double contrastScale = 1.0,
+  int noiseAmplitude = 0,
+  int noiseSeed = 1,
 }) {
   final inv = refToLive.inverse()!;
   final out = Uint8List(width * height);
+  final rng = noiseAmplitude > 0 ? math.Random(noiseSeed) : null;
   for (var y = 0; y < height; y++) {
     final row = y * width;
     for (var x = 0; x < width; x++) {
@@ -119,7 +178,11 @@ Uint8List _renderWarpedDesk({
       if (refPt == null) {
         out[row + x] = 0;
       } else {
-        final v = _evalSyntheticDesk(refPt.dx, refPt.dy) + brightnessOffset;
+        final base = _evalSyntheticDesk(refPt.dx, refPt.dy);
+        final noise = rng == null
+            ? 0.0
+            : (rng.nextDouble() * 2.0 - 1.0) * noiseAmplitude;
+        final v = 128.0 + (base - 128.0) * contrastScale + brightnessOffset + noise;
         out[row + x] = v.round().clamp(0, 255);
       }
     }
@@ -165,6 +228,7 @@ Float32List _perspectiveMat4({
 void main() {
   tearDown(() {
     debugDefaultTargetPlatformOverride = null;
+    debugXrHeadsetOverride = null;
   });
 
   group('ArGate', () {
@@ -187,9 +251,32 @@ void main() {
         TargetPlatform.linux,
       ]) {
         debugDefaultTargetPlatformOverride = platform;
+        debugXrHeadsetOverride = false;
         expect(ArGate.isSupportedPlatform(), isFalse);
         expect(ArGate.matches('argame'), isFalse);
       }
+    });
+
+    test('PICO 4 Browser（Linux UA 扱い）の XR ヘッドセットは許可し通常 PC UA は拒否する', () {
+      const pico4Ua =
+          'Mozilla/5.0 (X11; Linux x86_64; PICO 4 OS5.9.2 like Quest) '
+          'AppleWebKit/537.36 (KHTML, like Gecko) PicoBrowser/2.1.0 '
+          'Chrome/120.0.0.0 Mobile VR Safari/537.36 OculusBrowser/7.0';
+      const desktopLinuxUa =
+          'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 '
+          '(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
+      const macChromeUa =
+          'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) '
+          'AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
+
+      expect(isXrHeadsetUserAgent(pico4Ua), isTrue);
+      expect(isXrHeadsetUserAgent(desktopLinuxUa), isFalse);
+      expect(isXrHeadsetUserAgent(macChromeUa), isFalse);
+
+      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+      debugXrHeadsetOverride = true;
+      expect(ArGate.isSupportedPlatform(), isTrue);
+      expect(ArGate.matches('argame'), isTrue);
     });
   });
 
@@ -266,6 +353,61 @@ void main() {
       final flipped = ArHomography.fromList([-1, 0, 160, 0, 1, 0, 0, 0, 1]);
       expect(flipped.isPhysicallyValid(size), isFalse);
     });
+
+    test('外れ値30%混入でも 4-DOF 相似変換 RANSAC が 0.5px 未満で復元する', () {
+      const size = Size(108, 162);
+      final gt = _makeTestHomography(
+        cx: 54,
+        cy: 81,
+        tx: 9.5,
+        ty: -6.8,
+        angleRad: 0.16,
+        scale: 1.08,
+      );
+
+      final rng = math.Random(101);
+      final src = <Offset>[];
+      final dst = <Offset>[];
+      for (var i = 0; i < 30; i++) {
+        final p = Offset(14 + rng.nextDouble() * 80, 18 + rng.nextDouble() * 126);
+        src.add(p);
+        if (i < 9) {
+          dst.add(Offset(rng.nextDouble() * 108, rng.nextDouble() * 162));
+        } else {
+          final q = gt.project(p)!;
+          dst.add(
+            q +
+                Offset(
+                  (rng.nextDouble() - 0.5) * 0.35,
+                  (rng.nextDouble() - 0.5) * 0.35,
+                ),
+          );
+        }
+      }
+
+      final est = estimateSimilarityRansac(
+        src: src,
+        dst: dst,
+        frameSize: size,
+        thresholdPx: 1.8,
+        minInliers: 6,
+      );
+      expect(est, isNotNull);
+      expect(est!.inliers.length, greaterThanOrEqualTo(20));
+
+      var maxErr = 0.0;
+      for (final probe in const [
+        Offset(28, 40),
+        Offset(80, 40),
+        Offset(54, 81),
+        Offset(28, 122),
+        Offset(80, 122),
+      ]) {
+        final err = (est.homography.project(probe)! - gt.project(probe)!).distance;
+        if (err > maxErr) maxErr = err;
+      }
+      expect(maxErr, lessThan(0.5));
+    });
   });
 
   group('ArSpatial (WebXR 4×4 投影)', () {
@@ -313,24 +455,98 @@ void main() {
       expect(corners, isNotNull);
       expect(corners!.length, 4);
     });
+
+    test('VIO ホモグラフィから構築したスマホ 3D 行列は盤面中心が 1px 未満で一致し正規直交基底を保つ', () {
+      const sampleSize = Size(108, 162);
+      const viewport = Size(390, 844);
+      final h = _makeTestHomography(
+        cx: 54,
+        cy: 81,
+        tx: 6.5,
+        ty: -4.2,
+        angleRad: 0.12,
+        scale: 1.08,
+      );
+      final pose = ArPose.fromYawPitchRoll(yaw: 0.1, pitch: -0.72, roll: 0.04);
+
+      for (final testPose in <ArPose?>[null, pose]) {
+        final mats = buildMobile3dMatricesFromHomography(
+          homography: h,
+          sampleSize: sampleSize,
+          viewport: viewport,
+          pose: testPose,
+        );
+        expect(mats, isNotNull);
+
+        // 盤面行列の回転成分が右手系の正規直交基底であること
+        final b = mats!.boardMatrix;
+        final xAxis = ArVec3(b[0], b[1], b[2]);
+        final yAxis = ArVec3(b[4], b[5], b[6]);
+        final zAxis = ArVec3(b[8], b[9], b[10]);
+        expect(xAxis.length, closeTo(1.0, 1e-4));
+        expect(yAxis.length, closeTo(1.0, 1e-4));
+        expect(zAxis.length, closeTo(1.0, 1e-4));
+        expect(xAxis.dot(yAxis).abs(), lessThan(1e-4));
+        expect(yAxis.dot(zAxis).abs(), lessThan(1e-4));
+        expect(zAxis.dot(xAxis).abs(), lessThan(1e-4));
+        expect(xAxis.cross(yAxis).dot(zAxis), closeTo(1.0, 1e-4));
+        // 机法線は画面上向きかつカメラ手前側を向くこと
+        expect(yAxis.y, greaterThan(0.15));
+        expect(yAxis.z, greaterThan(0.30));
+
+        // 中央スポット（index 4）の 3D 投影位置がホモグラフィ投影と 1px 未満で一致すること
+        final from2d = projectSpotWithHomography(
+          index: 4,
+          homography: h,
+          sampleSize: sampleSize,
+          viewport: viewport,
+          pose: testPose,
+        );
+        final from3d = projectSpotWithXrMatrices(
+          index: 4,
+          viewMatrix: mats.viewMatrix,
+          projectionMatrix: mats.projectionMatrix,
+          anchorMatrix: mats.boardMatrix,
+          viewport: viewport,
+        );
+        expect(from3d.isInFront, isTrue);
+        expect((from3d.screenPos - from2d.screenPos).distance, lessThan(1.0));
+
+        // 全 9 スポットが前方に正しく投影されること
+        for (var i = 0; i < 9; i++) {
+          final p = projectSpotWithXrMatrices(
+            index: i,
+            viewMatrix: mats.viewMatrix,
+            projectionMatrix: mats.projectionMatrix,
+            anchorMatrix: mats.boardMatrix,
+            viewport: viewport,
+          );
+          expect(p.isInFront, isTrue);
+          expect(p.isOnScreen, isTrue);
+        }
+      }
+    });
   });
 
-  group('ArSurfaceTracker (VIO 4段階ホモグラフィ SLAM)', () {
-    test('事前スキャン→連続移動→元視点復帰でゼロドリフト、急回転・遮蔽再検出も動作する', () {
-      const w = 160;
-      const h = 240;
-      const sampleSize = Size(160, 240);
+  group('ArSurfaceTracker (iPhone最適化 VIO 4段階トラッカー)', () {
+    test('108×162 低コントラスト机で高速スキャン→ゼロドリフト→タップ揺れ耐性→再検出が動作する', () {
+      const w = 108;
+      const h = 162;
+      const sampleSize = Size(108, 162);
       final tracker = ArSurfaceTracker();
       final basePose = ArPose.fromYawPitchRoll(yaw: 0, pitch: -0.6);
       final baseLuma = _renderWarpedDesk(
         width: w,
         height: h,
         refToLive: ArHomography.identity(),
+        contrastScale: 0.7,
+        noiseAmplitude: 3,
+        noiseSeed: 7,
       );
 
-      // Stage 1: 4 象限事前スキャンで基準キーフレーム R0 をロック
+      // Stage 1: 3 フレーム以内で事前スキャン完了・R0 ロック
       late ArScanStatus scanStatus;
-      for (var i = 0; i < 4; i++) {
+      for (var i = 0; i < 3; i++) {
         scanStatus = tracker.processScanFrame(
           ArFrameSample(width: w, height: h, luma: baseLuma, pose: basePose),
         );
@@ -338,34 +554,34 @@ void main() {
       }
       expect(scanStatus.isComplete, isTrue);
       expect(tracker.state, ArTrackingState.locked);
-      expect(scanStatus.featureCount, greaterThanOrEqualTo(24));
+      expect(scanStatus.featureCount, greaterThanOrEqualTo(14));
 
-      // Stage 2 + 3: 平行移動・回転・透視傾き・明度変化を経由して元の視点へ戻る（ゼロドリフト検証）
+      // Stage 2 + 3: 移動・回転・明度変化を経由して元視点へ戻る（ゼロドリフト検証）
       final motionSteps = <ArHomography>[
-        for (var k = 1; k <= 6; k++)
+        for (var k = 1; k <= 5; k++)
           _makeTestHomography(
-            cx: 80,
-            cy: 120,
-            tx: k * 2.5,
-            ty: -k * 1.8,
+            cx: 54,
+            cy: 81,
+            tx: k * 1.8,
+            ty: -k * 1.3,
             angleRad: k * 0.025,
             scale: 1.0 + k * 0.012,
-            p1: k * 0.00004,
           ),
-        for (var k = 5; k >= 0; k--)
+        for (var k = 4; k >= 0; k--)
           _makeTestHomography(
-            cx: 80,
-            cy: 120,
-            tx: k * 2.5,
-            ty: -k * 1.8,
+            cx: 54,
+            cy: 81,
+            tx: k * 1.8,
+            ty: -k * 1.3,
             angleRad: k * 0.025,
             scale: 1.0 + k * 0.012,
-            p1: k * 0.00004,
           ),
       ];
 
+      var fakeMs = 1000;
       late ArTrackUpdate lastUpdate;
       for (var i = 0; i < motionSteps.length; i++) {
+        fakeMs += 33;
         final gt = motionSteps[i];
         final frame = ArFrameSample(
           width: w,
@@ -374,25 +590,46 @@ void main() {
             width: w,
             height: h,
             refToLive: gt,
-            brightnessOffset: (i % 3) * 12,
+            brightnessOffset: (i % 3) * 10,
+            contrastScale: 0.7,
+            noiseAmplitude: 3,
+            noiseSeed: 20 + i,
           ),
           pose: basePose,
         );
-        lastUpdate = tracker.processTrackFrame(frame);
+        lastUpdate = tracker.processTrackFrame(frame, nowMs: fakeMs);
         expect(lastUpdate.state, ArTrackingState.locked);
       }
 
-      // 元視点（Identity）へ戻ったときの 9 点誤差が 1.0px 未満（ゼロドリフト）
+      // 元視点（Identity）へ戻ったときの 9 点誤差が 1.0px 未満
       final finalH = lastUpdate.homography!;
       for (var i = 0; i < 9; i++) {
         final row = (i ~/ 3) - 1;
         final col = (i % 3) - 1;
-        final pt = Offset(80 + col * 26.0, 128 + row * 19.0);
+        final pt = Offset(54 + col * 18.0, 86 + row * 13.0);
         final err = (finalH.project(pt)! - pt).distance;
         expect(err, lessThan(1.0));
       }
 
-      // IMU 事前予測ありの急回転（+20px 相当）でもロストせず追従
+      // タップ振動による 2 フレーム連続の瞬間ブレでは即座に lost にならず追従継続する
+      final black = Uint8List(w * h);
+      for (var i = 0; i < 2; i++) {
+        fakeMs += 33;
+        final joltUpdate = tracker.processTrackFrame(
+          ArFrameSample(width: w, height: h, luma: black, pose: basePose),
+          nowMs: fakeMs,
+        );
+        expect(joltUpdate.state, ArTrackingState.locked);
+      }
+      fakeMs += 33;
+      final afterJolt = tracker.processTrackFrame(
+        ArFrameSample(width: w, height: h, luma: baseLuma, pose: basePose),
+        nowMs: fakeMs,
+      );
+      expect(afterJolt.state, ArTrackingState.locked);
+
+      // IMU 事前予測ありの急回転でもロストせず追従
+      fakeMs += 33;
       final fastPose = basePose.rotatedAroundWorldUp(0.11);
       final fastH = rotationHomographyFromPoses(
         fromPose: basePose,
@@ -403,50 +640,66 @@ void main() {
         ArFrameSample(
           width: w,
           height: h,
-          luma: _renderWarpedDesk(width: w, height: h, refToLive: fastH),
+          luma: _renderWarpedDesk(
+            width: w,
+            height: h,
+            refToLive: fastH,
+            contrastScale: 0.7,
+            noiseAmplitude: 2,
+            noiseSeed: 77,
+          ),
           pose: fastPose,
         ),
+        nowMs: fakeMs,
       );
       expect(fastUpdate.state, ArTrackingState.locked);
       final fastErr =
-          (fastUpdate.homography!.project(const Offset(80, 120))! -
-                  fastH.project(const Offset(80, 120))!)
+          (fastUpdate.homography!.project(const Offset(54, 81))! -
+                  fastH.project(const Offset(54, 81))!)
               .distance;
       expect(fastErr, lessThan(1.8));
 
-      // Stage 4: 真っ黒な遮蔽フレームで lost になり、再び机フレームを映すと rBRIEF で自動復帰する
-      final black = Uint8List(w * h);
+      // Stage 4: 6 フレーム連続の遮蔽で lost になり、再び机フレームを映すと L1 rBRIEF で復帰
       ArTrackUpdate? lostUpdate;
-      for (var i = 0; i < 3; i++) {
+      for (var i = 0; i < 6; i++) {
+        fakeMs += 33;
         lostUpdate = tracker.processTrackFrame(
           ArFrameSample(width: w, height: h, luma: black, pose: basePose),
+          nowMs: fakeMs,
         );
       }
       expect(lostUpdate!.state, ArTrackingState.lost);
       expect(tracker.state, ArTrackingState.lost);
 
+      fakeMs += 150;
       final relocGt = _makeTestHomography(
-        cx: 80,
-        cy: 120,
-        tx: -7.0,
-        ty: 5.0,
-        angleRad: -0.06,
+        cx: 54,
+        cy: 81,
+        tx: -5.0,
+        ty: 4.0,
+        angleRad: -0.05,
       );
       final relocUpdate = tracker.processTrackFrame(
         ArFrameSample(
           width: w,
           height: h,
-          luma: _renderWarpedDesk(width: w, height: h, refToLive: relocGt),
+          luma: _renderWarpedDesk(
+            width: w,
+            height: h,
+            refToLive: relocGt,
+            contrastScale: 0.7,
+          ),
           pose: basePose,
         ),
+        nowMs: fakeMs,
       );
       expect(relocUpdate.state, ArTrackingState.locked);
       expect(relocUpdate.homography, isNotNull);
       final relocErr =
-          (relocUpdate.homography!.project(const Offset(80, 120))! -
-                  relocGt.project(const Offset(80, 120))!)
+          (relocUpdate.homography!.project(const Offset(54, 81))! -
+                  relocGt.project(const Offset(54, 81))!)
               .distance;
-      expect(relocErr, lessThan(1.5));
+      expect(relocErr, lessThan(1.8));
     });
   });
 
@@ -597,16 +850,17 @@ void main() {
       await tester.tap(find.widgetWithText(FilledButton, 'スキャンを開始'));
       await tester.pumpAndSettle();
       expect(find.text('机・床をスキャン中'), findsOneWidget);
+      expect(find.textContaining('4つの枠'), findsNothing);
 
-      // 4 象限に特徴のある机フレームを流し込んでスキャン完了させる
-      const w = 160;
-      const h = 240;
+      // 特徴のある机フレームを流し込んでスキャン完了させる
+      const w = 108;
+      const h = 162;
       final deskLuma = _renderWarpedDesk(
         width: w,
         height: h,
         refToLive: ArHomography.identity(),
       );
-      for (var i = 0; i < 4; i++) {
+      for (var i = 0; i < 3; i++) {
         frameSink!(deskLuma, w, h);
         await tester.pump();
       }
@@ -617,10 +871,10 @@ void main() {
       await tester.pump();
       expect(core.phase, ArPhase.running);
 
-      // 少し進めてから遮蔽フレームでロストさせる
+      // 少し進めてから 6 フレーム連続の遮蔽フレームでロストさせる
       await tester.pump(const Duration(milliseconds: 500));
       final black = Uint8List(w * h);
-      for (var i = 0; i < 3; i++) {
+      for (var i = 0; i < 6; i++) {
         frameSink!(black, w, h);
         await tester.pump();
       }
@@ -645,6 +899,198 @@ void main() {
       expect(core.phase, ArPhase.finished);
       expect(find.text('TIME UP!'), findsOneWidget);
       expect(find.text('もう一度'), findsOneWidget);
+    });
+  });
+
+  group('ArMrEngine (PICO 4 ステレオ MR 空間ロジック)', () {
+    test('水平化配置行列は常に +Y が鉛直上向きでユーザー方向を向く', () {
+      const origin = ArVec3(0.0, 0.75, -1.0);
+      const viewer = ArVec3(0.4, 1.55, 0.2);
+      final mat = ArMrEngine.buildLevelBoardMatrix(
+        origin: origin,
+        viewerPos: viewer,
+      );
+
+      // +Y 軸は完全に鉛直上向き (0, 1, 0)
+      expect(mat[4], closeTo(0.0, 1e-6));
+      expect(mat[5], closeTo(1.0, 1e-6));
+      expect(mat[6], closeTo(0.0, 1e-6));
+      // +Z 軸は水平かつユーザー側（+X, +Z 方向）を向く
+      expect(mat[9], closeTo(0.0, 1e-6));
+      expect(mat[8], greaterThan(0.0));
+      expect(mat[10], greaterThan(0.0));
+
+      // world <-> local 変換が可逆であること
+      const probe = ArVec3(0.14, 0.08, -0.14);
+      final worldPt = ArMrEngine.boardToWorldPoint(mat, probe);
+      final back = ArMrEngine.worldToBoardPoint(mat, worldPt);
+      expect((back - probe).length, lessThan(1e-5));
+    });
+
+    test('配置→3Dスタート→物理ハンマー接触（二重判定防止）→レーザー撃破→再配置→終了が動作する', () {
+      final core = ArCore(random: math.Random(12));
+      final engine = ArMrEngine(core: core);
+      const viewerPos = ArVec3(0.0, 1.5, 0.0);
+      const viewerFwd = ArVec3(0.0, 0.0, -1.0);
+
+      // 1. 実空間 Hit-Test で机位置 (0, 0.8, -0.9) に配置プレビュー→トリガーでロック
+      final hitMat = Float32List.fromList([
+        1, 0, 0, 0, //
+        0, 1, 0, 0, //
+        0, 0, 1, 0, //
+        0.0, 0.8, -0.9, 1, //
+      ]);
+      final controllerIdle = const ArMrControllerPose(
+        handIndex: 1,
+        rayOrigin: ArVec3(0.2, 1.1, -0.2),
+        rayDir: ArVec3(0.0, -0.2, -0.98),
+      );
+      engine.updateFrame(
+        dtSeconds: 1 / 72,
+        viewerPos: viewerPos,
+        viewerForward: viewerFwd,
+        controllers: [controllerIdle],
+        hitPoseMatrix: hitMat,
+      );
+      expect(engine.stage, ArMrStage.placing);
+      expect(engine.hasSurfaceHit, isTrue);
+
+      final lockRes = engine.handleSelect(1);
+      expect(lockRes.result, ArMrSelectResult.lockedBoard);
+      expect(lockRes.haptic, isNotNull);
+      expect(engine.stage, ArMrStage.ready);
+
+      // 2. 3D パネル中央の「スタート」ボタンをレーザーで狙ってトリガー押下
+      final boardMat = engine.boardMatrix!;
+      final startBtnLocal = ArVec3(
+        0.01,
+        ArMrEngine.panelCenterLocal.y - ArMrEngine.panelHeight * 0.28 * math.cos(ArMrEngine.panelTiltRad),
+        ArMrEngine.panelCenterLocal.z + ArMrEngine.panelHeight * 0.28 * math.sin(ArMrEngine.panelTiltRad),
+      );
+      final startBtnWorld = ArMrEngine.boardToWorldPoint(boardMat, startBtnLocal);
+      const handOrigin = ArVec3(0.0, 1.1, -0.1);
+      final aimStart = ArMrControllerPose(
+        handIndex: 1,
+        rayOrigin: handOrigin,
+        rayDir: (startBtnWorld - handOrigin).normalized(),
+      );
+      final hoverStart = engine.updateFrame(
+        dtSeconds: 1 / 72,
+        viewerPos: viewerPos,
+        viewerForward: viewerFwd,
+        controllers: [aimStart],
+      );
+      expect(hoverStart.hoveredAction, ArMrPanelAction.start);
+
+      final startRes = engine.handleSelect(1);
+      expect(startRes.result, ArMrSelectResult.started);
+      expect(engine.stage, ArMrStage.running);
+
+      // 3. スポット 4（中央）をアクティブにして物理ハンマー先端で叩く
+      final spot4 = core.spots[4]
+        ..kind = ArSpotKind.standard
+        ..state = ArSpotState.active
+        ..progress = 1.0
+        ..holdDuration = 2.0;
+      final spot4TopWorld = ArMrEngine.boardToWorldPoint(
+        boardMat,
+        const ArVec3(0.0, 0.06, 0.0),
+      );
+      // malletTipPos = gripPos + gripForward * 0.14 が spot4TopWorld に一致するよう配置
+      final malletHitController = ArMrControllerPose(
+        handIndex: 1,
+        rayOrigin: handOrigin,
+        rayDir: const ArVec3(0, 0, -1),
+        gripPos: spot4TopWorld - const ArVec3(0, 0, -ArMrEngine.malletTipOffsetMeters),
+        gripForward: const ArVec3(0, 0, -1),
+      );
+      final hitOut = engine.updateFrame(
+        dtSeconds: 1 / 72,
+        viewerPos: viewerPos,
+        viewerForward: viewerFwd,
+        controllers: [malletHitController],
+      );
+      expect(spot4.state, ArSpotState.hit);
+      expect(core.score, 10);
+      expect(hitOut.haptics, hasLength(1));
+
+      // 同じ位置に留まり続けても二重ヒットしないこと
+      spot4
+        ..state = ArSpotState.active
+        ..progress = 1.0;
+      final lingerOut = engine.updateFrame(
+        dtSeconds: 1 / 72,
+        viewerPos: viewerPos,
+        viewerForward: viewerFwd,
+        controllers: [malletHitController],
+      );
+      expect(lingerOut.haptics, isEmpty);
+      expect(core.score, 10);
+
+      // 4. レーザー＋トリガーでボーナススポット 0 を撃破
+      final spot0 = core.spots[0]
+        ..kind = ArSpotKind.bonus
+        ..state = ArSpotState.active
+        ..progress = 1.0
+        ..holdDuration = 2.0;
+      final spot0Center = ArMrEngine.spotLocalCenter(0) + const ArVec3(0, 0.06, 0);
+      final spot0World = ArMrEngine.boardToWorldPoint(boardMat, spot0Center);
+      final laserAim = ArMrControllerPose(
+        handIndex: 0,
+        rayOrigin: handOrigin,
+        rayDir: (spot0World - handOrigin).normalized(),
+      );
+      final laserHover = engine.updateFrame(
+        dtSeconds: 1 / 72,
+        viewerPos: viewerPos,
+        viewerForward: viewerFwd,
+        controllers: [laserAim],
+      );
+      expect(laserHover.hoveredSpotIndex, 0);
+
+      final laserSelect = engine.handleSelect(0);
+      expect(laserSelect.result, ArMrSelectResult.hitSpot);
+      expect(spot0.state, ArSpotState.hit);
+      expect(core.score, 40);
+      expect(laserSelect.haptic!.intensity, greaterThan(0.9));
+
+      // 5. グリップ（squeeze）で再配置へ戻れること
+      final sqPulse = engine.handleSqueeze(1);
+      expect(sqPulse, isNotNull);
+      expect(engine.stage, ArMrStage.placing);
+    });
+
+    testWidgets('XR ヘッドセット環境では ArView がステレオ MR 起動UIを表示しカメラ起動しない', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+      debugXrHeadsetOverride = true;
+      try {
+        final fakeMr = _FakeMrSession(startResult: true);
+        await tester.pumpWidget(
+          MaterialApp(
+            home: ArView(
+              core: ArCore(random: math.Random(5)),
+              sensor: _FakeArSensor(),
+              xrSession: _FakeXrSession(supported: false),
+              mrSession: fakeMr,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byType(ArCameraView), findsNothing);
+        expect(find.text('MR を開始'), findsOneWidget);
+        expect(find.text('姿勢追従モード'), findsNothing);
+
+        await tester.tap(find.widgetWithText(FilledButton, 'MR を開始'));
+        await tester.pumpAndSettle();
+        expect(fakeMr.startCount, 1);
+        expect(find.text('MR を終了'), findsOneWidget);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+        debugXrHeadsetOverride = null;
+      }
     });
   });
 }

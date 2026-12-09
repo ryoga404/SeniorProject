@@ -480,3 +480,138 @@ List<Offset>? projectHomographyBoardCorners({
   }
   return out;
 }
+
+// --- スマホ（Engine B: VIO ホモグラフィ）向け 3D 射影・盤面行列変換 ---
+
+/// スマホ単眼 3D WebGL 描画およびタップ投影に共通利用する 4×4 行列セット（列優先）。
+class ArMobile3dMatrices {
+  const ArMobile3dMatrices({
+    required this.viewMatrix,
+    required this.projectionMatrix,
+    required this.boardMatrix,
+  });
+
+  final Float32List viewMatrix;
+  final Float32List projectionMatrix;
+  final Float32List boardMatrix;
+}
+
+/// VIO 平面ホモグラフィ [homography] と任意の IMU 姿勢 [pose] から、
+/// 3D WebGL 描画と画面タップ投影に共通利用する厳密な 4×4 行列を構築する。
+///
+/// 盤面中心の投影座標は [projectSpotWithHomography] とサブピクセル精度で一致する。
+ArMobile3dMatrices? buildMobile3dMatricesFromHomography({
+  required ArHomography homography,
+  required Size sampleSize,
+  required Size viewport,
+  Offset refBoardCenterNorm = const Offset(0.5, 0.54),
+  double refCellSpacingNorm = 0.165,
+  double focalScale = 0.80,
+  double cellSpacingMeters = 0.14,
+  ArPose? pose,
+}) {
+  final sw = sampleSize.width;
+  final sh = sampleSize.height;
+  final vw = viewport.width;
+  final vh = viewport.height;
+  if (sw <= 1 || sh <= 1 || vw <= 1 || vh <= 1) return null;
+
+  final refCenter = Offset(
+    refBoardCenterNorm.dx * sw,
+    refBoardCenterNorm.dy * sh,
+  );
+  if (homography.homogeneousW(refCenter) <= 0.12) return null;
+  final liveSample = homography.project(refCenter);
+  if (liveSample == null) return null;
+
+  final scaleX = vw / sw;
+  final scaleY = vh / sh;
+  final sx = liveSample.dx * scaleX;
+  final sy = liveSample.dy * scaleY;
+
+  final minDim = math.min(sw, sh);
+  final stepSample = minDim * refCellSpacingNorm;
+  final jac = homography.localJacobian(refCenter, stepSample);
+  final uScreen = Offset(jac.axisU.dx * scaleX, jac.axisU.dy * scaleY);
+  final uLenPx = uScreen.distance.clamp(24.0, math.max(vw, vh) * 0.65);
+
+  final fPx = arFocalLength(viewport, focalScale: focalScale);
+  final depth = (fPx * cellSpacingMeters / uLenPx).clamp(0.32, 2.80);
+
+  // 透視射影行列（1px あたりの X/Y スケールを厳密一致）
+  const near = 0.04;
+  const far = 16.0;
+  const nf = 1.0 / (near - far);
+  final fx = (2.0 * fPx) / vw;
+  final fy = (2.0 * fPx) / vh;
+  final projectionMatrix = Float32List.fromList([
+    fx, 0, 0, 0, //
+    0, fy, 0, 0, //
+    0, 0, (far + near) * nf, -1, //
+    0, 0, (2.0 * far * near) * nf, 0, //
+  ]);
+
+  final viewMatrix = Float32List.fromList([
+    1, 0, 0, 0, //
+    0, 1, 0, 0, //
+    0, 0, 1, 0, //
+    0, 0, 0, 1, //
+  ]);
+
+  // カメラ空間における盤面中心の 3D 位置（投影すると (sx, sy) に完全一致）
+  final tx = ((sx - vw * 0.5) / fPx) * depth;
+  final ty = ((vh * 0.5 - sy) / fPx) * depth;
+  final tz = -depth;
+
+  // 画面上の盤面右方向ベクトル（Y 上向きカメラ空間）
+  final uDir = ArVec3(
+    uScreen.dx,
+    -uScreen.dy,
+    0.0,
+  ).normalized(const ArVec3(1.0, 0.0, 0.0));
+  final sUp = ArVec3(-uDir.y, uDir.x, 0.0).normalized(const ArVec3(0.0, 1.0, 0.0));
+
+  // 机面の 3D 法線 Y_b（IMU 重力があれば優先し、極端な角度での反転を防ぐ）
+  ArVec3 yAxis;
+  if (pose != null) {
+    final rawUp = ArVec3(pose.right.y, pose.up.y, -pose.forward.y);
+    final rawLen = rawUp.length;
+    if (rawLen > 0.2) {
+      final n = rawUp * (1.0 / rawLen);
+      // 机面を常に上から見下ろす向き（+Z カメラ側成分 >= 0.35）に保つ
+      if (n.z >= 0.35 && n.y >= 0.15) {
+        yAxis = n;
+      } else {
+        final safeZ = n.z.clamp(0.35, 0.92);
+        final safeY = math.max(0.28, n.y.abs());
+        yAxis = ArVec3(n.x * 0.6, safeY, safeZ).normalized(
+          const ArVec3(0.0, 0.743, 0.669),
+        );
+      }
+    } else {
+      yAxis = (sUp * 0.743 + const ArVec3(0.0, 0.0, 0.669)).normalized();
+    }
+  } else {
+    // IMU 未利用時: 自然な俯角（約 42°）の机面法線
+    yAxis = (sUp * 0.743 + const ArVec3(0.0, 0.0, 0.669)).normalized();
+  }
+
+  // 右手系の正規直交基底 (X_b, Y_b, Z_b) を構築
+  final xProj = uDir - yAxis * uDir.dot(yAxis);
+  final xAxis = xProj.normalized(const ArVec3(1.0, 0.0, 0.0));
+  final zAxis = xAxis.cross(yAxis).normalized(const ArVec3(0.0, -0.669, 0.743));
+  final orthoY = zAxis.cross(xAxis).normalized(const ArVec3(0.0, 0.743, 0.669));
+
+  final boardMatrix = Float32List.fromList([
+    xAxis.x, xAxis.y, xAxis.z, 0.0, // col 0 (+X)
+    orthoY.x, orthoY.y, orthoY.z, 0.0, // col 1 (+Y: 机面法線)
+    zAxis.x, zAxis.y, zAxis.z, 0.0, // col 2 (+Z: 手前＝カメラ向き)
+    tx, ty, tz, 1.0, // col 3 (盤面中心)
+  ]);
+
+  return ArMobile3dMatrices(
+    viewMatrix: viewMatrix,
+    projectionMatrix: projectionMatrix,
+    boardMatrix: boardMatrix,
+  );
+}

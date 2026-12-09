@@ -1,10 +1,23 @@
 import 'dart:ui' show VoidCallback;
 
+import 'ar_core.dart';
 import 'ar_xr_session.dart';
 
 class _StubArXrSession implements ArXrSession {
   @override
+  bool get hasNativeXrApi => false;
+
+  @override
   bool get isRunning => false;
+
+  @override
+  bool get renders3dScene => false;
+
+  @override
+  void bindCore(ArCore core) {}
+
+  @override
+  void setShowBoardFrame(bool show) {}
 
   @override
   Future<bool> isSupported() async => false;

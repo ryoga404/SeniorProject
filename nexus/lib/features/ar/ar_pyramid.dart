@@ -15,42 +15,36 @@ class ArImageLevel {
 
   /// 双線形補間で任意の実数座標の輝度値を取得する。
   double sampleBilinear(double x, double y) {
-    final cx = x.clamp(0.0, width - 1.001);
-    final cy = y.clamp(0.0, height - 1.001);
-    final x0 = cx.floor();
-    final y0 = cy.floor();
+    final maxX = width - 1.001;
+    final maxY = height - 1.001;
+    final cx = x < 0 ? 0.0 : (x > maxX ? maxX : x);
+    final cy = y < 0 ? 0.0 : (y > maxY ? maxY : y);
+    final x0 = cx.toInt();
+    final y0 = cy.toInt();
     final fx = cx - x0;
     final fy = cy - y0;
 
     final row0 = y0 * width + x0;
     final row1 = row0 + width;
-    final v00 = luma[row0].toDouble();
-    final v10 = luma[row0 + 1].toDouble();
-    final v01 = luma[row1].toDouble();
-    final v11 = luma[row1 + 1].toDouble();
+    final v00 = luma[row0];
+    final v10 = luma[row0 + 1];
+    final v01 = luma[row1];
+    final v11 = luma[row1 + 1];
 
     final top = v00 + (v10 - v00) * fx;
     final bot = v01 + (v11 - v01) * fx;
     return top + (bot - top) * fy;
   }
-
-  /// 双線形補間による中央差分勾配 `(gx, gy)`。
-  ({double gx, double gy}) gradientAt(double x, double y) {
-    final gx = 0.5 * (sampleBilinear(x + 1, y) - sampleBilinear(x - 1, y));
-    final gy = 0.5 * (sampleBilinear(x, y + 1) - sampleBilinear(x, y - 1));
-    return (gx: gx, gy: gy);
-  }
 }
 
-/// 3 階層グレースケール画像ピラミッド（Level 0: 原寸, 1: 1/2, 2: 1/4）。
+/// 2 階層グレースケール画像ピラミッド（Level 0: 原寸, Level 1: 1/2 平滑化）。
 class ArImagePyramid {
   const ArImagePyramid(this.levels);
 
   factory ArImagePyramid.build(Uint8List luma, int width, int height) {
     final l0 = ArImageLevel(width: width, height: height, luma: luma);
     final l1 = _downsample2x(l0);
-    final l2 = _downsample2x(l1);
-    return ArImagePyramid([l0, l1, l2]);
+    return ArImagePyramid([l0, l1]);
   }
 
   final List<ArImageLevel> levels;
@@ -64,17 +58,19 @@ class ArImagePyramid {
     final out = Uint8List(dstW * dstH);
     final s = src.luma;
     final sw = src.width;
+    final sh = src.height;
 
     for (var y = 0; y < dstH; y++) {
-      final sy0 = math.min(y * 2, src.height - 1);
-      final sy1 = math.min(sy0 + 1, src.height - 1);
+      final sy0 = y * 2 < sh ? y * 2 : sh - 1;
+      final sy1 = sy0 + 1 < sh ? sy0 + 1 : sh - 1;
       final r0 = sy0 * sw;
       final r1 = sy1 * sw;
       final dRow = y * dstW;
       for (var x = 0; x < dstW; x++) {
-        final sx0 = math.min(x * 2, sw - 1);
-        final sx1 = math.min(sx0 + 1, sw - 1);
-        out[dRow + x] = (s[r0 + sx0] + s[r0 + sx1] + s[r1 + sx0] + s[r1 + sx1]) >> 2;
+        final sx0 = x * 2 < sw ? x * 2 : sw - 1;
+        final sx1 = sx0 + 1 < sw ? sx0 + 1 : sw - 1;
+        out[dRow + x] =
+            (s[r0 + sx0] + s[r0 + sx1] + s[r1 + sx0] + s[r1 + sx1]) >> 2;
       }
     }
     return ArImageLevel(width: dstW, height: dstH, luma: out);
@@ -104,22 +100,22 @@ class ArBinaryDescriptor {
   final Uint32List words;
 }
 
-/// 4 象限バランス型 Shi-Tomasi コーナー検出および鮮明度（ラプラシアン分散）評価。
+/// コントラスト適応型 4 象限バランス Shi-Tomasi コーナー検出。
 ({
   List<ArKeypoint> keypoints,
   List<int> quadrantCounts,
   double sharpness,
 }) detectBalancedCorners(
   ArImageLevel level, {
-  int maxPerQuadrant = 12,
-  int minSpacing = 10,
-  double minResponse = 320.0,
+  int maxPerQuadrant = 7,
+  int minSpacing = 8,
+  double floorResponse = 45.0,
 }) {
   final w = level.width;
   final h = level.height;
   final luma = level.luma;
-  const margin = 12;
-  if (w <= margin * 2 + 8 || h <= margin * 2 + 8) {
+  const margin = 9;
+  if (w <= margin * 2 + 6 || h <= margin * 2 + 6) {
     return (
       keypoints: const [],
       quadrantCounts: const [0, 0, 0, 0],
@@ -127,10 +123,10 @@ class ArBinaryDescriptor {
     );
   }
 
-  final minX = math.max(margin, (w * 0.09).round());
-  final maxX = math.min(w - margin - 1, (w * 0.91).round());
-  final minY = math.max(margin, (h * 0.09).round());
-  final maxY = math.min(h - margin - 1, (h * 0.91).round());
+  final minX = math.max(margin, (w * 0.08).round());
+  final maxX = math.min(w - margin - 1, (w * 0.92).round());
+  final minY = math.max(margin, (h * 0.08).round());
+  final maxY = math.min(h - margin - 1, (h * 0.92).round());
 
   final halfX = w * 0.5;
   final halfY = h * 0.5;
@@ -140,6 +136,7 @@ class ArBinaryDescriptor {
     (_) => [],
   );
 
+  var maxResp = 0.0;
   var lapSumSq = 0.0;
   var lapCount = 0;
 
@@ -155,14 +152,15 @@ class ArBinaryDescriptor {
       lapSumSq += lap * lap;
       lapCount++;
 
+      // 3×3 構造テンソルで高速かつ鮮明にコーナー強度を算出
       var sxx = 0.0;
       var syy = 0.0;
       var sxy = 0.0;
-      for (var dy = -2; dy <= 2; dy++) {
+      for (var dy = -1; dy <= 1; dy++) {
         final row = (y + dy) * w;
         final rowUp = (y + dy - 1) * w;
         final rowDn = (y + dy + 1) * w;
-        for (var dx = -2; dx <= 2; dx++) {
+        for (var dx = -1; dx <= 1; dx++) {
           final ix = (luma[row + x + dx + 1] - luma[row + x + dx - 1])
               .toDouble();
           final iy = (luma[rowDn + x + dx] - luma[rowUp + x + dx]).toDouble();
@@ -172,18 +170,19 @@ class ArBinaryDescriptor {
         }
       }
 
-      // Shi-Tomasi 最小固有値 λ_min（1ピクセル平均へ正規化）
       final trace = sxx + syy;
       final diff = sxx - syy;
       final disc = math.sqrt(diff * diff + 4.0 * sxy * sxy);
-      final lambdaMin = 0.5 * (trace - disc) / 25.0;
-      if (lambdaMin < minResponse) continue;
+      final lambdaMin = 0.5 * (trace - disc) / 9.0;
+      if (lambdaMin < floorResponse) continue;
+      if (lambdaMin > maxResp) maxResp = lambdaMin;
 
       final qIdx = (y >= halfY ? 2 : 0) + (x >= halfX ? 1 : 0);
       buckets[qIdx].add((x: x, y: y, score: lambdaMin));
     }
   }
 
+  final adaptiveMin = math.max(floorResponse, maxResp * 0.04);
   final minDistSq = minSpacing * minSpacing;
   final selected = <ArKeypoint>[];
   final counts = List<int>.filled(4, 0);
@@ -191,6 +190,7 @@ class ArBinaryDescriptor {
   for (var q = 0; q < 4; q++) {
     final list = buckets[q]..sort((a, b) => b.score.compareTo(a.score));
     for (final c in list) {
+      if (c.score < adaptiveMin) break;
       var tooClose = false;
       for (final existing in selected) {
         final dx = c.x - existing.x;
@@ -281,18 +281,17 @@ double _centroidOrientation(ArImageLevel level, int cx, int cy) {
   return math.atan2(m01, m10);
 }
 
-/// 256 ペアの決定論 rBRIEF サンプリングテーブル（半径 11px 内）。
-final Float32List _briefPairs = _buildBriefPattern();
+/// 256 ペアの決定論 rBRIEF サンプリングテーブル（L1 画像上で半径 5.5px = L0 換算 11px）。
+final Float32List _briefPairsL1 = _buildBriefPattern();
 
 Float32List _buildBriefPattern() {
   final rng = math.Random(20261209);
   final out = Float32List(256 * 4);
   for (var i = 0; i < 256; i++) {
     for (var p = 0; p < 2; p++) {
-      // ガウス風に中心付近へ集めた点対を生成
       final u1 = math.max(1e-6, rng.nextDouble());
       final u2 = rng.nextDouble();
-      final r = (math.sqrt(-2.0 * math.log(u1)) * 4.2).clamp(1.0, 10.5);
+      final r = (math.sqrt(-2.0 * math.log(u1)) * 2.2).clamp(0.7, 5.2);
       final theta = 2.0 * math.pi * u2;
       out[i * 4 + p * 2] = r * math.cos(theta);
       out[i * 4 + p * 2 + 1] = r * math.sin(theta);
@@ -301,36 +300,41 @@ Float32List _buildBriefPattern() {
   return out;
 }
 
-/// 各キーポイントから 256-bit 回転不変 rBRIEF 記述子を抽出する。
+/// 事前平滑済みの L1 ピラミッド画像から 256-bit rBRIEF 記述子を高速抽出する。
 List<ArBinaryDescriptor> extractDescriptors(
-  ArImageLevel level,
+  ArImagePyramid pyramid,
   List<ArKeypoint> keypoints,
 ) {
+  final l1 = pyramid.levels[1];
   final out = <ArBinaryDescriptor>[];
-  const border = 12.0;
+  const borderL0 = 11.0;
+
   for (final kp in keypoints) {
-    if (kp.x < border ||
-        kp.x >= level.width - border ||
-        kp.y < border ||
-        kp.y >= level.height - border) {
+    if (kp.x < borderL0 ||
+        kp.x >= pyramid.width - borderL0 ||
+        kp.y < borderL0 ||
+        kp.y >= pyramid.height - borderL0) {
       continue;
     }
+    final lx = kp.x * 0.5;
+    final ly = kp.y * 0.5;
     final cosA = math.cos(kp.angle);
     final sinA = math.sin(kp.angle);
     final words = Uint32List(8);
 
     for (var i = 0; i < 256; i++) {
-      final ax = _briefPairs[i * 4];
-      final ay = _briefPairs[i * 4 + 1];
-      final bx = _briefPairs[i * 4 + 2];
-      final by = _briefPairs[i * 4 + 3];
+      final base = i * 4;
+      final ax = _briefPairsL1[base];
+      final ay = _briefPairsL1[base + 1];
+      final bx = _briefPairsL1[base + 2];
+      final by = _briefPairsL1[base + 3];
 
-      final rax = kp.x + ax * cosA - ay * sinA;
-      final ray = kp.y + ax * sinA + ay * cosA;
-      final rbx = kp.x + bx * cosA - by * sinA;
-      final rby = kp.y + bx * sinA + by * cosA;
+      final rax = lx + ax * cosA - ay * sinA;
+      final ray = ly + ax * sinA + ay * cosA;
+      final rbx = lx + bx * cosA - by * sinA;
+      final rby = ly + bx * sinA + by * cosA;
 
-      if (_sampleBox3x3(level, rax, ray) < _sampleBox3x3(level, rbx, rby)) {
+      if (l1.sampleBilinear(rax, ray) < l1.sampleBilinear(rbx, rby)) {
         words[i >> 5] |= 1 << (i & 31);
       }
     }
@@ -339,24 +343,11 @@ List<ArBinaryDescriptor> extractDescriptors(
   return out;
 }
 
-double _sampleBox3x3(ArImageLevel level, double x, double y) {
-  return (level.sampleBilinear(x - 1, y - 1) +
-          level.sampleBilinear(x, y - 1) +
-          level.sampleBilinear(x + 1, y - 1) +
-          level.sampleBilinear(x - 1, y) +
-          level.sampleBilinear(x, y) +
-          level.sampleBilinear(x + 1, y) +
-          level.sampleBilinear(x - 1, y + 1) +
-          level.sampleBilinear(x, y + 1) +
-          level.sampleBilinear(x + 1, y + 1)) /
-      9.0;
-}
-
 /// Lowe 比率検定＋相互一致による 256-bit rBRIEF マッチング。
 List<({int refIdx, int liveIdx, int distance})> matchDescriptors(
   List<ArBinaryDescriptor> refDesc,
   List<ArBinaryDescriptor> liveDesc, {
-  double ratioThreshold = 0.84,
+  double ratioThreshold = 0.85,
   int maxDistance = 84,
 }) {
   if (refDesc.isEmpty || liveDesc.isEmpty) return const [];
@@ -385,7 +376,6 @@ List<({int refIdx, int liveIdx, int distance})> matchDescriptors(
     }
   }
 
-  // 相互最良一致（クロスチェック）で誤対応を排除
   final liveBest = List<int>.filled(liveDesc.length, -1);
   for (var j = 0; j < liveDesc.length; j++) {
     final lw = liveDesc[j].words;

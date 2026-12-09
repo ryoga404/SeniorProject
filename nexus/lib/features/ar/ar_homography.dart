@@ -396,6 +396,211 @@ ArHomography? solveHomographyDlt(
   return (homography: refined!, inliers: finalInliers);
 }
 
+/// 最小二乗法で 4-DOF 相似変換（平行移動・回転・等方スケール）を解析解として求める。
+ArHomography? solveSimilarityLeastSquares(List<Offset> src, List<Offset> dst) {
+  final n = src.length;
+  if (n < 2 || dst.length != n) return null;
+
+  var sx = 0.0;
+  var sy = 0.0;
+  var dx = 0.0;
+  var dy = 0.0;
+  for (var i = 0; i < n; i++) {
+    sx += src[i].dx;
+    sy += src[i].dy;
+    dx += dst[i].dx;
+    dy += dst[i].dy;
+  }
+  sx /= n;
+  sy /= n;
+  dx /= n;
+  dy /= n;
+
+  var den = 0.0;
+  var numA = 0.0;
+  var numB = 0.0;
+  for (var i = 0; i < n; i++) {
+    final px = src[i].dx - sx;
+    final py = src[i].dy - sy;
+    final qx = dst[i].dx - dx;
+    final qy = dst[i].dy - dy;
+    den += px * px + py * py;
+    numA += px * qx + py * qy;
+    numB += px * qy - py * qx;
+  }
+  if (den < 1e-4) return null;
+
+  final a = numA / den;
+  final b = numB / den;
+  final scale = math.sqrt(a * a + b * b);
+  if (scale < 0.32 || scale > 3.2) return null;
+
+  final tx = dx - (a * sx - b * sy);
+  final ty = dy - (b * sx + a * sy);
+  return ArHomography.fromList([a, -b, tx, b, a, ty, 0, 0, 1]);
+}
+
+/// 2 点最小ソルバによる超頑健 4-DOF 相似変換 RANSAC。
+///
+/// 透視成分 `(h6, h7)` をゼロに拘束するため、台形崩壊や画面外への吹っ飛びが起きない。
+({ArHomography homography, List<int> inliers})? estimateSimilarityRansac({
+  required List<Offset> src,
+  required List<Offset> dst,
+  required Size frameSize,
+  double thresholdPx = 2.0,
+  int maxIterations = 70,
+  int minInliers = 6,
+  int seed = 1337,
+}) {
+  final n = src.length;
+  if (n < 2 || n < minInliers || dst.length != n) return null;
+
+  final rng = math.Random(seed);
+  final threshSq = thresholdPx * thresholdPx;
+  var bestInliers = <int>[];
+  var bestErrSum = double.infinity;
+
+  for (var iter = 0; iter < maxIterations; iter++) {
+    final i1 = rng.nextInt(n);
+    var i2 = rng.nextInt(n - 1);
+    if (i2 >= i1) i2++;
+
+    final p1 = src[i1];
+    final p2 = src[i2];
+    final q1 = dst[i1];
+    final q2 = dst[i2];
+
+    final pdx = p2.dx - p1.dx;
+    final pdy = p2.dy - p1.dy;
+    final den = pdx * pdx + pdy * pdy;
+    if (den < 25.0) continue;
+
+    final qdx = q2.dx - q1.dx;
+    final qdy = q2.dy - q1.dy;
+    final a = (pdx * qdx + pdy * qdy) / den;
+    final b = (pdx * qdy - pdy * qdx) / den;
+    final scaleSq = a * a + b * b;
+    if (scaleSq < 0.12 || scaleSq > 9.0) continue;
+
+    final tx = q1.dx - (a * p1.dx - b * p1.dy);
+    final ty = q1.dy - (b * p1.dx + a * p1.dy);
+
+    final inliers = <int>[];
+    var errSum = 0.0;
+    for (var i = 0; i < n; i++) {
+      final p = src[i];
+      final ex = (a * p.dx - b * p.dy + tx) - dst[i].dx;
+      final ey = (b * p.dx + a * p.dy + ty) - dst[i].dy;
+      final e2 = ex * ex + ey * ey;
+      if (e2 <= threshSq) {
+        inliers.add(i);
+        errSum += e2;
+      }
+    }
+
+    if (inliers.length > bestInliers.length ||
+        (inliers.length == bestInliers.length && errSum < bestErrSum)) {
+      bestInliers = inliers;
+      bestErrSum = errSum;
+      if (bestInliers.length >= (n * 0.85).ceil() && iter >= 16) break;
+    }
+  }
+
+  if (bestInliers.length < minInliers) return null;
+
+  final inSrc = [for (final i in bestInliers) src[i]];
+  final inDst = [for (final i in bestInliers) dst[i]];
+  final refined = solveSimilarityLeastSquares(inSrc, inDst);
+  if (refined == null || !refined.isPhysicallyValid(frameSize)) return null;
+
+  final finalInliers = <int>[];
+  for (var i = 0; i < n; i++) {
+    final p = refined.project(src[i]);
+    if (p == null) continue;
+    final dx = p.dx - dst[i].dx;
+    final dy = p.dy - dst[i].dy;
+    if (dx * dx + dy * dy <= threshSq * 1.25) {
+      finalInliers.add(i);
+    }
+  }
+  if (finalInliers.length < minInliers) return null;
+
+  return (homography: refined, inliers: finalInliers);
+}
+
+/// まず 4-DOF 相似変換で安全に推定し、インライアが画面全体に十分広がっている場合のみ
+/// 破綻しない範囲で 8-DOF ホモグラフィへアップグレードする。
+({ArHomography homography, List<int> inliers})? estimateRobustPlanarTransform({
+  required List<Offset> src,
+  required List<Offset> dst,
+  required Size frameSize,
+  double thresholdPx = 2.0,
+  int minInliers = 6,
+}) {
+  final sim = estimateSimilarityRansac(
+    src: src,
+    dst: dst,
+    frameSize: frameSize,
+    thresholdPx: thresholdPx,
+    minInliers: minInliers,
+  );
+  if (sim == null) return null;
+
+  // インライアが 14 点以上かつ画面面積の 18% 以上に広がっているときのみ 8-DOF を試す
+  if (sim.inliers.length >= 14) {
+    var minX = double.infinity;
+    var maxX = -double.infinity;
+    var minY = double.infinity;
+    var maxY = -double.infinity;
+    for (final i in sim.inliers) {
+      final p = src[i];
+      if (p.dx < minX) minX = p.dx;
+      if (p.dx > maxX) maxX = p.dx;
+      if (p.dy < minY) minY = p.dy;
+      if (p.dy > maxY) maxY = p.dy;
+    }
+    final spreadArea = (maxX - minX) * (maxY - minY);
+    final frameArea = frameSize.width * frameSize.height;
+    if (frameArea > 0 && spreadArea >= frameArea * 0.18) {
+      final h8 = estimateHomographyRansac(
+        src: src,
+        dst: dst,
+        frameSize: frameSize,
+        thresholdPx: thresholdPx,
+        maxIterations: 80,
+        minInliers: math.max(12, sim.inliers.length - 2),
+      );
+      if (h8 != null && _isCloseToSimilarity(h8.homography, sim.homography, frameSize)) {
+        return h8;
+      }
+    }
+  }
+
+  return sim;
+}
+
+bool _isCloseToSimilarity(
+  ArHomography h8,
+  ArHomography sim,
+  Size frameSize,
+) {
+  final w = frameSize.width;
+  final h = frameSize.height;
+  final maxAllowed = math.max(w, h) * 0.08;
+  for (final pt in [
+    Offset(w * 0.25, h * 0.25),
+    Offset(w * 0.75, h * 0.25),
+    Offset(w * 0.75, h * 0.75),
+    Offset(w * 0.25, h * 0.75),
+  ]) {
+    final p8 = h8.project(pt);
+    final ps = sim.project(pt);
+    if (p8 == null || ps == null) return false;
+    if ((p8 - ps).distance > maxAllowed) return false;
+  }
+  return true;
+}
+
 /// 机面に対する鉛直上向きベクトル（画面ピクセル単位）を算出する。
 ///
 /// センサー姿勢があれば重力ベクトルを優先し、無い場合はホモグラフィ分解 `H = K [r1 r2 t]` から算出する。

@@ -5,29 +5,34 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
+import 'ar_3d_scene_controller.dart';
 import 'ar_camera_view.dart';
 import 'ar_core.dart';
+import 'ar_gate_env.dart';
 import 'ar_homography.dart';
 import 'ar_layer_painter.dart';
+import 'ar_mr_session.dart';
 import 'ar_sensor.dart';
 import 'ar_spatial.dart';
 import 'ar_tracker.dart';
 import 'ar_xr_session.dart';
 
-enum _ArEngine { detecting, webXr, vioHomography }
+enum _ArEngine { detecting, webXr, webXrStereo, vioHomography }
 
 enum _ArStage { awaitingStart, scanning, ready, running, finished }
 
-/// 隠し機能として起動する AR ビュー。
+/// 隠し機能として起動する AR / MR ビュー。
 ///
-/// Android Chrome では OS 標準 ARCore（WebXR）、非対応ブラウザでは VIO 平面ホモグラフィ SLAM を
-/// 自動選択し、視点追従モードを持たず机面ロックのみで動作する。
+/// PICO 4 等の XR ヘッドセットではステレオ WebXR パススルー MR、
+/// Android Chrome では OS 標準 ARCore（WebXR）、非対応ブラウザでは VIO 平面ホモグラフィを
+/// 自動選択し、視点追従モードを持たず空間ロックのみで動作する。
 class ArView extends StatefulWidget {
   const ArView({
     super.key,
     this.core,
     this.sensor,
     this.xrSession,
+    this.mrSession,
     this.cameraViewOverride,
     this.initialHomographyForTest,
     this.initialSampleSizeForTest,
@@ -37,6 +42,7 @@ class ArView extends StatefulWidget {
   final ArCore? core;
   final ArSensor? sensor;
   final ArXrSession? xrSession;
+  final ArMrSession? mrSession;
   final Widget? cameraViewOverride;
   final ArHomography? initialHomographyForTest;
   final Size? initialSampleSizeForTest;
@@ -50,6 +56,8 @@ class _ArViewState extends State<ArView> with SingleTickerProviderStateMixin {
   late final ArCore _core;
   late final ArSensor _sensor;
   late final ArXrSession _xrSession;
+  late final ArMrSession _mrSession;
+  late final Ar3dSceneController _scene3d;
   late final ArSurfaceTracker _tracker;
   late final Ticker _ticker;
 
@@ -61,6 +69,7 @@ class _ArViewState extends State<ArView> with SingleTickerProviderStateMixin {
   ArCameraStatus _cameraStatus = ArCameraStatus.loading;
   bool _busyStart = false;
   bool _trackingLost = false;
+  String? _mrErrorMessage;
 
   // Engine A (WebXR ARCore) 状態
   ArXrFrameData? _xrFrame;
@@ -71,12 +80,11 @@ class _ArViewState extends State<ArView> with SingleTickerProviderStateMixin {
   ArPose? _lastLockedPose;
   int _lastVisualLockMs = 0;
   ArHomography? _lockedH;
-  Size _sampleSize = const Size(160, 214);
+  Size _sampleSize = const Size(108, 144);
   Offset _refBoardCenterNorm = const Offset(0.5, 0.54);
   int _inlierCount = 0;
   double _scanProgress = 0.0;
   int _scanFeatures = 0;
-  List<int> _scanQuadrants = const [0, 0, 0, 0];
   List<Offset> _scanFeatureNorms = const [];
   bool _needsTextureHint = false;
 
@@ -86,6 +94,14 @@ class _ArViewState extends State<ArView> with SingleTickerProviderStateMixin {
     _core = widget.core ?? ArCore();
     _sensor = widget.sensor ?? createArSensor();
     _xrSession = widget.xrSession ?? createArXrSession();
+    _xrSession.bindCore(_core);
+    _mrSession = widget.mrSession ?? createArMrSession();
+    _scene3d = Ar3dSceneController()
+      ..setOnReadyChanged(() {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) setState(() {});
+        });
+      });
     _tracker = ArSurfaceTracker();
     _ticker = createTicker(_onTick);
 
@@ -93,9 +109,13 @@ class _ArViewState extends State<ArView> with SingleTickerProviderStateMixin {
       _engine = _ArEngine.vioHomography;
       _stage = _ArStage.ready;
       _lockedH = widget.initialHomographyForTest;
-      _sampleSize = widget.initialSampleSizeForTest ?? const Size(160, 214);
-      _inlierCount = 24;
+      _sampleSize = widget.initialSampleSizeForTest ?? const Size(108, 144);
+      _inlierCount = 16;
       _cameraStatus = ArCameraStatus.active;
+    } else if (isXrHeadsetEnvironment()) {
+      _engine = _ArEngine.webXrStereo;
+    } else if (!_xrSession.hasNativeXrApi) {
+      _engine = _ArEngine.vioHomography;
     } else {
       unawaited(_detectEngine());
     }
@@ -111,8 +131,65 @@ class _ArViewState extends State<ArView> with SingleTickerProviderStateMixin {
     });
   }
 
+  void _startVioScan() {
+    _tracker.reset();
+    if (mounted) {
+      setState(() {
+        _lockedH = null;
+        _lastLockedPose = null;
+        _trackingLost = false;
+        _scanProgress = 0;
+        _scanFeatures = 0;
+        _scanFeatureNorms = const [];
+        _needsTextureHint = false;
+        _refBoardCenterNorm = const Offset(0.5, 0.54);
+        _stage = _ArStage.scanning;
+      });
+    }
+  }
+
   Future<void> _beginScan() async {
     if (_busyStart) return;
+
+    // PICO 4 等の XR ヘッドセット: ユーザージェスチャー同期スタック内でステレオ MR を起動
+    if (_engine == _ArEngine.webXrStereo) {
+      setState(() {
+        _busyStart = true;
+        _mrErrorMessage = null;
+      });
+      try {
+        final started = await _mrSession.start(
+          core: _core,
+          onEnded: _onMrSessionEnded,
+        );
+        if (!mounted) return;
+        if (started) {
+          setState(() => _stage = _ArStage.running);
+        } else {
+          setState(() {
+            _mrErrorMessage =
+                'WebXR MR セッションを開始できませんでした。\nPICO Browser でパススルー権限を許可して再試行してください。';
+          });
+        }
+      } finally {
+        if (mounted) {
+          setState(() => _busyStart = false);
+        }
+      }
+      return;
+    }
+
+    // iOS Safari 等、WebXR API 自体が存在しない環境では await を挟まず
+    // タップの同期コールスタック内で即座にセンサー許可を要求する
+    if (!_xrSession.hasNativeXrApi) {
+      _engine = _ArEngine.vioHomography;
+      if (!_sensor.isActive) {
+        unawaited(_sensor.requestPermissionAndStart(_onPoseUpdate));
+      }
+      _startVioScan();
+      return;
+    }
+
     setState(() => _busyStart = true);
 
     try {
@@ -138,25 +215,10 @@ class _ArViewState extends State<ArView> with SingleTickerProviderStateMixin {
         _engine = _ArEngine.vioHomography;
       }
 
-      // Engine B: センサー許可（iOS Safari 対応）を試行しつつスキャンを開始（拒否されても視覚のみで続行）
       if (!_sensor.isActive) {
         unawaited(_sensor.requestPermissionAndStart(_onPoseUpdate));
       }
-      _tracker.reset();
-      if (mounted) {
-        setState(() {
-          _lockedH = null;
-          _lastLockedPose = null;
-          _trackingLost = false;
-          _scanProgress = 0;
-          _scanFeatures = 0;
-          _scanQuadrants = const [0, 0, 0, 0];
-          _scanFeatureNorms = const [];
-          _needsTextureHint = false;
-          _refBoardCenterNorm = const Offset(0.5, 0.54);
-          _stage = _ArStage.scanning;
-        });
-      }
+      _startVioScan();
     } finally {
       if (mounted) {
         setState(() => _busyStart = false);
@@ -198,6 +260,13 @@ class _ArViewState extends State<ArView> with SingleTickerProviderStateMixin {
     });
   }
 
+  void _onMrSessionEnded() {
+    if (!mounted) return;
+    setState(() {
+      _stage = _ArStage.awaitingStart;
+    });
+  }
+
   Future<void> _lockXrHit() async {
     final ok = await _xrSession.lockAtCurrentHit();
     if (!mounted || !ok) return;
@@ -231,7 +300,6 @@ class _ArViewState extends State<ArView> with SingleTickerProviderStateMixin {
         _sampleSize = Size(width.toDouble(), height.toDouble());
         _scanProgress = status.progress;
         _scanFeatures = status.featureCount;
-        _scanQuadrants = status.quadrantCounts;
         _scanFeatureNorms = status.previewFeatureNorms;
         _needsTextureHint = status.needsTextureHint;
         if (status.isComplete) {
@@ -247,7 +315,11 @@ class _ArViewState extends State<ArView> with SingleTickerProviderStateMixin {
       return;
     }
 
-    final update = _tracker.processTrackFrame(sample, dtSeconds: dtSec);
+    final update = _tracker.processTrackFrame(
+      sample,
+      dtSeconds: dtSec,
+      nowMs: nowMs,
+    );
     setState(() {
       _sampleSize = update.sampleSize;
       if (update.state == ArTrackingState.locked && update.homography != null) {
@@ -307,19 +379,7 @@ class _ArViewState extends State<ArView> with SingleTickerProviderStateMixin {
       });
       return;
     }
-    _tracker.reset();
-    setState(() {
-      _lockedH = null;
-      _lastLockedPose = null;
-      _trackingLost = false;
-      _scanProgress = 0;
-      _scanFeatures = 0;
-      _scanQuadrants = const [0, 0, 0, 0];
-      _scanFeatureNorms = const [];
-      _needsTextureHint = false;
-      _refBoardCenterNorm = const Offset(0.5, 0.54);
-      _stage = _ArStage.scanning;
-    });
+    _startVioScan();
   }
 
   /// Engine B ロック中の 60fps 表示用ホモグラフィ（最大 50ms・8° 以内の微小 IMU 補間のみ）。
@@ -351,7 +411,23 @@ class _ArViewState extends State<ArView> with SingleTickerProviderStateMixin {
     return base;
   }
 
-  List<ProjectedSpot> _projectSpots(Size viewport) {
+  ArMobile3dMatrices? _computeVio3dMatrices(Size viewport) {
+    final h = _displayHomography();
+    if (h == null) return null;
+    return buildMobile3dMatricesFromHomography(
+      homography: h,
+      sampleSize: _sampleSize,
+      viewport: viewport,
+      refBoardCenterNorm: _refBoardCenterNorm,
+      focalScale: _tracker.calibratedFocalScale,
+      pose: _sensor.isActive ? _pose : null,
+    );
+  }
+
+  List<ProjectedSpot> _projectSpots(
+    Size viewport, {
+    ArMobile3dMatrices? vio3dOverride,
+  }) {
     if (_trackingLost) return const [];
 
     if (_engine == _ArEngine.webXr) {
@@ -369,6 +445,22 @@ class _ArViewState extends State<ArView> with SingleTickerProviderStateMixin {
             viewport: viewport,
           ),
       ];
+    }
+
+    if (_scene3d.is3dActive) {
+      final vio3d = vio3dOverride ?? _computeVio3dMatrices(viewport);
+      if (vio3d != null) {
+        return [
+          for (final spot in _core.spots)
+            projectSpotWithXrMatrices(
+              index: spot.index,
+              viewMatrix: vio3d.viewMatrix,
+              projectionMatrix: vio3d.projectionMatrix,
+              anchorMatrix: vio3d.boardMatrix,
+              viewport: viewport,
+            ),
+        ];
+      }
     }
 
     final h = _displayHomography();
@@ -480,59 +572,100 @@ class _ArViewState extends State<ArView> with SingleTickerProviderStateMixin {
     _ticker.dispose();
     _sensor.dispose();
     _xrSession.dispose();
+    _mrSession.dispose();
+    _scene3d.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final isStereoMr = _engine == _ArEngine.webXrStereo;
     final xrTransparent = _engine == _ArEngine.webXr && _xrSession.isRunning;
+    if (_engine == _ArEngine.webXr) {
+      _xrSession.setShowBoardFrame(_stage == _ArStage.ready);
+    }
 
     return Scaffold(
       backgroundColor: xrTransparent ? Colors.transparent : Colors.black,
       body: LayoutBuilder(
         builder: (context, constraints) {
           _viewport = Size(constraints.maxWidth, constraints.maxHeight);
-          final projected = _projectSpots(_viewport);
-          final boardCorners = _projectBoardCorners(_viewport);
+          final vio3d =
+              (!isStereoMr &&
+                  _engine == _ArEngine.vioHomography &&
+                  _scene3d.is3dActive &&
+                  !_trackingLost &&
+                  (_stage == _ArStage.ready ||
+                      _stage == _ArStage.running ||
+                      _stage == _ArStage.finished))
+              ? _computeVio3dMatrices(_viewport)
+              : null;
+
+          if (_scene3d.is3dActive) {
+            if (vio3d != null) {
+              _scene3d.update(
+                matrices: vio3d,
+                core: _core,
+                visible: true,
+                showBoardFrame: _stage == _ArStage.ready,
+              );
+            } else {
+              _scene3d.clear();
+            }
+          }
+
+          final render3dOverlayOnly =
+              (_engine == _ArEngine.webXr && _xrSession.renders3dScene) ||
+              (_engine == _ArEngine.vioHomography && _scene3d.is3dActive);
+          final projected = isStereoMr
+              ? const <ProjectedSpot>[]
+              : _projectSpots(_viewport, vio3dOverride: vio3d);
+          final boardCorners = isStereoMr
+              ? null
+              : _projectBoardCorners(_viewport);
 
           return Stack(
             fit: StackFit.expand,
             children: [
-              if (!xrTransparent)
+              if (!xrTransparent && !isStereoMr)
                 widget.cameraViewOverride ??
                     ArCameraView(
                       viewportSize: _viewport,
                       onFrame: _onCameraFrame,
+                      scene3dController: _scene3d,
                       onStatusChanged: (status) {
                         if (mounted && _cameraStatus != status) {
                           setState(() => _cameraStatus = status);
                         }
                       },
                     ),
-              GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTapDown: (details) => _handleTapDown(details, _viewport),
-                child: CustomPaint(
-                  painter: ArLayerPainter(
-                    spots: _core.spots,
-                    projectedSpots: projected,
-                    effects: _core.effects,
-                    boardCorners: boardCorners,
-                    showBoardGuide: _stage == _ArStage.ready,
-                    isScanning: _stage == _ArStage.scanning,
-                    isTrackingLost: _trackingLost,
-                    scanFeatureNorms: _scanFeatureNorms,
-                    scanQuadrantCounts: _scanQuadrants,
+              if (!isStereoMr)
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTapDown: (details) => _handleTapDown(details, _viewport),
+                  child: CustomPaint(
+                    painter: ArLayerPainter(
+                      spots: _core.spots,
+                      projectedSpots: projected,
+                      effects: _core.effects,
+                      boardCorners: boardCorners,
+                      showBoardGuide: _stage == _ArStage.ready,
+                      isScanning: _stage == _ArStage.scanning,
+                      isTrackingLost: _trackingLost,
+                      scanFeatureNorms: _scanFeatureNorms,
+                      render3dOverlayOnly: render3dOverlayOnly,
+                    ),
+                    child: const SizedBox.expand(),
                   ),
-                  child: const SizedBox.expand(),
                 ),
-              ),
               SafeArea(
                 child: Column(
                   children: [
                     _buildTopHud(),
                     const Spacer(),
-                    if (!xrTransparent &&
+                    if (isStereoMr)
+                      _buildStereoMrOverlay()
+                    else if (!xrTransparent &&
                         _cameraStatus == ArCameraStatus.unavailable)
                       _buildCameraDeniedOverlay()
                     else if (_trackingLost &&
@@ -644,13 +777,108 @@ class _ArViewState extends State<ArView> with SingleTickerProviderStateMixin {
               ),
             ),
           ),
-          const SizedBox(width: 8),
-          _HudCircleButton(
-            icon: Icons.center_focus_strong,
-            tooltip: '再スキャン',
-            onPressed: _stage == _ArStage.awaitingStart ? _beginScan : _rescan,
-          ),
+          if (_engine != _ArEngine.webXrStereo) ...[
+            const SizedBox(width: 8),
+            _HudCircleButton(
+              icon: Icons.center_focus_strong,
+              tooltip: '再スキャン',
+              onPressed: _stage == _ArStage.awaitingStart
+                  ? _beginScan
+                  : _rescan,
+            ),
+          ],
         ],
+      ),
+    );
+  }
+
+  Widget _buildStereoMrOverlay() {
+    final running = _mrSession.isRunning;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 24),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 460),
+        child: Container(
+          padding: const EdgeInsets.all(22),
+          decoration: BoxDecoration(
+            color: Colors.black.withValues(alpha: 0.82),
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: const Color(0x8800E5FF)),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 4,
+                ),
+                decoration: BoxDecoration(
+                  color: const Color(0x3300E5FF),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: const Color(0xFF00E5FF)),
+                ),
+                child: const Text(
+                  'ステレオ MR パススルー対応',
+                  style: TextStyle(
+                    color: Color(0xFF80F2FF),
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              const Text(
+                'MR 空間ターゲット',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 22,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                _mrErrorMessage ??
+                    (running
+                        ? 'MR セッション実行中です。ヘッドセット内で操作してください。'
+                        : '現実空間の机に 3×3 盤面を立体配置します。\nコントローラーで直接叩く／レーザー＋トリガーの両方に対応しています。'),
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: _mrErrorMessage != null
+                      ? Colors.amberAccent
+                      : Colors.white70,
+                  fontSize: 13,
+                  height: 1.5,
+                ),
+              ),
+              const SizedBox(height: 16),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton(
+                  onPressed: _busyStart
+                      ? null
+                      : (running ? () => unawaited(_mrSession.end()) : _beginScan),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: running
+                        ? Colors.redAccent
+                        : const Color(0xFF00E5FF),
+                    foregroundColor: Colors.black,
+                    minimumSize: const Size.fromHeight(48),
+                  ),
+                  child: Text(
+                    _busyStart
+                        ? '準備中...'
+                        : (running ? 'MR を終了' : 'MR を開始'),
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -803,7 +1031,7 @@ class _ArViewState extends State<ArView> with SingleTickerProviderStateMixin {
             Text(
               _needsTextureHint
                   ? '特徴点が不足しています。\nノート・ペン・コースターなど模様のあるものを机に置いてください'
-                  : '4つの枠に特徴点が揃うよう、カメラを机に向けて静止してください',
+                  : 'カメラを机に向けて少し静止してください',
               textAlign: TextAlign.center,
               style: TextStyle(
                 color: _needsTextureHint ? Colors.amberAccent : Colors.white70,

@@ -17,7 +17,7 @@ class ArLayerPainter extends CustomPainter {
     this.isScanning = false,
     this.isTrackingLost = false,
     this.scanFeatureNorms = const [],
-    this.scanQuadrantCounts = const [0, 0, 0, 0],
+    this.render3dOverlayOnly = false,
   });
 
   final List<ArSpot> spots;
@@ -28,7 +28,7 @@ class ArLayerPainter extends CustomPainter {
   final bool isScanning;
   final bool isTrackingLost;
   final List<Offset> scanFeatureNorms;
-  final List<int> scanQuadrantCounts;
+  final bool render3dOverlayOnly;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -41,26 +41,30 @@ class ArLayerPainter extends CustomPainter {
 
     if (isScanning) {
       if (boardCorners != null && boardCorners!.length == 4) {
-        _drawBoardQuad(canvas, boardCorners!, scanning: true);
+        if (!render3dOverlayOnly) {
+          _drawBoardQuad(canvas, boardCorners!, scanning: true);
+        }
       } else {
-        _drawQuadrantGuide(canvas, size);
+        _drawSimpleScanFrame(canvas, size);
       }
       _drawScanFeatures(canvas, size);
       return;
     }
 
-    if (showBoardGuide && boardCorners != null && boardCorners!.length == 4) {
-      _drawBoardQuad(canvas, boardCorners!, scanning: false);
-    }
+    if (!render3dOverlayOnly) {
+      if (showBoardGuide && boardCorners != null && boardCorners!.length == 4) {
+        _drawBoardQuad(canvas, boardCorners!, scanning: false);
+      }
 
-    final ordered = [
-      for (final p in projectedSpots)
-        if (p.isInFront && p.isOnScreen) p,
-    ]..sort((a, b) => b.depth.compareTo(a.depth));
+      final ordered = [
+        for (final p in projectedSpots)
+          if (p.isInFront && p.isOnScreen) p,
+      ]..sort((a, b) => b.depth.compareTo(a.depth));
 
-    for (final projected in ordered) {
-      final spot = spots[projected.index];
-      _drawSpot(canvas, spot, projected);
+      for (final projected in ordered) {
+        final spot = spots[projected.index];
+        _drawSpot(canvas, spot, projected);
+      }
     }
 
     _drawEffects(canvas);
@@ -101,38 +105,64 @@ class ArLayerPainter extends CustomPainter {
     );
   }
 
-  void _drawQuadrantGuide(Canvas canvas, Size size) {
+  void _drawSimpleScanFrame(Canvas canvas, Size size) {
     final area = Rect.fromLTRB(
-      size.width * 0.12,
-      size.height * 0.16,
-      size.width * 0.88,
-      size.height * 0.72,
+      size.width * 0.14,
+      size.height * 0.18,
+      size.width * 0.86,
+      size.height * 0.68,
     );
-    final midX = area.center.dx;
-    final midY = area.center.dy;
-    final quads = [
-      Rect.fromLTRB(area.left, area.top, midX - 4, midY - 4),
-      Rect.fromLTRB(midX + 4, area.top, area.right, midY - 4),
-      Rect.fromLTRB(area.left, midY + 4, midX - 4, area.bottom),
-      Rect.fromLTRB(midX + 4, midY + 4, area.right, area.bottom),
-    ];
+    final cornerLen = math.min(area.width, area.height) * 0.13;
+    final paint = Paint()
+      ..color = const Color(0xCC00E5FF)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.6
+      ..strokeCap = StrokeCap.round;
 
-    for (var i = 0; i < 4; i++) {
-      final ok = i < scanQuadrantCounts.length && scanQuadrantCounts[i] >= 5;
-      final rrect = RRect.fromRectAndRadius(quads[i], const Radius.circular(10));
-      canvas.drawRRect(
-        rrect,
-        Paint()
-          ..color = ok ? const Color(0x1C00E5FF) : const Color(0x0DFFFFFF),
-      );
-      canvas.drawRRect(
-        rrect,
-        Paint()
-          ..color = ok ? const Color(0xCC00E5FF) : const Color(0x55FFFFFF)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = ok ? 2.0 : 1.2,
-      );
-    }
+    // 左上
+    canvas.drawLine(
+      Offset(area.left, area.top + cornerLen),
+      Offset(area.left, area.top),
+      paint,
+    );
+    canvas.drawLine(
+      Offset(area.left, area.top),
+      Offset(area.left + cornerLen, area.top),
+      paint,
+    );
+    // 右上
+    canvas.drawLine(
+      Offset(area.right - cornerLen, area.top),
+      Offset(area.right, area.top),
+      paint,
+    );
+    canvas.drawLine(
+      Offset(area.right, area.top),
+      Offset(area.right, area.top + cornerLen),
+      paint,
+    );
+    // 左下
+    canvas.drawLine(
+      Offset(area.left, area.bottom - cornerLen),
+      Offset(area.left, area.bottom),
+      paint,
+    );
+    canvas.drawLine(
+      Offset(area.left, area.bottom),
+      Offset(area.left + cornerLen, area.bottom),
+      paint,
+    );
+    // 右下
+    canvas.drawLine(
+      Offset(area.right - cornerLen, area.bottom),
+      Offset(area.right, area.bottom),
+      paint,
+    );
+    canvas.drawLine(
+      Offset(area.right, area.bottom),
+      Offset(area.right, area.bottom - cornerLen),
+      paint,
+    );
   }
 
   void _drawBoardQuad(
