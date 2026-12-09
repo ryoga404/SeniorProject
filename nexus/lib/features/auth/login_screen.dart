@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../24/f24_view.dart';
 import 'auth_repository.dart';
 import 'auth_dev_config.dart';
 import 'auth_session.dart';
@@ -100,6 +101,13 @@ class _LoginScreenState extends State<LoginScreen> {
 
   Future<void> _submit() async {
     if (_busy) return;
+    // 隠しゲーム。メールアドレスの形式チェックより先に調べる
+    if (!_setup &&
+        _step == _Step.email &&
+        _email.text.trim() == kGame2048SecretWord) {
+      _openGame();
+      return;
+    }
     if (!(_formKey.currentState?.validate() ?? false)) return;
 
     if (_setup) {
@@ -125,6 +133,15 @@ class _LoginScreenState extends State<LoginScreen> {
           () => widget.session.verifyLoginCode(_email.text, _code.text),
         );
     }
+  }
+
+  /// ゲーム画面を重ねて開く。戻ったときに入力が残らないよう、先に消す
+  void _openGame() {
+    _email.clear();
+    setState(() => _error = null);
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => const Game2048Screen()),
+    );
   }
 
   /// 送信先の候補を調べる。1つだけならそのまま送り、複数なら選ばせる
