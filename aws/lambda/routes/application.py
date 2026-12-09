@@ -219,7 +219,7 @@ def _ensure_classroom_slot(tx_id: str, payload: dict[str, str], app_id: str) -> 
     usage_date = payload.get("usageDate")
     start = _minute(payload, "startMinute", "startHour")
     end = _minute(payload, "endMinute", "endHour")
-    if not usage_date or start is None or end is None or end <= start:
+    if not usage_date or start is None or end is None or start < 0 or end > 24 * 60 or end <= start:
         raise ApiError(400, "APPLICATION_PERMISSION", "教室使用日時と時間帯を正しく入力してください")
     room = db.query_one(
         "SELECT classroom_id FROM application_classrooms WHERE classroom_id = :cid AND enabled = TRUE LIMIT 1",
