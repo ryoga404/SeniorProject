@@ -109,6 +109,26 @@ void main() {
       expect(await repository.unreadCount('u2'), 1);
     });
 
+    test('既読通知だけを本人宛てから削除する', () async {
+      await repository.addAll([
+        _newFor('u1', title: '既読'),
+        _newFor('u1', title: '未読'),
+        _newFor('u2', title: '他人の既読'),
+      ]);
+      final mine = await repository.forUser('u1');
+      final theirs = (await repository.forUser('u2')).single;
+      await repository.markRead(
+        mine.firstWhere((n) => n.title == '既読').id,
+        userId: 'u1',
+      );
+      await repository.markRead(theirs.id, userId: 'u2');
+
+      await repository.deleteRead('u1');
+
+      expect((await repository.forUser('u1')).map((n) => n.title), ['未読']);
+      expect((await repository.forUser('u2')).map((n) => n.title), ['他人の既読']);
+    });
+
     test('OSの通知として表示済みにすると、未配信から外れる（既読とは別）', () async {
       await repository.addAll([_newFor('u1'), _newFor('u1')]);
       final pending = await repository.undelivered('u1');
@@ -500,6 +520,30 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(center.unreadCount, 0);
+    });
+
+    testWidgets('既読削除ボタンは「すべて既読」の隣にあり、既読だけ削除する', (tester) async {
+      await repository.addAll([
+        _newFor(userId, title: '既読通知'),
+        _newFor(userId, title: '未読通知'),
+      ]);
+      final items = await repository.forUser(userId);
+      await repository.markRead(
+        items.firstWhere((n) => n.title == '既読通知').id,
+        userId: userId,
+      );
+      await open(tester);
+
+      expect(find.text('すべて既読'), findsOneWidget);
+      expect(find.text('既読を削除'), findsOneWidget);
+      await tester.tap(find.text('既読を削除'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('削除する'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('既読通知'), findsNothing);
+      expect(find.text('未読通知'), findsOneWidget);
+      expect(center.unreadCount, 1);
     });
 
     testWidgets('OSの通知が許可されていないときは、案内を出す', (tester) async {

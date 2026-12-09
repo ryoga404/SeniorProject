@@ -671,6 +671,25 @@ void main() {
   });
 
   group('ApiNotificationRepository, ApiApplicationRepository & ApiAcademicRecordsRepository', () {
+    test('deletes read notifications through the authenticated endpoint', () async {
+      String? capturedRequest;
+      final mock = MockClient((request) async {
+        if (request.method == 'DELETE' &&
+            request.url.path == '/notifications/read') {
+          capturedRequest = '${request.method} ${request.url.path}';
+          return _jsonResponse({'ok': true});
+        }
+        return _jsonResponse({}, 404);
+      });
+
+      final notifications = ApiNotificationRepository(
+        ApiClient(baseUrl: 'https://api.example.test', httpClient: mock),
+      );
+      await notifications.deleteRead('u1');
+
+      expect(capturedRequest, 'DELETE /notifications/read');
+    });
+
     test('handles notifications, multi-step applications, and records error mapping', () async {
       final mock = MockClient((request) async {
         if (request.url.path == '/notifications' && request.method == 'GET') {

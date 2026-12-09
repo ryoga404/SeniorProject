@@ -75,6 +75,11 @@ class ApiNotificationRepository implements NotificationRepository {
   }
 
   @override
+  Future<void> deleteRead(String userId) async {
+    await _client.deleteJson('/notifications/read');
+  }
+
+  @override
   Future<void> markReadByRef(
     String userId, {
     required NotificationKind kind,

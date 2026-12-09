@@ -92,6 +92,29 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     await _load();
   }
 
+  Future<void> _deleteRead() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('既読通知を削除'),
+        content: const Text('既読の通知をすべて削除しますか？この操作は取り消せません。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('キャンセル'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('削除する'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await widget.center.deleteRead();
+    if (mounted) await _load();
+  }
+
   @override
   Widget build(BuildContext context) {
     final items = _items;
@@ -208,10 +231,23 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                     ],
                   ],
                 ),
-                TextButton(
-                  onPressed: unreadCount == 0 ? null : _markAllRead,
-                  style: TextButton.styleFrom(foregroundColor: kAppInk),
-                  child: const Text('すべて既読'),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextButton(
+                      onPressed: unreadCount == 0 ? null : _markAllRead,
+                      style: TextButton.styleFrom(foregroundColor: kAppInk),
+                      child: const Text('すべて既読'),
+                    ),
+                    TextButton.icon(
+                      onPressed: _deleteRead,
+                      style: TextButton.styleFrom(
+                        foregroundColor: Theme.of(context).colorScheme.error,
+                      ),
+                      icon: const Icon(Icons.delete_outline, size: 18),
+                      label: const Text('既読を削除'),
+                    ),
+                  ],
                 ),
               ],
             ),
