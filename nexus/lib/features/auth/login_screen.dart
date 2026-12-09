@@ -3,6 +3,8 @@ import 'package:flutter/services.dart';
 
 import '../24/f24_gate.dart';
 import '../24/f24_view.dart';
+import '../ar/ar_gate.dart';
+import '../ar/ar_view.dart';
 import 'auth_repository.dart';
 import 'auth_dev_config.dart';
 import 'auth_session.dart';
@@ -135,6 +137,10 @@ class _LoginScreenState extends State<LoginScreen> {
 
   Future<void> _submit() async {
     if (_busy) return;
+    if (!_setup && _step == _Step.email && ArGate.matches(_email.text)) {
+      _openAr();
+      return;
+    }
     if (!(_formKey.currentState?.validate() ?? false)) return;
 
     if (_setup) {
@@ -168,6 +174,15 @@ class _LoginScreenState extends State<LoginScreen> {
     setState(() => _error = null);
     Navigator.of(context).push(
       MaterialPageRoute<void>(builder: (_) => const F24View()),
+    );
+  }
+
+  void _openAr() {
+    FocusScope.of(context).unfocus();
+    _email.clear();
+    setState(() => _error = null);
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => const ArView()),
     );
   }
 
