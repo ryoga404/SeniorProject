@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../24/f24_flag.dart';
 import '../24/f24_gate.dart';
 import '../24/f24_view.dart';
 import '../ar/ar_gate.dart';
@@ -92,7 +93,7 @@ class _LoginScreenState extends State<LoginScreen> {
   void initState() {
     super.initState();
     // どこにもフォーカスがないときも受け取れるよう、キーボード全体を見る
-    HardwareKeyboard.instance.addHandler(_onHardwareKey);
+    if (kF24On) HardwareKeyboard.instance.addHandler(_onHardwareKey);
   }
 
   /// true を返すと、そのキーは入力欄に渡らない
@@ -151,7 +152,10 @@ class _LoginScreenState extends State<LoginScreen> {
 
   Future<void> _submit() async {
     if (_busy) return;
-    if (!_setup && _step == _Step.email && ArGate.matches(_email.text)) {
+    if (kF24On &&
+        !_setup &&
+        _step == _Step.email &&
+        ArGate.matches(_email.text)) {
       _openAr();
       return;
     }
@@ -189,6 +193,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
   /// 画面を重ねて開く。戻ったときに入力が残らないよう、先に消す
   void _openF24() {
+    if (!kF24On) return;
     _email.clear();
     setState(() => _error = null);
     Navigator.of(context)
@@ -196,6 +201,7 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   void _openAr() {
+    if (!kF24On) return;
     FocusScope.of(context).unfocus();
     _email.clear();
     setState(() => _error = null);

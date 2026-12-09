@@ -5,38 +5,12 @@ import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/services.dart';
 
+import 'f24_flag.dart';
+
 const String _digest =
-    'bfa0ec8bdf2946547879d50a68687ea32e2fa628db187357415858b633d194d9';
+    '538d7d9fe78e7baac47a9fbd6f2c68845ecca72dbdc2b47b4c5a0f5620ab8e93';
 
-const int _length = 4;
-
-/// 数字キー（上段とテンキー）。並び順がそのまま数字になる
-final List<List<LogicalKeyboardKey>> _digitKeys = [
-  [
-    LogicalKeyboardKey.digit0,
-    LogicalKeyboardKey.digit1,
-    LogicalKeyboardKey.digit2,
-    LogicalKeyboardKey.digit3,
-    LogicalKeyboardKey.digit4,
-    LogicalKeyboardKey.digit5,
-    LogicalKeyboardKey.digit6,
-    LogicalKeyboardKey.digit7,
-    LogicalKeyboardKey.digit8,
-    LogicalKeyboardKey.digit9,
-  ],
-  [
-    LogicalKeyboardKey.numpad0,
-    LogicalKeyboardKey.numpad1,
-    LogicalKeyboardKey.numpad2,
-    LogicalKeyboardKey.numpad3,
-    LogicalKeyboardKey.numpad4,
-    LogicalKeyboardKey.numpad5,
-    LogicalKeyboardKey.numpad6,
-    LogicalKeyboardKey.numpad7,
-    LogicalKeyboardKey.numpad8,
-    LogicalKeyboardKey.numpad9,
-  ],
-];
+const int _length = 5;
 
 /// 続けて押されたキーが、登録済みのハッシュと一致するか調べる。
 ///
@@ -48,6 +22,7 @@ class F24Gate {
 
   /// キー入力を1つ受け取り、並びがそろったら true を返す
   bool accept(KeyEvent event) {
+    if (!kF24On) return false;
     if (defaultTargetPlatform == TargetPlatform.android ||
         defaultTargetPlatform == TargetPlatform.iOS) {
       return false;
@@ -55,22 +30,33 @@ class F24Gate {
     // 離したときと、長押しの繰り返しは数えない
     if (event is! KeyDownEvent) return false;
 
-    for (final keys in _digitKeys) {
-      final digit = keys.indexOf(event.logicalKey);
-      if (digit < 0) continue;
-      _typed += '$digit';
-      if (_typed.length > _length) {
-        _typed = _typed.substring(_typed.length - _length);
-      }
-      if (_typed.length < _length) return false;
-      if (sha256.convert(utf8.encode(_typed)).toString() != _digest) {
-        return false;
-      }
-      clear();
-      return true;
+    // 修飾キー（Shift など）だけの入力は無視する
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.shiftLeft ||
+        key == LogicalKeyboardKey.shiftRight ||
+        key == LogicalKeyboardKey.capsLock) {
+      return false;
     }
-    // 数字以外のキーを挟んだら、最初からやり直し
+
+    // 文字キー（a〜z）。大文字・小文字は区別しない
+    final label = key.keyLabel.toLowerCase();
+    if (label.length != 1 ||
+        label.codeUnitAt(0) < 0x61 ||
+        label.codeUnitAt(0) > 0x7a) {
+      // それ以外のキーを挟んだら、最初からやり直し
+      clear();
+      return false;
+    }
+
+    _typed += label;
+    if (_typed.length > _length) {
+      _typed = _typed.substring(_typed.length - _length);
+    }
+    if (_typed.length < _length) return false;
+    if (sha256.convert(utf8.encode(_typed)).toString() != _digest) {
+      return false;
+    }
     clear();
-    return false;
+    return true;
   }
 }

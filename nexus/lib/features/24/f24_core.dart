@@ -1,108 +1,135 @@
 import 'dart:math';
 
-/// マスを寄せる向き
 enum F24Dir { up, down, left, right }
 
-/// 4x4 の盤面と計算ルール。画面には依存しない。
-///
-/// 値はメモリ上だけに持つ（端末にもAWSにも保存しない）。
+typedef F24P = Point<int>;
+
 class F24Core {
-  F24Core({Random? random}) : _random = random ?? Random() {
+  F24Core({Random? random}) : _r = random ?? Random() {
     reset();
   }
 
-  static const int size = 4;
+  static const int n = 20;
 
-  final Random _random;
+  final Random _r;
 
-  /// 左上から右へ、上の行から順に並べた盤面。0 は空きマス
-  final List<int> cells = List<int>.filled(size * size, 0);
+  List<F24P> a = [];
+  List<F24P> b = [];
+  F24P? c;
+  int s = 0;
+  bool x = false;
 
-  int score = 0;
+  F24Dir _d = F24Dir.right;
+  F24Dir _w = F24Dir.right;
+  int _t = 0;
 
-  int valueAt(int row, int column) => cells[row * size + column];
-
-  /// 盤面を空にして、最初の2つを置く
   void reset() {
-    cells.fillRange(0, cells.length, 0);
-    score = 0;
-    _spawn();
-    _spawn();
+    a = [const F24P(n ~/ 2, n ~/ 2), const F24P(n ~/ 2 - 1, n ~/ 2)];
+    b = [];
+    c = null;
+    s = 0;
+    x = false;
+    _d = F24Dir.right;
+    _w = F24Dir.right;
+    _t = 0;
+    _fill();
+    _drop();
   }
 
-  /// [direction] へ寄せる。盤面が変わったときだけ新しい値を1つ置いて true を返す
-  bool move(F24Dir direction) {
-    var moved = false;
-    for (var line = 0; line < size; line++) {
-      // 寄せる先を先頭にした、この列（行）のマス番号
-      final indexes = List<int>.generate(
-        size,
-        (i) => _indexOf(direction, line, i),
-      );
-      final values = [
-        for (final index in indexes)
-          if (cells[index] != 0) cells[index],
-      ];
-
-      // 同じ数が隣り合えば合体する。1回の操作で合体できるのは各マス1度だけ
-      final result = <int>[];
-      for (var i = 0; i < values.length; i++) {
-        if (i + 1 < values.length && values[i] == values[i + 1]) {
-          final merged = values[i] * 2;
-          result.add(merged);
-          score += merged;
-          i++;
-        } else {
-          result.add(values[i]);
-        }
-      }
-
-      for (var i = 0; i < size; i++) {
-        final value = i < result.length ? result[i] : 0;
-        if (cells[indexes[i]] != value) {
-          cells[indexes[i]] = value;
-          moved = true;
-        }
-      }
-    }
-    if (moved) _spawn();
-    return moved;
-  }
-
-  /// 空きマスがなく、隣り合う同じ数もなければ終了
-  bool get isOver {
-    for (var row = 0; row < size; row++) {
-      for (var column = 0; column < size; column++) {
-        final value = valueAt(row, column);
-        if (value == 0) return false;
-        if (column + 1 < size && value == valueAt(row, column + 1)) {
-          return false;
-        }
-        if (row + 1 < size && value == valueAt(row + 1, column)) {
-          return false;
-        }
-      }
-    }
-    return true;
-  }
-
-  int _indexOf(F24Dir direction, int line, int i) {
-    return switch (direction) {
-      F24Dir.left => line * size + i,
-      F24Dir.right => line * size + (size - 1 - i),
-      F24Dir.up => i * size + line,
-      F24Dir.down => (size - 1 - i) * size + line,
+  void turn(F24Dir d) {
+    final back = switch (_d) {
+      F24Dir.up => F24Dir.down,
+      F24Dir.down => F24Dir.up,
+      F24Dir.left => F24Dir.right,
+      F24Dir.right => F24Dir.left,
     };
+    if (d != back) _w = d;
   }
 
-  /// 空きマスのどこかに 2（9割）か 4（1割）を置く
-  void _spawn() {
-    final empty = [
-      for (var i = 0; i < cells.length; i++)
-        if (cells[i] == 0) i,
+  void step() {
+    if (x) return;
+    _d = _w;
+    final h = a.first;
+    final g = switch (_d) {
+      F24Dir.up => F24P(h.x, h.y - 1),
+      F24Dir.down => F24P(h.x, h.y + 1),
+      F24Dir.left => F24P(h.x - 1, h.y),
+      F24Dir.right => F24P(h.x + 1, h.y),
+    };
+    if (!_in(g)) {
+      // 壁の手前では止まって待ち、向きを変えたら進む
+      _foes();
+      return;
+    }
+    final eat = g == c;
+    final body = eat ? a : a.sublist(0, a.length - 1);
+    if (body.contains(g)) {
+      x = true;
+      return;
+    }
+    a.insert(0, g);
+    if (eat) {
+      s += 10;
+      c = null;
+      _drop();
+      _fill();
+    } else {
+      a.removeLast();
+    }
+    if (b.contains(g)) {
+      x = true;
+      return;
+    }
+
+    _foes();
+  }
+
+  void _foes() {
+    _t++;
+    if (_t % 2 == 0) {
+      b = [for (final e in b) _hop(e)];
+      if (b.any(a.contains)) x = true;
+    }
+  }
+
+  bool _in(F24P p) => p.x >= 0 && p.y >= 0 && p.x < n && p.y < n;
+
+  F24P _hop(F24P e) {
+    final o = [
+      F24P(e.x + 1, e.y),
+      F24P(e.x - 1, e.y),
+      F24P(e.x, e.y + 1),
+      F24P(e.x, e.y - 1),
+    ].where((p) => _in(p) && p != c && !b.contains(p)).toList();
+    if (o.isEmpty) return e;
+    return o[_r.nextInt(o.length)];
+  }
+
+  bool _free(F24P p) => !a.contains(p) && !b.contains(p) && p != c;
+
+  F24P? _pick({int far = 0}) {
+    final l = <F24P>[
+      for (var i = 0; i < n; i++)
+        for (var j = 0; j < n; j++)
+          if (_free(F24P(i, j)) &&
+              (far == 0 ||
+                  (i - a.first.x).abs() + (j - a.first.y).abs() >= far))
+            F24P(i, j),
     ];
-    if (empty.isEmpty) return;
-    cells[empty[_random.nextInt(empty.length)]] =
-        _random.nextInt(10) == 0 ? 4 : 2;
+    if (l.isEmpty) return null;
+    return l[_r.nextInt(l.length)];
+  }
+
+  void _drop() {
+    c = _pick();
+  }
+
+  void _fill() {
+    final want = min(4, 1 + s ~/ 50);
+    while (b.length < want) {
+      final p = _pick(far: 6);
+      if (p == null) return;
+      b.add(p);
+    }
   }
 }
