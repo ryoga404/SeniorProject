@@ -3,20 +3,26 @@ import 'package:flutter/foundation.dart'
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../auth/mono_form_theme.dart';
+import '../shell/mono_list_widgets.dart';
 import 'f24_core.dart';
 
-/// ログイン画面でこの文字を入力すると、ゲーム画面に移る
-const String kGame2048SecretWord = 'player';
+const double _cellSize = 76;
+const double _gap = 8;
+const double _panelPadding = 12;
 
-const Color _background = Color(0xFF300A24);
-const Color _boardColor = Color(0xFF858585);
-const double _tileSize = 84;
+/// パネルの枠線を含めた盤面の幅
+const double _boardWidth =
+    _cellSize * F24Core.size +
+    _gap * (F24Core.size - 1) +
+    _panelPadding * 2 +
+    2;
 
 /// 画面の短い辺がこれより小さければ、スマホサイズとして扱う
 const double _phoneBreakpoint = 600;
 
-/// 数ごとのタイルの色
-const Map<int, Color> _tileColors = {
+/// 数ごとのマスの色
+const Map<int, Color> _cellColors = {
   2: Color(0xFFCC1A12),
   4: Color(0xFFE8710A),
   8: Color(0xFFF2B705),
@@ -30,30 +36,34 @@ const Map<int, Color> _tileColors = {
   2048: Color(0xFFDB2777),
 };
 
-/// 2048 より大きいタイルの色
-const Color _overflowColor = Color(0xFF111111);
-
-/// 隠しゲーム 2048。矢印キーか上下左右ボタンで動かし、Esc か「戻る」で前の画面に戻る。
-class Game2048Screen extends StatefulWidget {
-  const Game2048Screen({super.key});
+class F24View extends StatefulWidget {
+  const F24View({super.key});
 
   @override
-  State<Game2048Screen> createState() => _Game2048ScreenState();
+  State<F24View> createState() => _F24ViewState();
 }
 
-class _Game2048ScreenState extends State<Game2048Screen> {
-  final Game2048Board _board = Game2048Board();
+class _F24ViewState extends State<F24View> {
+  final F24Core _core = F24Core();
 
-  static final Map<LogicalKeyboardKey, MoveDirection> _moveKeys = {
-    LogicalKeyboardKey.arrowUp: MoveDirection.up,
-    LogicalKeyboardKey.arrowDown: MoveDirection.down,
-    LogicalKeyboardKey.arrowLeft: MoveDirection.left,
-    LogicalKeyboardKey.arrowRight: MoveDirection.right,
+  static final Map<LogicalKeyboardKey, F24Dir> _moveKeys = {
+    LogicalKeyboardKey.arrowUp: F24Dir.up,
+    LogicalKeyboardKey.arrowDown: F24Dir.down,
+    LogicalKeyboardKey.arrowLeft: F24Dir.left,
+    LogicalKeyboardKey.arrowRight: F24Dir.right,
   };
 
   /// 矢印キーと画面のボタンは、どちらもここを通して同じ動きにする
-  void _move(MoveDirection direction) {
-    setState(() => _board.move(direction));
+  void _move(F24Dir direction) {
+    setState(() => _core.move(direction));
+  }
+
+  void _reset() {
+    setState(_core.reset);
+  }
+
+  void _close() {
+    Navigator.of(context).pop();
   }
 
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
@@ -65,11 +75,11 @@ class _Game2048ScreenState extends State<Game2048Screen> {
     }
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
     if (event.logicalKey == LogicalKeyboardKey.escape) {
-      Navigator.of(context).pop();
+      _close();
       return KeyEventResult.handled;
     }
     if (event.logicalKey == LogicalKeyboardKey.keyR) {
-      setState(_board.reset);
+      _reset();
       return KeyEventResult.handled;
     }
     return KeyEventResult.ignored;
@@ -77,76 +87,64 @@ class _Game2048ScreenState extends State<Game2048Screen> {
 
   @override
   Widget build(BuildContext context) {
-    const textStyle = TextStyle(
-      color: Colors.white,
-      fontSize: 20,
-      fontFamily: 'monospace',
-    );
-    const boardWidth = _tileSize * Game2048Board.size;
     // 横向きのスマホやタブレットのアプリでも操作できるよう、OSも見る
     final showPad =
         MediaQuery.sizeOf(context).shortestSide < _phoneBreakpoint ||
         defaultTargetPlatform == TargetPlatform.android ||
         defaultTargetPlatform == TargetPlatform.iOS;
 
-    return Scaffold(
-      backgroundColor: _background,
-      body: Focus(
+    // 他の画面と同じモノトーンの見た目にする
+    return Theme(
+      data: monoScreenTheme(Theme.of(context)),
+      child: Focus(
         autofocus: true,
         onKeyEvent: _onKey,
-        child: SafeArea(
-          child: Center(
-            child: Padding(
-              padding: const EdgeInsets.all(24),
-              // 小さい画面では全体を縮めて収める
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: DefaultTextStyle(
-                  style: textStyle,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      SizedBox(
-                        width: boardWidth,
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            const Text('2048'),
-                            Text('${_board.score} pts'),
-                          ],
+        child: Scaffold(
+          appBar: AppBar(
+            leading: IconButton(
+              tooltip: '戻る (Esc)',
+              icon: const Icon(Icons.arrow_back),
+              onPressed: _close,
+            ),
+            title: const Text('2048'),
+          ),
+          body: SafeArea(
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                // 小さい画面では全体を縮めて収める
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: SizedBox(
+                    width: _boardWidth,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _buildHeader(),
+                        const SizedBox(height: 12),
+                        _buildBoard(),
+                        const SizedBox(height: 12),
+                        SizedBox(
+                          height: 24,
+                          child: Text(
+                            _core.isOver ? 'GAME OVER' : '',
+                            style: const TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                              color: kMonoInk,
+                            ),
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 16),
-                      _buildBoard(),
-                      const SizedBox(height: 16),
-                      Text(
-                        _board.isGameOver ? 'GAME OVER' : ' ',
-                        style: const TextStyle(fontWeight: FontWeight.bold),
-                      ),
-                      const SizedBox(height: 8),
-                      if (showPad) _buildPad() else const Text('←,↑,→,↓'),
-                      const SizedBox(height: 8),
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          TextButton(
-                            onPressed: () => setState(_board.reset),
-                            style: TextButton.styleFrom(
-                              foregroundColor: Colors.white,
-                            ),
-                            child: const Text('やり直し (r)'),
+                        const SizedBox(height: 12),
+                        if (showPad)
+                          _buildPad()
+                        else
+                          const Text(
+                            '矢印キー: 移動　r: やり直し　Esc: 戻る',
+                            style: TextStyle(fontSize: 13, color: kMonoGrey),
                           ),
-                          const SizedBox(width: 16),
-                          TextButton(
-                            onPressed: () => Navigator.of(context).pop(),
-                            style: TextButton.styleFrom(
-                              foregroundColor: Colors.white,
-                            ),
-                            child: const Text('戻る (Esc)'),
-                          ),
-                        ],
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -157,73 +155,128 @@ class _Game2048ScreenState extends State<Game2048Screen> {
     );
   }
 
+  /// スコアと「やり直し」ボタン
+  Widget _buildHeader() {
+    return Row(
+      children: [
+        Expanded(
+          child: MonoPanel(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('スコア', style: kMonoColumnStyle),
+                  Text(
+                    '${_core.score}',
+                    style: const TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.w700,
+                      color: kMonoInk,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 12),
+        OutlinedButton.icon(
+          onPressed: _reset,
+          style: kMonoCompactOutlined,
+          icon: const Icon(Icons.refresh, size: 18),
+          label: const Text('やり直し'),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildBoard() {
+    return MonoPanel(
+      child: Padding(
+        // 枠線の1pxぶんを足す
+        padding: const EdgeInsets.all(_panelPadding + 1),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (var row = 0; row < F24Core.size; row++) ...[
+              if (row > 0) const SizedBox(height: _gap),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (var column = 0; column < F24Core.size; column++) ...[
+                    if (column > 0) const SizedBox(width: _gap),
+                    _buildCell(_core.valueAt(row, column)),
+                  ],
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCell(int value) {
+    return Container(
+      width: _cellSize,
+      height: _cellSize,
+      alignment: Alignment.center,
+      padding: const EdgeInsets.all(6),
+      decoration: BoxDecoration(
+        // 2048 より大きい数は黒
+        color: value == 0 ? kMonoSoft : _cellColors[value] ?? kMonoInk,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      // 桁が多いときは縮めて収める
+      child: value == 0
+          ? null
+          : FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                '$value',
+                style: const TextStyle(
+                  fontSize: 26,
+                  fontWeight: FontWeight.w700,
+                  color: Colors.white,
+                ),
+              ),
+            ),
+    );
+  }
+
   /// 上下左右のボタン。キーボードの矢印と同じ並びにする
   Widget _buildPad() {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        _buildPadButton(MoveDirection.up, Icons.keyboard_arrow_up, '上'),
-        const SizedBox(height: 8),
+        _buildPadButton(F24Dir.up, Icons.keyboard_arrow_up, '上'),
+        const SizedBox(height: _gap),
         Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            _buildPadButton(MoveDirection.left, Icons.keyboard_arrow_left, '左'),
-            const SizedBox(width: 8),
-            _buildPadButton(MoveDirection.down, Icons.keyboard_arrow_down, '下'),
-            const SizedBox(width: 8),
-            _buildPadButton(
-              MoveDirection.right,
-              Icons.keyboard_arrow_right,
-              '右',
-            ),
+            _buildPadButton(F24Dir.left, Icons.keyboard_arrow_left, '左'),
+            const SizedBox(width: _gap),
+            _buildPadButton(F24Dir.down, Icons.keyboard_arrow_down, '下'),
+            const SizedBox(width: _gap),
+            _buildPadButton(F24Dir.right, Icons.keyboard_arrow_right, '右'),
           ],
         ),
       ],
     );
   }
 
-  Widget _buildPadButton(MoveDirection direction, IconData icon, String label) {
-    return IconButton.filled(
+  Widget _buildPadButton(F24Dir direction, IconData icon, String label) {
+    return IconButton(
       onPressed: () => _move(direction),
       icon: Icon(icon, semanticLabel: label),
-      iconSize: 40,
+      iconSize: 36,
       style: IconButton.styleFrom(
-        backgroundColor: _boardColor,
-        foregroundColor: Colors.white,
-        minimumSize: const Size(80, 64),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-      ),
-    );
-  }
-
-  Widget _buildBoard() {
-    return ColoredBox(
-      color: _boardColor,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          for (var row = 0; row < Game2048Board.size; row++)
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                for (var column = 0; column < Game2048Board.size; column++)
-                  _buildTile(_board.valueAt(row, column)),
-              ],
-            ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildTile(int value) {
-    return Container(
-      width: _tileSize,
-      height: _tileSize,
-      alignment: Alignment.center,
-      color: value == 0 ? null : _tileColors[value] ?? _overflowColor,
-      child: Text(
-        value == 0 ? '·' : '$value',
-        style: const TextStyle(fontWeight: FontWeight.bold),
+        backgroundColor: Colors.white,
+        foregroundColor: kMonoInk,
+        side: const BorderSide(color: kMonoLine),
+        minimumSize: const Size(80, 60),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       ),
     );
   }
