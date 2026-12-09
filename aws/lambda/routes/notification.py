@@ -136,6 +136,13 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
         )
         return 200, {"ok": True}
 
+    if path == "/notifications/read" and method == "DELETE":
+        db.execute(
+            "DELETE FROM notifications WHERE user_id = :uid AND read_at IS NOT NULL",
+            {"uid": uid},
+        )
+        return 200, {"ok": True}
+
     if path == "/notifications/read-by-ref" and method == "POST":
         kind = str(body.get("kind") or "")
         ref_id = str(body.get("refId") or "")

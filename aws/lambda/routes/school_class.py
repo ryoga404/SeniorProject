@@ -76,12 +76,15 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
             with db.transaction() as tx:
                 if not db.query_one("SELECT course_id FROM courses WHERE course_id = :id LIMIT 1", {"id": cid}, tx_id=tx):
                     raise ApiError(404, "COURSE_NOT_FOUND", f"学科「{cid}」が見つかりません", {"courseId": cid})
-                max_row = db.query_one(
-                    "SELECT COALESCE(MAX(grade), 0) AS max_grade FROM classes WHERE course_id = :id",
+                class_rows = db.query(
+                    "SELECT grade, extra_grades FROM classes WHERE course_id = :id",
                     {"id": cid},
                     tx_id=tx,
                 )
-                max_grade = int((max_row or {}).get("max_grade") or 0)
+                max_grade = max(
+                    (max([int(r["grade"]), *decode_extra_grades(r.get("extra_grades"))]) for r in class_rows),
+                    default=0,
+                )
                 if years < max_grade:
                     raise ApiError(
                         409,
