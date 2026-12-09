@@ -2,287 +2,814 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' show Offset, Size;
 
+import 'ar_homography.dart';
+import 'ar_pyramid.dart';
 import 'ar_spatial.dart';
 
-/// カメラ映像の縮小グレースケールフレームと撮影時の姿勢。
+/// 平面トラッキングの状態（視点追従フォールバックは持たない）。
+enum ArTrackingState { scanning, locked, lost }
+
+/// カメラ映像の縮小グレースケールフレームと撮影時の姿勢（任意）。
 class ArFrameSample {
   const ArFrameSample({
     required this.width,
     required this.height,
     required this.luma,
-    required this.pose,
+    this.pose,
   });
 
   final int width;
   final int height;
   final Uint8List luma;
-  final ArPose pose;
-}
-
-/// スキャンで登録された机面上の特徴点ランドマーク。
-class ArLandmark {
-  const ArLandmark({
-    required this.localOffset,
-    required this.template,
-    required this.normX,
-    required this.normY,
-  });
-
-  /// アンカー中心からの水平面上オフセット（localOffset.y == 0）。
-  final ArVec3 localOffset;
-
-  /// 平均0・L2ノルム1に正規化された 9×9 ZNCC パッチ。
-  final Float32List template;
-
-  final double normX;
-  final double normY;
-}
-
-/// 特定視点から取得された机面ランドマーク群のキーフレーム。
-class ArKeyframe {
-  const ArKeyframe({required this.pose, required this.landmarks});
-
-  final ArPose pose;
-  final List<ArLandmark> landmarks;
+  final ArPose? pose;
 }
 
 /// 事前スキャンの進行状況。
 class ArScanStatus {
   const ArScanStatus({
     required this.progress,
-    required this.keyframeCount,
-    required this.landmarkCount,
-    required this.calibratedFocalScale,
+    required this.featureCount,
+    required this.quadrantCounts,
     required this.previewFeatureNorms,
+    required this.needsTextureHint,
     required this.isComplete,
   });
 
   final double progress;
-  final int keyframeCount;
-  final int landmarkCount;
-  final double calibratedFocalScale;
+  final int featureCount;
+  final List<int> quadrantCounts;
   final List<Offset> previewFeatureNorms;
+  final bool needsTextureHint;
   final bool isComplete;
 }
 
-/// キーフレーム照合（閉ループ再位置推定）によるアンカー補正量。
-class ArLocalizationUpdate {
-  const ArLocalizationUpdate({
-    required this.dxPx,
-    required this.dyPx,
-    required this.scaleRatio,
-    required this.yawCorrectionRad,
-    required this.matchedLandmarks,
-    required this.locked,
+/// フレーム追跡結果。
+class ArTrackUpdate {
+  const ArTrackUpdate({
+    required this.state,
+    required this.homography,
+    required this.inlierCount,
+    required this.calibratedFocalScale,
+    required this.sampleSize,
   });
 
-  final double dxPx;
-  final double dyPx;
-  final double scaleRatio;
-  final double yawCorrectionRad;
-  final int matchedLandmarks;
-  final bool locked;
+  final ArTrackingState state;
+  final ArHomography? homography;
+  final int inlierCount;
+  final double calibratedFocalScale;
+  final Size sampleSize;
 }
 
-class _Corner {
-  const _Corner(this.x, this.y, this.score);
-
-  final int x;
-  final int y;
-  final double score;
-}
-
-class _LandmarkMatch {
-  const _LandmarkMatch({
-    required this.predPos,
-    required this.measPos,
-    required this.errX,
-    required this.errY,
+class _RefPatch {
+  const _RefPatch({
+    required this.keypoint,
+    required this.zeroMean,
+    required this.norm,
   });
 
-  final Offset predPos;
-  final Offset measPos;
-  final double errX;
-  final double errY;
+  final ArKeypoint keypoint;
+  final Float32List zeroMean;
+  final double norm;
 }
 
-/// 事前スキャンで机面のキーフレーム地図を構築し、
-/// 以降は登録済みランドマークへ ZNCC で直接照合することで累積ズレを防ぐ。
+class _AuxKeyframe {
+  const _AuxKeyframe({
+    required this.descriptors,
+    required this.refToAux,
+  });
+
+  final List<ArBinaryDescriptor> descriptors;
+
+  /// 基準キーフレーム R0 → この補助キーフレームへのホモグラフィ。
+  final ArHomography refToAux;
+}
+
+/// 4 段階ビジュアル慣性（VIO）平面ホモグラフィトラッカー。
+///
+/// 1. 4 象限 Shi-Tomasi 事前スキャン＋基準キーフレーム R0 登録
+/// 2. IMU 事前予測付き 3 階層ピラミッド KLT＋Forward-Backward 誤差チェック
+/// 3. 局所ヤコビアンによるアフィン変形 R0 直接照合（ゼロドリフト核）
+/// 4. rBRIEF 記述子＋RANSAC による自動再検出
 class ArSurfaceTracker {
-  static const int _patchHalf = 4;
-  static const int _patchSide = _patchHalf * 2 + 1; // 9
-  static const int _patchPixels = _patchSide * _patchSide; // 81
-  static const int _searchRadius = 10;
-  static const double _minPatchStd = 8.0;
+  static const int _patchHalf = 3; // 7×7 パッチ
+  static const int _patchSide = _patchHalf * 2 + 1;
+  static const int _patchPixels = _patchSide * _patchSide; // 49
 
-  final List<ArKeyframe> _keyframes = [];
-  final List<double> _focalSamples = [];
-
+  ArTrackingState state = ArTrackingState.scanning;
   double calibratedFocalScale = 0.80;
-  ArFrameSample? _prevScanFrame;
-  int _scanFramesProcessed = 0;
 
-  bool get hasMap => _keyframes.isNotEmpty;
+  ArImagePyramid? _refPyramid;
+  Size _refSize = const Size(160, 214);
+  final List<_RefPatch> _refPatches = [];
+  List<ArBinaryDescriptor> _refDescriptors = const [];
+  final List<_AuxKeyframe> _auxKeyframes = [];
 
-  int get totalLandmarks =>
-      _keyframes.fold<int>(0, (sum, kf) => sum + kf.landmarks.length);
+  ArImagePyramid? _prevPyramid;
+  ArPose? _prevPose;
+  ArHomography _currentH = ArHomography.identity();
+  final ArCornerStabilizer _stabilizer = ArCornerStabilizer();
+
+  // スキャン中の状態
+  int _scanFrames = 0;
+  int _stableGoodFrames = 0;
+  final List<double> _focalSamples = [];
+  int _lostFrames = 0;
+
+  bool get hasReference => _refPyramid != null;
+  Size get referenceSize => _refSize;
+  ArHomography get currentHomography => _currentH;
 
   void reset() {
-    _keyframes.clear();
-    _focalSamples.clear();
+    state = ArTrackingState.scanning;
     calibratedFocalScale = 0.80;
-    _prevScanFrame = null;
-    _scanFramesProcessed = 0;
+    _refPyramid = null;
+    _refPatches.clear();
+    _refDescriptors = const [];
+    _auxKeyframes.clear();
+    _prevPyramid = null;
+    _prevPose = null;
+    _currentH = ArHomography.identity();
+    _stabilizer.reset();
+    _scanFrames = 0;
+    _stableGoodFrames = 0;
+    _focalSamples.clear();
+    _lostFrames = 0;
   }
 
-  /// 事前スキャン中のフレームを解析し、特徴点登録と画角キャリブレーションを行う。
-  ArScanStatus processScanFrame({
-    required ArFrameSample frame,
-    required ArPlaneAnchor anchor,
-    required Size viewport,
-  }) {
-    _scanFramesProcessed++;
-    final corners = _detectCorners(frame.luma, frame.width, frame.height);
+  /// Stage 1: 4 象限バランス＆鮮明度を満たす基準キーフレーム R0 を構築する。
+  ArScanStatus processScanFrame(ArFrameSample frame) {
+    _scanFrames++;
+    final sampleSize = Size(frame.width.toDouble(), frame.height.toDouble());
+    final pyr = ArImagePyramid.build(frame.luma, frame.width, frame.height);
+    final detected = detectBalancedCorners(pyr.levels[0]);
+
     final previewNorms = [
-      for (final c in corners)
-        Offset(c.x / frame.width, c.y / frame.height),
+      for (final kp in detected.keypoints)
+        Offset(kp.x / frame.width, kp.y / frame.height),
     ];
 
-    final prev = _prevScanFrame;
-    if (prev != null &&
-        prev.width == frame.width &&
-        prev.height == frame.height &&
-        viewport.width > 0 &&
-        viewport.height > 0) {
-      _tryCalibrateFocal(prev, frame, viewport);
+    // センサー併用時はスキャン中のわずかな回転から実画角を自動校正する
+    if (_prevPyramid != null &&
+        _prevPose != null &&
+        frame.pose != null &&
+        _prevPyramid!.width == frame.width &&
+        _prevPyramid!.height == frame.height) {
+      _tryCalibrateFocal(
+        prevPyr: _prevPyramid!,
+        currPyr: pyr,
+        prevPose: _prevPose!,
+        currPose: frame.pose!,
+        keypoints: detected.keypoints,
+      );
     }
 
-    if (corners.length >= 6 && _shouldCaptureKeyframe(frame.pose)) {
-      final landmarks = <ArLandmark>[];
-      for (final c in corners) {
-        final norm = Offset(c.x / frame.width, c.y / frame.height);
-        final ray = rayFromNormalizedScreen(
-          norm,
-          frame.pose,
-          viewport,
-          focalScale: calibratedFocalScale,
-        );
-        if (ray.y.abs() <= 0.12 || (ray.y * anchor.origin.y) <= 0) continue;
-        final t = anchor.origin.y / ray.y;
-        if (t < 0.25 || t > 3.5) continue;
+    final coveredQuadrants = detected.quadrantCounts
+        .where((c) => c >= 5)
+        .length;
+    final goodFrame =
+        detected.keypoints.length >= 24 &&
+        coveredQuadrants >= 3 &&
+        detected.sharpness >= 36.0;
 
-        final template = _extractNormalizedPatch(
-          frame.luma,
-          frame.width,
-          c.x,
-          c.y,
-        );
-        if (template == null) continue;
-
-        final hitWorld = ArVec3(ray.x * t, anchor.origin.y, ray.z * t);
-        final localOffset = ArVec3(
-          hitWorld.x - anchor.origin.x,
-          0,
-          hitWorld.z - anchor.origin.z,
-        );
-        landmarks.add(
-          ArLandmark(
-            localOffset: localOffset,
-            template: template,
-            normX: norm.dx,
-            normY: norm.dy,
-          ),
-        );
-      }
-      if (landmarks.length >= 6) {
-        _keyframes.add(ArKeyframe(pose: frame.pose, landmarks: landmarks));
-      }
+    if (goodFrame) {
+      _stableGoodFrames++;
+    } else {
+      _stableGoodFrames = math.max(0, _stableGoodFrames - 1);
     }
 
-    _prevScanFrame = frame;
+    _prevPyramid = pyr;
+    _prevPose = frame.pose;
 
-    final landmarkFactor = (totalLandmarks / 32.0).clamp(0.0, 1.0);
-    final keyframeFactor = (_keyframes.length / 3.0).clamp(0.0, 1.0);
-    final frameFactor = (_scanFramesProcessed / 28.0).clamp(0.0, 1.0);
+    final countFactor = (detected.keypoints.length / 28.0).clamp(0.0, 1.0);
+    final quadFactor = (coveredQuadrants / 4.0).clamp(0.0, 1.0);
+    final stableFactor = (_stableGoodFrames / 3.0).clamp(0.0, 1.0);
     final progress =
-        landmarkFactor * 0.45 + keyframeFactor * 0.40 + frameFactor * 0.15;
+        countFactor * 0.35 + quadFactor * 0.35 + stableFactor * 0.30;
 
-    final isComplete =
-        (_keyframes.length >= 3 && totalLandmarks >= 20) ||
-        (_keyframes.length >= 2 && _scanFramesProcessed >= 35) ||
-        (_keyframes.isNotEmpty && _scanFramesProcessed >= 55);
+    final isComplete = _stableGoodFrames >= 3;
+    if (isComplete) {
+      _lockReferenceKeyframe(pyr, detected.keypoints, sampleSize, frame.pose);
+    }
 
     return ArScanStatus(
-      progress: isComplete ? 1.0 : progress.clamp(0.0, 0.99),
-      keyframeCount: _keyframes.length,
-      landmarkCount: totalLandmarks,
-      calibratedFocalScale: calibratedFocalScale,
+      progress: isComplete ? 1.0 : progress.clamp(0.0, 0.98),
+      featureCount: detected.keypoints.length,
+      quadrantCounts: detected.quadrantCounts,
       previewFeatureNorms: previewNorms,
+      needsTextureHint: _scanFrames >= 10 && detected.keypoints.length < 18,
       isComplete: isComplete,
     );
   }
 
-  bool _shouldCaptureKeyframe(ArPose pose) {
-    if (_keyframes.isEmpty) return true;
-    if (_keyframes.length >= 4) return false;
-
-    const minAngleCos = 0.996; // 約 5.1°
-    var maxDot = -1.0;
-    for (final kf in _keyframes) {
-      final d = kf.pose.forward.dot(pose.forward);
-      if (d > maxDot) maxDot = d;
-    }
-    if (maxDot < minAngleCos) return true;
-    return _keyframes.length < 2 && _scanFramesProcessed >= 15;
+  void _lockReferenceKeyframe(
+    ArImagePyramid pyr,
+    List<ArKeypoint> keypoints,
+    Size sampleSize,
+    ArPose? pose,
+  ) {
+    _refPyramid = pyr;
+    _refSize = sampleSize;
+    _refPatches
+      ..clear()
+      ..addAll(_extractRefPatches(pyr.levels[0], keypoints));
+    _refDescriptors = extractDescriptors(pyr.levels[0], keypoints);
+    _auxKeyframes.clear();
+    _prevPyramid = pyr;
+    _prevPose = pose;
+    _currentH = ArHomography.identity();
+    _stabilizer.reset();
+    _lostFrames = 0;
+    state = ArTrackingState.locked;
   }
 
-  void _tryCalibrateFocal(
-    ArFrameSample prev,
-    ArFrameSample curr,
-    Size viewport,
-  ) {
-    final dYaw = curr.pose.forward.dot(prev.pose.right);
-    final dPitch = curr.pose.forward.dot(prev.pose.up);
-    final rotMag = math.sqrt(dYaw * dYaw + dPitch * dPitch);
-    if (rotMag < 0.014 || rotMag > 0.25) return;
+  /// Stage 2 + 3 + 4: 毎フレームのホモグラフィ追跡およびロスト時の自動再検出。
+  ArTrackUpdate processTrackFrame(
+    ArFrameSample frame, {
+    double dtSeconds = 1.0 / 30.0,
+  }) {
+    final sampleSize = Size(frame.width.toDouble(), frame.height.toDouble());
+    if (_refPyramid == null ||
+        frame.width != _refPyramid!.width ||
+        frame.height != _refPyramid!.height) {
+      return ArTrackUpdate(
+        state: state,
+        homography: null,
+        inlierCount: 0,
+        calibratedFocalScale: calibratedFocalScale,
+        sampleSize: sampleSize,
+      );
+    }
 
-    final corners = _detectCorners(
-      prev.luma,
-      prev.width,
-      prev.height,
-      maxCount: 10,
+    final currPyr = ArImagePyramid.build(frame.luma, frame.width, frame.height);
+
+    // Stage 4: ロスト時は rBRIEF + RANSAC で基準キーフレームから直接再検出
+    if (state == ArTrackingState.lost) {
+      final recovered = _tryRelocalize(currPyr, sampleSize);
+      if (recovered != null) {
+        final refined = _refineAgainstReference(
+          hPred: recovered,
+          currLevel: currPyr.levels[0],
+          sampleSize: sampleSize,
+        );
+        final finalH = refined?.homography ?? recovered;
+        final inliers = refined?.inliers.length ?? 10;
+        _stabilizer.reset();
+        _currentH = finalH;
+        final displayH = _stabilizer.filter(finalH, sampleSize, dtSeconds);
+        _prevPyramid = currPyr;
+        _prevPose = frame.pose;
+        _lostFrames = 0;
+        state = ArTrackingState.locked;
+        return ArTrackUpdate(
+          state: ArTrackingState.locked,
+          homography: displayH,
+          inlierCount: inliers,
+          calibratedFocalScale: calibratedFocalScale,
+          sampleSize: sampleSize,
+        );
+      }
+      _prevPyramid = currPyr;
+      _prevPose = frame.pose;
+      return ArTrackUpdate(
+        state: ArTrackingState.lost,
+        homography: null,
+        inlierCount: 0,
+        calibratedFocalScale: calibratedFocalScale,
+        sampleSize: sampleSize,
+      );
+    }
+
+    // Stage 2: IMU 事前予測付き 3 階層ピラミッド KLT + FB 誤差チェック
+    final hRot = (frame.pose != null && _prevPose != null)
+        ? rotationHomographyFromPoses(
+            fromPose: _prevPose!,
+            toPose: frame.pose!,
+            frameSize: sampleSize,
+            focalScale: calibratedFocalScale,
+          )
+        : ArHomography.identity();
+
+    var hPred = hRot.multiply(_currentH);
+    if (_prevPyramid != null) {
+      final incH = _trackIncrementalKlt(
+        prevPyr: _prevPyramid!,
+        currPyr: currPyr,
+        hRot: hRot,
+        sampleSize: sampleSize,
+        prevPose: _prevPose,
+        currPose: frame.pose,
+      );
+      if (incH != null) {
+        final composed = incH.multiply(_currentH);
+        if (composed.isPhysicallyValid(sampleSize)) {
+          hPred = composed;
+        }
+      }
+    }
+
+    // Stage 3: 基準キーフレーム R0 へ局所アフィン変形で直接照合（ゼロドリフト核）
+    var refined = _refineAgainstReference(
+      hPred: hPred,
+      currLevel: currPyr.levels[0],
+      sampleSize: sampleSize,
     );
-    if (corners.length < 4) return;
+
+    // 急激な移動で hPred が外れた場合は rBRIEF でその場リカバリを試行
+    if (refined == null) {
+      final recovered = _tryRelocalize(currPyr, sampleSize);
+      if (recovered != null) {
+        refined = _refineAgainstReference(
+          hPred: recovered,
+          currLevel: currPyr.levels[0],
+          sampleSize: sampleSize,
+        );
+      }
+    }
+
+    _prevPyramid = currPyr;
+    _prevPose = frame.pose;
+
+    if (refined != null) {
+      // 内部状態 _currentH には遅延ゼロの厳密解を保持し、表示出力のみ 1-Euro で平滑化する
+      _currentH = refined.homography;
+      final displayH = _stabilizer.filter(
+        refined.homography,
+        sampleSize,
+        dtSeconds,
+      );
+      _lostFrames = 0;
+      _maybeAddAuxKeyframe(
+        currPyr,
+        _currentH,
+        refined.inliers.length,
+        sampleSize,
+      );
+
+      return ArTrackUpdate(
+        state: ArTrackingState.locked,
+        homography: displayH,
+        inlierCount: refined.inliers.length,
+        calibratedFocalScale: calibratedFocalScale,
+        sampleSize: sampleSize,
+      );
+    }
+
+    _lostFrames++;
+    if (_lostFrames >= 2) {
+      state = ArTrackingState.lost;
+      _stabilizer.reset();
+      return ArTrackUpdate(
+        state: ArTrackingState.lost,
+        homography: null,
+        inlierCount: 0,
+        calibratedFocalScale: calibratedFocalScale,
+        sampleSize: sampleSize,
+      );
+    }
+
+    // 1 フレームの瞬間ブレだけ直前のロックを維持（2 フレーム連続で即 lost）
+    return ArTrackUpdate(
+      state: ArTrackingState.locked,
+      homography: _currentH,
+      inlierCount: 0,
+      calibratedFocalScale: calibratedFocalScale,
+      sampleSize: sampleSize,
+    );
+  }
+
+  ArHomography? _trackIncrementalKlt({
+    required ArImagePyramid prevPyr,
+    required ArImagePyramid currPyr,
+    required ArHomography hRot,
+    required Size sampleSize,
+    required ArPose? prevPose,
+    required ArPose? currPose,
+  }) {
+    final prevPts = <Offset>[];
+    final currPts = <Offset>[];
+    const margin = 8.0;
+    final w = sampleSize.width;
+    final h = sampleSize.height;
+
+    for (final rp in _refPatches) {
+      final ptPrev = _currentH.project(Offset(rp.keypoint.x, rp.keypoint.y));
+      if (ptPrev == null ||
+          ptPrev.dx < margin ||
+          ptPrev.dx >= w - margin ||
+          ptPrev.dy < margin ||
+          ptPrev.dy >= h - margin) {
+        continue;
+      }
+
+      final guess = hRot.project(ptPrev) ?? ptPrev;
+      final fwd = _kltPyramidTrack(prevPyr, currPyr, ptPrev, guess);
+      if (fwd == null) continue;
+
+      // Forward-Backward チェックで遮蔽・誤追従を除外
+      final bwd = _kltPyramidTrack(currPyr, prevPyr, fwd, ptPrev);
+      if (bwd == null || (bwd - ptPrev).distance > 0.85) continue;
+
+      prevPts.add(ptPrev);
+      currPts.add(fwd);
+    }
+
+    if (prevPts.length < 8) return null;
+
+    final est = estimateHomographyRansac(
+      src: prevPts,
+      dst: currPts,
+      frameSize: sampleSize,
+      thresholdPx: 1.8,
+      maxIterations: 90,
+      minInliers: 8,
+    );
+    if (est == null) return null;
+
+    // IMU 整合性ガード：端末が静止中なのに盤面中心が不自然に大きく跳んだら棄却
+    if (prevPose != null && currPose != null) {
+      final dot = prevPose.forward.dot(currPose.forward).clamp(-1.0, 1.0);
+      final imuAngle = math.acos(dot);
+      final center = Offset(w * 0.5, h * 0.5);
+      final shifted = est.homography.project(center);
+      if (imuAngle < 0.008 &&
+          shifted != null &&
+          (shifted - center).distance > 22.0) {
+        return null;
+      }
+    }
+
+    return est.homography;
+  }
+
+  Offset? _kltPyramidTrack(
+    ArImagePyramid srcPyr,
+    ArImagePyramid dstPyr,
+    Offset srcPt,
+    Offset initDstPt,
+  ) {
+    var gx = initDstPt.dx / 4.0;
+    var gy = initDstPt.dy / 4.0;
+
+    for (var lvl = 2; lvl >= 0; lvl--) {
+      final scale = 1 << lvl;
+      final sx = srcPt.dx / scale;
+      final sy = srcPt.dy / scale;
+      final srcLv = srcPyr.levels[lvl];
+      final dstLv = dstPyr.levels[lvl];
+
+      if (sx < _patchHalf + 1 ||
+          sx >= srcLv.width - _patchHalf - 1 ||
+          sy < _patchHalf + 1 ||
+          sy >= srcLv.height - _patchHalf - 1) {
+        return null;
+      }
+
+      // ソースパッチの平均除去（明度変化耐性）
+      final srcPatch = Float64List(_patchPixels);
+      var srcMean = 0.0;
+      var k = 0;
+      for (var dy = -_patchHalf; dy <= _patchHalf; dy++) {
+        for (var dx = -_patchHalf; dx <= _patchHalf; dx++) {
+          final v = srcLv.sampleBilinear(sx + dx, sy + dy);
+          srcPatch[k++] = v;
+          srcMean += v;
+        }
+      }
+      srcMean /= _patchPixels;
+      for (var i = 0; i < _patchPixels; i++) {
+        srcPatch[i] -= srcMean;
+      }
+
+      for (var iter = 0; iter < 5; iter++) {
+        if (gx < _patchHalf + 1 ||
+            gx >= dstLv.width - _patchHalf - 1 ||
+            gy < _patchHalf + 1 ||
+            gy >= dstLv.height - _patchHalf - 1) {
+          return null;
+        }
+
+        final dstPatch = Float64List(_patchPixels);
+        final gxs = Float64List(_patchPixels);
+        final gys = Float64List(_patchPixels);
+        var dstMean = 0.0;
+        var idx = 0;
+        for (var dy = -_patchHalf; dy <= _patchHalf; dy++) {
+          for (var dx = -_patchHalf; dx <= _patchHalf; dx++) {
+            final px = gx + dx;
+            final py = gy + dy;
+            final v = dstLv.sampleBilinear(px, py);
+            final g = dstLv.gradientAt(px, py);
+            dstPatch[idx] = v;
+            gxs[idx] = g.gx;
+            gys[idx] = g.gy;
+            dstMean += v;
+            idx++;
+          }
+        }
+        dstMean /= _patchPixels;
+
+        var gxx = 0.0;
+        var gxy = 0.0;
+        var gyy = 0.0;
+        var bx = 0.0;
+        var by = 0.0;
+        for (var i = 0; i < _patchPixels; i++) {
+          final err = srcPatch[i] - (dstPatch[i] - dstMean);
+          final ix = gxs[i];
+          final iy = gys[i];
+          gxx += ix * ix;
+          gxy += ix * iy;
+          gyy += iy * iy;
+          bx += ix * err;
+          by += iy * err;
+        }
+
+        final det = gxx * gyy - gxy * gxy;
+        if (det.abs() < 1e-3) break;
+        final du = ((gyy * bx - gxy * by) / det).clamp(-2.5, 2.5);
+        final dv = ((-gxy * bx + gxx * by) / det).clamp(-2.5, 2.5);
+        gx += du;
+        gy += dv;
+        if (du * du + dv * dv < 1e-4) break;
+      }
+
+      if (lvl > 0) {
+        gx *= 2.0;
+        gy *= 2.0;
+      }
+    }
+
+    if (gx < _patchHalf ||
+        gx >= dstPyr.width - _patchHalf ||
+        gy < _patchHalf ||
+        gy >= dstPyr.height - _patchHalf) {
+      return null;
+    }
+    return Offset(gx, gy);
+  }
+
+  /// Stage 3: 基準キーフレーム R0 の各特徴点パッチを H_pred の局所ヤコビアンで
+  /// アフィン変形してライブ映像と直接照合し、絶対ホモグラフィ R0 → live を算出する。
+  ({ArHomography homography, List<int> inliers})? _refineAgainstReference({
+    required ArHomography hPred,
+    required ArImageLevel currLevel,
+    required Size sampleSize,
+  }) {
+    final srcPts = <Offset>[];
+    final dstPts = <Offset>[];
+    final w = currLevel.width.toDouble();
+    final h = currLevel.height.toDouble();
+    const border = 7.0;
+
+    for (final rp in _refPatches) {
+      final refPt = Offset(rp.keypoint.x, rp.keypoint.y);
+      if (hPred.homogeneousW(refPt) <= 0.12) continue;
+      final pred = hPred.project(refPt);
+      if (pred == null ||
+          pred.dx < border ||
+          pred.dx >= w - border ||
+          pred.dy < border ||
+          pred.dy >= h - border) {
+        continue;
+      }
+
+      final jac = hPred.localJacobian(refPt, 1.0);
+      final j00 = jac.axisU.dx;
+      final j10 = jac.axisU.dy;
+      final j01 = jac.axisV.dx;
+      final j11 = jac.axisV.dy;
+
+      var cx = pred.dx;
+      var cy = pred.dy;
+      final liveVals = Float64List(_patchPixels);
+      final gxs = Float64List(_patchPixels);
+      final gys = Float64List(_patchPixels);
+
+      var outOfBounds = false;
+      for (var iter = 0; iter < 5; iter++) {
+        var liveMean = 0.0;
+        var k = 0;
+        for (var dy = -_patchHalf; dy <= _patchHalf; dy++) {
+          for (var dx = -_patchHalf; dx <= _patchHalf; dx++) {
+            final lx = cx + j00 * dx + j01 * dy;
+            final ly = cy + j10 * dx + j11 * dy;
+            if (lx < 1 || lx >= w - 2 || ly < 1 || ly >= h - 2) {
+              outOfBounds = true;
+              break;
+            }
+            final v = currLevel.sampleBilinear(lx, ly);
+            final g = currLevel.gradientAt(lx, ly);
+            liveVals[k] = v;
+            gxs[k] = g.gx;
+            gys[k] = g.gy;
+            liveMean += v;
+            k++;
+          }
+          if (outOfBounds) break;
+        }
+        if (outOfBounds) break;
+
+        liveMean /= _patchPixels;
+        var gxx = 0.0;
+        var gxy = 0.0;
+        var gyy = 0.0;
+        var bx = 0.0;
+        var by = 0.0;
+        for (var i = 0; i < _patchPixels; i++) {
+          final err = rp.zeroMean[i] - (liveVals[i] - liveMean);
+          final ix = gxs[i];
+          final iy = gys[i];
+          gxx += ix * ix;
+          gxy += ix * iy;
+          gyy += iy * iy;
+          bx += ix * err;
+          by += iy * err;
+        }
+        final det = gxx * gyy - gxy * gxy;
+        if (det.abs() < 1e-3) break;
+        final du = ((gyy * bx - gxy * by) / det).clamp(-2.5, 2.5);
+        final dv = ((-gxy * bx + gxx * by) / det).clamp(-2.5, 2.5);
+        cx += du;
+        cy += dv;
+        if (du * du + dv * dv < 1e-4) break;
+      }
+
+      if (outOfBounds) continue;
+      final shift = Offset(cx - pred.dx, cy - pred.dy).distance;
+      if (shift > 7.5) continue;
+
+      // 最終位置での ZNCC 品質検証
+      var liveMean = 0.0;
+      var k = 0;
+      for (var dy = -_patchHalf; dy <= _patchHalf; dy++) {
+        for (var dx = -_patchHalf; dx <= _patchHalf; dx++) {
+          final lx = cx + j00 * dx + j01 * dy;
+          final ly = cy + j10 * dx + j11 * dy;
+          if (lx < 1 || lx >= w - 2 || ly < 1 || ly >= h - 2) {
+            outOfBounds = true;
+            break;
+          }
+          final v = currLevel.sampleBilinear(lx, ly);
+          liveVals[k++] = v;
+          liveMean += v;
+        }
+        if (outOfBounds) break;
+      }
+      if (outOfBounds) continue;
+      liveMean /= _patchPixels;
+
+      var dot = 0.0;
+      var liveNormSq = 0.0;
+      for (var i = 0; i < _patchPixels; i++) {
+        final lv = liveVals[i] - liveMean;
+        dot += rp.zeroMean[i] * lv;
+        liveNormSq += lv * lv;
+      }
+      if (liveNormSq < 1e-3) continue;
+      final zncc = dot / (rp.norm * math.sqrt(liveNormSq));
+      if (zncc < 0.70) continue;
+
+      srcPts.add(refPt);
+      dstPts.add(Offset(cx, cy));
+    }
+
+    if (srcPts.length < 10) return null;
+
+    return estimateHomographyRansac(
+      src: srcPts,
+      dst: dstPts,
+      frameSize: sampleSize,
+      thresholdPx: 1.6,
+      maxIterations: 120,
+      minInliers: 10,
+    );
+  }
+
+  /// Stage 4: rBRIEF 記述子照合＋RANSAC により R0（または補助キーフレーム）から H を復元する。
+  ArHomography? _tryRelocalize(ArImagePyramid currPyr, Size sampleSize) {
+    final det = detectBalancedCorners(
+      currPyr.levels[0],
+      maxPerQuadrant: 16,
+      minSpacing: 8,
+    );
+    if (det.keypoints.length < 10) return null;
+    final liveDesc = extractDescriptors(currPyr.levels[0], det.keypoints);
+    if (liveDesc.length < 10) return null;
+
+    // まず基準キーフレーム R0 と照合
+    final direct = _matchAndSolveHomography(
+      refDesc: _refDescriptors,
+      liveDesc: liveDesc,
+      refToSource: ArHomography.identity(),
+      sampleSize: sampleSize,
+    );
+    if (direct != null) return direct;
+
+    // 補助キーフレーム群と照合して R0 → live を合成復元
+    for (final aux in _auxKeyframes) {
+      final viaAux = _matchAndSolveHomography(
+        refDesc: aux.descriptors,
+        liveDesc: liveDesc,
+        refToSource: aux.refToAux,
+        sampleSize: sampleSize,
+      );
+      if (viaAux != null) return viaAux;
+    }
+    return null;
+  }
+
+  ArHomography? _matchAndSolveHomography({
+    required List<ArBinaryDescriptor> refDesc,
+    required List<ArBinaryDescriptor> liveDesc,
+    required ArHomography refToSource,
+    required Size sampleSize,
+  }) {
+    final matches = matchDescriptors(refDesc, liveDesc);
+    if (matches.length < 8) return null;
+
+    final src = [
+      for (final m in matches)
+        Offset(refDesc[m.refIdx].keypoint.x, refDesc[m.refIdx].keypoint.y),
+    ];
+    final dst = [
+      for (final m in matches)
+        Offset(liveDesc[m.liveIdx].keypoint.x, liveDesc[m.liveIdx].keypoint.y),
+    ];
+
+    final est = estimateHomographyRansac(
+      src: src,
+      dst: dst,
+      frameSize: sampleSize,
+      thresholdPx: 3.5,
+      maxIterations: 180,
+      minInliers: 8,
+    );
+    if (est == null) return null;
+
+    final hRefToLive = est.homography.multiply(refToSource);
+    return hRefToLive.isPhysicallyValid(sampleSize) ? hRefToLive : null;
+  }
+
+  void _maybeAddAuxKeyframe(
+    ArImagePyramid currPyr,
+    ArHomography refToCurr,
+    int inliers,
+    Size sampleSize,
+  ) {
+    if (_auxKeyframes.length >= 2 || inliers < 22) return;
+    final center = Offset(sampleSize.width * 0.5, sampleSize.height * 0.5);
+    final projCenter = refToCurr.project(center);
+    if (projCenter == null) return;
+    if ((projCenter - center).distance < sampleSize.width * 0.12) return;
+
+    for (final aux in _auxKeyframes) {
+      final auxC = aux.refToAux.project(center);
+      if (auxC != null && (auxC - projCenter).distance < sampleSize.width * 0.1) {
+        return;
+      }
+    }
+
+    final det = detectBalancedCorners(currPyr.levels[0]);
+    if (det.keypoints.length < 18) return;
+    final desc = extractDescriptors(currPyr.levels[0], det.keypoints);
+    if (desc.length < 16) return;
+    _auxKeyframes.add(_AuxKeyframe(descriptors: desc, refToAux: refToCurr));
+  }
+
+  void _tryCalibrateFocal({
+    required ArImagePyramid prevPyr,
+    required ArImagePyramid currPyr,
+    required ArPose prevPose,
+    required ArPose currPose,
+    required List<ArKeypoint> keypoints,
+  }) {
+    final dYaw = currPose.forward.dot(prevPose.right);
+    final dPitch = currPose.forward.dot(prevPose.up);
+    final rotMag = math.sqrt(dYaw * dYaw + dPitch * dPitch);
+    if (rotMag < 0.015 || rotMag > 0.22) return;
 
     final dxs = <double>[];
     final dys = <double>[];
-    for (final c in corners) {
-      final template = _extractNormalizedPatch(prev.luma, prev.width, c.x, c.y);
-      if (template == null) continue;
-      final hit = _findZnccMatch(
-        template: template,
-        currLuma: curr.luma,
-        width: curr.width,
-        height: curr.height,
-        predX: c.x.toDouble(),
-        predY: c.y.toDouble(),
-        minZncc: 0.78,
-      );
-      if (hit == null) continue;
-      dxs.add((hit.x - c.x) * (viewport.width / curr.width));
-      dys.add((hit.y - c.y) * (viewport.height / curr.height));
+    final count = math.min(keypoints.length, 16);
+    for (var i = 0; i < count; i++) {
+      final pt = Offset(keypoints[i].x, keypoints[i].y);
+      final fwd = _kltPyramidTrack(prevPyr, currPyr, pt, pt);
+      if (fwd == null) continue;
+      final bwd = _kltPyramidTrack(currPyr, prevPyr, fwd, pt);
+      if (bwd == null || (bwd - pt).distance > 0.7) continue;
+      dxs.add(fwd.dx - pt.dx);
+      dys.add(fwd.dy - pt.dy);
     }
-
-    if (dxs.length < 4) return;
+    if (dxs.length < 5) return;
     dxs.sort();
     dys.sort();
-    final duPx = dxs[dxs.length ~/ 2];
-    final dvPx = dys[dys.length ~/ 2];
+    final du = dxs[dxs.length ~/ 2];
+    final dv = dys[dys.length ~/ 2];
 
     final ex = -dYaw;
     final ey = dPitch;
-    final fPx = (duPx * ex + dvPx * ey) / (rotMag * rotMag);
-    final fScale = fPx / math.max(viewport.width, viewport.height);
+    final fPx = (du * ex + dv * ey) / (rotMag * rotMag);
+    final fScale = fPx / math.max(currPyr.width, currPyr.height);
     if (fScale < 0.55 || fScale > 1.35) return;
 
     _focalSamples.add(fScale);
@@ -290,356 +817,37 @@ class ArSurfaceTracker {
     calibratedFocalScale = sorted[sorted.length ~/ 2];
   }
 
-  /// 登録済みキーフレームと現在映像を照合し、アンカー位置・姿勢のズレ補正量を返す。
-  ArLocalizationUpdate? localize({
-    required ArFrameSample current,
-    required ArPlaneAnchor anchor,
-    required Size viewport,
-  }) {
-    if (_keyframes.isEmpty || viewport.width <= 0 || viewport.height <= 0) {
-      return null;
-    }
-
-    var bestKf = _keyframes.first;
-    var bestDot = bestKf.pose.forward.dot(current.pose.forward);
-    for (var i = 1; i < _keyframes.length; i++) {
-      final d = _keyframes[i].pose.forward.dot(current.pose.forward);
-      if (d > bestDot) {
-        bestDot = d;
-        bestKf = _keyframes[i];
-      }
-    }
-
-    final w = current.width;
-    final h = current.height;
-    final matches = <_LandmarkMatch>[];
-
-    for (final lm in bestKf.landmarks) {
-      final worldPos = anchor.origin + lm.localOffset;
-      final screenPt = projectWorldPoint(
-        worldPos,
-        current.pose,
-        viewport,
-        focalScale: calibratedFocalScale,
-      );
-      if (screenPt == null) continue;
-
-      final predX = (screenPt.dx / viewport.width) * w;
-      final predY = (screenPt.dy / viewport.height) * h;
-      if (predX < _patchHalf + 2 ||
-          predX >= w - _patchHalf - 2 ||
-          predY < _patchHalf + 2 ||
-          predY >= h - _patchHalf - 2) {
+  List<_RefPatch> _extractRefPatches(
+    ArImageLevel level,
+    List<ArKeypoint> keypoints,
+  ) {
+    final out = <_RefPatch>[];
+    for (final kp in keypoints) {
+      if (kp.x < _patchHalf + 2 ||
+          kp.x >= level.width - _patchHalf - 2 ||
+          kp.y < _patchHalf + 2 ||
+          kp.y >= level.height - _patchHalf - 2) {
         continue;
       }
-
-      final found = _findZnccMatch(
-        template: lm.template,
-        currLuma: current.luma,
-        width: w,
-        height: h,
-        predX: predX,
-        predY: predY,
-        minZncc: 0.72,
-      );
-      if (found == null) continue;
-
-      matches.add(
-        _LandmarkMatch(
-          predPos: Offset(predX, predY),
-          measPos: Offset(found.x, found.y),
-          errX: found.x - predX,
-          errY: found.y - predY,
-        ),
-      );
-    }
-
-    if (matches.length < 4) {
-      return ArLocalizationUpdate(
-        dxPx: 0,
-        dyPx: 0,
-        scaleRatio: 1.0,
-        yawCorrectionRad: 0,
-        matchedLandmarks: matches.length,
-        locked: false,
-      );
-    }
-
-    final rawEx = [for (final m in matches) m.errX]..sort();
-    final rawEy = [for (final m in matches) m.errY]..sort();
-    final medEx = rawEx[rawEx.length ~/ 2];
-    final medEy = rawEy[rawEy.length ~/ 2];
-
-    final inliers = [
-      for (final m in matches)
-        if ((m.errX - medEx).abs() <= 3.0 && (m.errY - medEy).abs() <= 3.0) m,
-    ];
-    if (inliers.length < 4) {
-      return ArLocalizationUpdate(
-        dxPx: 0,
-        dyPx: 0,
-        scaleRatio: 1.0,
-        yawCorrectionRad: 0,
-        matchedLandmarks: inliers.length,
-        locked: false,
-      );
-    }
-
-    final exs = [for (final m in inliers) m.errX]..sort();
-    final eys = [for (final m in inliers) m.errY]..sort();
-    final finalEx = exs[exs.length ~/ 2];
-    final finalEy = eys[eys.length ~/ 2];
-
-    var scaleRatio = 1.0;
-    var yawCorrectionRad = 0.0;
-    final ratios = <double>[];
-    final angles = <double>[];
-    for (var i = 0; i < inliers.length; i++) {
-      for (var j = i + 1; j < inliers.length; j++) {
-        final pVec = inliers[j].predPos - inliers[i].predPos;
-        final pDist = pVec.distance;
-        if (pDist < 10.0) continue;
-        final mVec = inliers[j].measPos - inliers[i].measPos;
-        final mDist = mVec.distance;
-        if (mDist < 4.0) continue;
-        ratios.add(mDist / pDist);
-
-        final cross = pVec.dx * mVec.dy - pVec.dy * mVec.dx;
-        final dot = pVec.dx * mVec.dx + pVec.dy * mVec.dy;
-        angles.add(math.atan2(cross, dot));
-      }
-    }
-
-    if (ratios.isNotEmpty) {
-      ratios.sort();
-      final medScale = ratios[ratios.length ~/ 2];
-      if ((medScale - 1.0).abs() >= 0.012) {
-        scaleRatio = medScale.clamp(0.97, 1.03);
-      }
-    }
-    if (angles.isNotEmpty) {
-      angles.sort();
-      final medTheta = angles[angles.length ~/ 2];
-      if (medTheta.abs() >= 0.015) {
-        yawCorrectionRad = (-medTheta).clamp(-0.04, 0.04);
-      }
-    }
-
-    return ArLocalizationUpdate(
-      dxPx: (finalEx / w) * viewport.width,
-      dyPx: (finalEy / h) * viewport.height,
-      scaleRatio: scaleRatio,
-      yawCorrectionRad: yawCorrectionRad,
-      matchedLandmarks: inliers.length,
-      locked: true,
-    );
-  }
-
-  List<_Corner> _detectCorners(
-    Uint8List luma,
-    int width,
-    int height, {
-    int maxCount = 20,
-  }) {
-    const margin = 12;
-    if (width <= margin * 2 + 4 || height <= margin * 2 + 4) return const [];
-
-    final minX = math.max(margin, (width * 0.11).round());
-    final maxX = math.min(width - margin - 1, (width * 0.89).round());
-    final minY = math.max(margin, (height * 0.11).round());
-    final maxY = math.min(height - margin - 1, (height * 0.89).round());
-
-    final candidates = <_Corner>[];
-    for (var y = minY; y <= maxY; y += 2) {
-      for (var x = minX; x <= maxX; x += 2) {
-        var sxx = 0.0;
-        var syy = 0.0;
-        var sxy = 0.0;
-        for (var dy = -2; dy <= 2; dy++) {
-          final row = (y + dy) * width;
-          final rowUp = (y + dy - 1) * width;
-          final rowDn = (y + dy + 1) * width;
-          for (var dx = -2; dx <= 2; dx++) {
-            final ix = (luma[row + x + dx + 1] - luma[row + x + dx - 1])
-                .toDouble();
-            final iy = (luma[rowDn + x + dx] - luma[rowUp + x + dx]).toDouble();
-            sxx += ix * ix;
-            syy += iy * iy;
-            sxy += ix * iy;
-          }
-        }
-        final det = sxx * syy - sxy * sxy;
-        final trace = sxx + syy;
-        final resp = det - 0.05 * trace * trace;
-        if (resp > 5e4) {
-          candidates.add(_Corner(x, y, resp));
+      final vals = Float32List(_patchPixels);
+      var mean = 0.0;
+      var k = 0;
+      for (var dy = -_patchHalf; dy <= _patchHalf; dy++) {
+        for (var dx = -_patchHalf; dx <= _patchHalf; dx++) {
+          final v = level.sampleBilinear(kp.x + dx, kp.y + dy);
+          vals[k++] = v;
+          mean += v;
         }
       }
-    }
-
-    candidates.sort((a, b) => b.score.compareTo(a.score));
-
-    final selected = <_Corner>[];
-    const minDistSq = 100; // 10px
-    for (final c in candidates) {
-      var tooClose = false;
-      for (final s in selected) {
-        final dx = c.x - s.x;
-        final dy = c.y - s.y;
-        if (dx * dx + dy * dy < minDistSq) {
-          tooClose = true;
-          break;
-        }
+      mean /= _patchPixels;
+      var normSq = 0.0;
+      for (var i = 0; i < _patchPixels; i++) {
+        vals[i] -= mean;
+        normSq += vals[i] * vals[i];
       }
-      if (tooClose) continue;
-      selected.add(c);
-      if (selected.length >= maxCount) break;
-    }
-    return selected;
-  }
-
-  Float32List? _extractNormalizedPatch(
-    Uint8List luma,
-    int width,
-    int px,
-    int py,
-  ) {
-    var sum = 0.0;
-    var sumSq = 0.0;
-    for (var dy = -_patchHalf; dy <= _patchHalf; dy++) {
-      final row = (py + dy) * width + px;
-      for (var dx = -_patchHalf; dx <= _patchHalf; dx++) {
-        final v = luma[row + dx].toDouble();
-        sum += v;
-        sumSq += v * v;
-      }
-    }
-    final mean = sum / _patchPixels;
-    final variance = (sumSq / _patchPixels) - mean * mean;
-    if (variance < _minPatchStd * _minPatchStd) return null;
-
-    final norm = math.sqrt(variance * _patchPixels);
-    final out = Float32List(_patchPixels);
-    var k = 0;
-    for (var dy = -_patchHalf; dy <= _patchHalf; dy++) {
-      final row = (py + dy) * width + px;
-      for (var dx = -_patchHalf; dx <= _patchHalf; dx++) {
-        out[k++] = (luma[row + dx] - mean) / norm;
-      }
+      if (normSq < 64.0 * _patchPixels) continue;
+      out.add(_RefPatch(keypoint: kp, zeroMean: vals, norm: math.sqrt(normSq)));
     }
     return out;
-  }
-
-  ({double x, double y})? _findZnccMatch({
-    required Float32List template,
-    required Uint8List currLuma,
-    required int width,
-    required int height,
-    required double predX,
-    required double predY,
-    required double minZncc,
-  }) {
-    final baseX = predX.round();
-    final baseY = predY.round();
-
-    var coarseBestZncc = -1.0;
-    var coarseX = baseX;
-    var coarseY = baseY;
-
-    // 段階1: 2px 刻みで粗探索
-    for (var sy = -_searchRadius; sy <= _searchRadius; sy += 2) {
-      final cy = baseY + sy;
-      if (cy - _patchHalf < 0 || cy + _patchHalf >= height) continue;
-      for (var sx = -_searchRadius; sx <= _searchRadius; sx += 2) {
-        final cx = baseX + sx;
-        if (cx - _patchHalf < 0 || cx + _patchHalf >= width) continue;
-        final z = _evalZncc(template, currLuma, width, cx, cy);
-        if (z > coarseBestZncc) {
-          coarseBestZncc = z;
-          coarseX = cx;
-          coarseY = cy;
-        }
-      }
-    }
-
-    // 段階2: 粗探索の最良点周辺 ±2px を 1px 刻みで精探索（3×3 grid 保持でサブピクセル補間）
-    const fineR = 2;
-    const fineSide = fineR * 2 + 1;
-    final grid = List<double>.filled(fineSide * fineSide, -1.0);
-    var bestZncc = -1.0;
-    var bestFx = 0;
-    var bestFy = 0;
-
-    for (var fy = -fineR; fy <= fineR; fy++) {
-      final cy = coarseY + fy;
-      if (cy - _patchHalf < 0 || cy + _patchHalf >= height) continue;
-      for (var fx = -fineR; fx <= fineR; fx++) {
-        final cx = coarseX + fx;
-        if (cx - _patchHalf < 0 || cx + _patchHalf >= width) continue;
-        final z = _evalZncc(template, currLuma, width, cx, cy);
-        grid[(fy + fineR) * fineSide + (fx + fineR)] = z;
-        if (z > bestZncc) {
-          bestZncc = z;
-          bestFx = fx;
-          bestFy = fy;
-        }
-      }
-    }
-
-    if (bestZncc < minZncc) return null;
-
-    var subX = 0.0;
-    var subY = 0.0;
-    final ix = bestFx + fineR;
-    final iy = bestFy + fineR;
-    if (ix > 0 && ix < fineSide - 1) {
-      final zL = grid[iy * fineSide + (ix - 1)];
-      final zC = bestZncc;
-      final zR = grid[iy * fineSide + (ix + 1)];
-      if (zL > 0 && zR > 0) {
-        final denom = 2.0 * (zL - 2.0 * zC + zR);
-        if (denom.abs() > 1e-4) {
-          subX = ((zL - zR) / denom).clamp(-0.5, 0.5);
-        }
-      }
-    }
-    if (iy > 0 && iy < fineSide - 1) {
-      final zU = grid[(iy - 1) * fineSide + ix];
-      final zC = bestZncc;
-      final zD = grid[(iy + 1) * fineSide + ix];
-      if (zU > 0 && zD > 0) {
-        final denom = 2.0 * (zU - 2.0 * zC + zD);
-        if (denom.abs() > 1e-4) {
-          subY = ((zU - zD) / denom).clamp(-0.5, 0.5);
-        }
-      }
-    }
-
-    return (x: coarseX + bestFx + subX, y: coarseY + bestFy + subY);
-  }
-
-  double _evalZncc(
-    Float32List template,
-    Uint8List luma,
-    int width,
-    int cx,
-    int cy,
-  ) {
-    var dot = 0.0;
-    var sumC = 0.0;
-    var sumSqC = 0.0;
-    var k = 0;
-    for (var dy = -_patchHalf; dy <= _patchHalf; dy++) {
-      final row = (cy + dy) * width + cx;
-      for (var dx = -_patchHalf; dx <= _patchHalf; dx++) {
-        final c = luma[row + dx].toDouble();
-        dot += template[k++] * c;
-        sumC += c;
-        sumSqC += c * c;
-      }
-    }
-    final varSq = sumSqC - (sumC * sumC) / _patchPixels;
-    if (varSq < _minPatchStd * _minPatchStd * _patchPixels) return -1.0;
-    return dot / math.sqrt(varSq);
   }
 }

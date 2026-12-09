@@ -47,6 +47,9 @@ class _WebCameraViewState extends State<_WebCameraView> {
   int _canvasW = 0;
   int _canvasH = 0;
   Timer? _frameTimer;
+  int? _vfcHandle;
+  JSFunction? _vfcCallback;
+  int _lastFrameMs = 0;
   ArCameraStatus _status = ArCameraStatus.loading;
   bool _disposed = false;
 
@@ -85,8 +88,12 @@ class _WebCameraViewState extends State<_WebCameraView> {
 
       final facingMode = JSObject()
         ..setProperty('ideal'.toJS, 'environment'.toJS);
+      final widthPref = JSObject()..setProperty('ideal'.toJS, 1280.toJS);
+      final heightPref = JSObject()..setProperty('ideal'.toJS, 720.toJS);
       final videoConstraints = JSObject()
-        ..setProperty('facingMode'.toJS, facingMode);
+        ..setProperty('facingMode'.toJS, facingMode)
+        ..setProperty('width'.toJS, widthPref)
+        ..setProperty('height'.toJS, heightPref);
       final constraints = web.MediaStreamConstraints(
         video: videoConstraints,
         audio: false.toJS,
@@ -122,11 +129,41 @@ class _WebCameraViewState extends State<_WebCameraView> {
     _ensureCanvas(arSampleDimensions(widget.viewportSize));
     if (_ctx == null) return;
 
+    final video = _video;
+    if (video != null) {
+      final videoObj = video as JSObject;
+      final rvf = videoObj.getProperty('requestVideoFrameCallback'.toJS);
+      if (rvf != null && rvf.isA<JSFunction>()) {
+        _vfcCallback = ((JSAny? now, JSAny? metadata) {
+          if (_disposed) return;
+          final ms = DateTime.now().millisecondsSinceEpoch;
+          if (ms - _lastFrameMs >= 28) {
+            _lastFrameMs = ms;
+            _captureFrame();
+          }
+          _scheduleVideoFrameCallback();
+        }).toJS;
+        _scheduleVideoFrameCallback();
+        return;
+      }
+    }
+
     _frameTimer?.cancel();
     _frameTimer = Timer.periodic(
-      const Duration(milliseconds: 45),
+      const Duration(milliseconds: 33),
       (_) => _captureFrame(),
     );
+  }
+
+  void _scheduleVideoFrameCallback() {
+    final video = _video;
+    final cb = _vfcCallback;
+    if (_disposed || video == null || cb == null) return;
+    final handle = (video as JSObject).callMethod<JSNumber>(
+      'requestVideoFrameCallback'.toJS,
+      cb,
+    );
+    _vfcHandle = handle.toDartInt;
   }
 
   void _ensureCanvas(({int width, int height}) dims) {
@@ -179,17 +216,7 @@ class _WebCameraViewState extends State<_WebCameraView> {
     }
 
     try {
-      ctx.drawImage(
-        video,
-        sx,
-        sy,
-        sw,
-        sh,
-        0,
-        0,
-        dims.width,
-        dims.height,
-      );
+      ctx.drawImage(video, sx, sy, sw, sh, 0, 0, dims.width, dims.height);
       final rgba = ctx
           .getImageData(0, 0, dims.width, dims.height)
           .data
@@ -223,6 +250,21 @@ class _WebCameraViewState extends State<_WebCameraView> {
     _disposed = true;
     _frameTimer?.cancel();
     _frameTimer = null;
+    if (_vfcHandle != null && _video != null) {
+      try {
+        final cancelFn = (_video! as JSObject).getProperty(
+          'cancelVideoFrameCallback'.toJS,
+        );
+        if (cancelFn != null && cancelFn.isA<JSFunction>()) {
+          (_video! as JSObject).callMethod<JSAny?>(
+            'cancelVideoFrameCallback'.toJS,
+            _vfcHandle!.toJS,
+          );
+        }
+      } catch (_) {}
+    }
+    _vfcHandle = null;
+    _vfcCallback = null;
     _stopStream(_stream);
     _stream = null;
     _video?.srcObject = null;

@@ -16,14 +16,14 @@ typedef ArFrameCallback = void Function(Uint8List luma, int width, int height);
 /// ビューポートの縦横比に合わせた正方ピクセル換算のサンプリング解像度を返す。
 ({int width, int height}) arSampleDimensions(Size? viewport) {
   if (viewport == null || viewport.width <= 0 || viewport.height <= 0) {
-    return (width: 96, height: 128);
+    return (width: 160, height: 214);
   }
   if (viewport.height >= viewport.width) {
-    final h = (96 * viewport.height / viewport.width).round().clamp(96, 160);
-    return (width: 96, height: h);
+    final h = (160 * viewport.height / viewport.width).round().clamp(160, 240);
+    return (width: 160, height: h);
   }
-  final w = (96 * viewport.width / viewport.height).round().clamp(96, 160);
-  return (width: w, height: 96);
+  final w = (160 * viewport.width / viewport.height).round().clamp(160, 240);
+  return (width: w, height: 160);
 }
 
 /// カメラが使えない・拒否されたときの AR グリッド背景。

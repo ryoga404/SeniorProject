@@ -109,7 +109,7 @@ class _IoCameraViewState extends State<_IoCameraView> {
     if (cb == null || _disposed || image.planes.isEmpty) return;
 
     final nowMs = DateTime.now().millisecondsSinceEpoch;
-    if (nowMs - _lastSampleMs < 45) return;
+    if (nowMs - _lastSampleMs < 33) return;
     _lastSampleMs = nowMs;
 
     final plane = image.planes.first;

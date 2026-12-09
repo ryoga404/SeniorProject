@@ -5,12 +5,15 @@ import 'package:flutter/foundation.dart'
     show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nexus/features/ar/ar_camera_view.dart';
 import 'package:nexus/features/ar/ar_core.dart';
 import 'package:nexus/features/ar/ar_gate.dart';
+import 'package:nexus/features/ar/ar_homography.dart';
 import 'package:nexus/features/ar/ar_sensor.dart';
 import 'package:nexus/features/ar/ar_spatial.dart';
 import 'package:nexus/features/ar/ar_tracker.dart';
 import 'package:nexus/features/ar/ar_view.dart';
+import 'package:nexus/features/ar/ar_xr_session.dart';
 import 'package:nexus/features/auth/auth_repository.dart';
 import 'package:nexus/features/auth/auth_session.dart';
 import 'package:nexus/features/auth/login_screen.dart';
@@ -42,6 +45,36 @@ class _FakeArSensor implements ArSensor {
   void dispose() {}
 }
 
+class _FakeXrSession implements ArXrSession {
+  _FakeXrSession({this.supported = false});
+
+  final bool supported;
+
+  @override
+  bool get isRunning => false;
+
+  @override
+  Future<bool> isSupported() async => supported;
+
+  @override
+  Future<bool> start(
+    void Function(ArXrFrameData frame) onFrame, {
+    VoidCallback? onEnded,
+  }) async => false;
+
+  @override
+  Future<bool> lockAtCurrentHit() async => false;
+
+  @override
+  void unlockAnchor() {}
+
+  @override
+  Future<void> end() async {}
+
+  @override
+  void dispose() {}
+}
+
 NewUser _sampleStudent() => const NewUser(
   role: UserRole.student,
   email: 'student@example.com',
@@ -56,32 +89,77 @@ NewUser _sampleStudent() => const NewUser(
   phone2: '09012345678',
 );
 
-Uint8List _texturedFrame(
-  int width,
-  int height, {
-  int shiftX = 0,
-  int shiftY = 0,
+/// 連続座標上で鮮明な非周期テクスチャ（机の模様＋小物）を評価する。
+double _evalSyntheticDesk(double x, double y) {
+  final wave =
+      42.0 * math.sin(x * 0.14 + y * 0.08) * math.cos(y * 0.13) +
+      30.0 * math.sin(x * 0.27 - y * 0.21) +
+      24.0 * math.cos(x * 0.06 + y * 0.31);
+  // 鋭い格子コーナー（チェッカー＋ハッシュ変調）を混ぜて 4 象限に強い特徴点を作る
+  final gx = (x / 14.0).floor();
+  final gy = (y / 14.0).floor();
+  final hash = ((gx * 73856093) ^ (gy * 19349663)) & 0xff;
+  final block = ((hash % 80) - 40).toDouble();
+  return (122.0 + wave + block).clamp(0.0, 255.0);
+}
+
+/// 既知のホモグラフィ [refToLive] で基準机テクスチャをワーピングしたフレームを生成する。
+Uint8List _renderWarpedDesk({
+  required int width,
+  required int height,
+  required ArHomography refToLive,
   int brightnessOffset = 0,
 }) {
-  final data = Uint8List(width * height);
+  final inv = refToLive.inverse()!;
+  final out = Uint8List(width * height);
   for (var y = 0; y < height; y++) {
+    final row = y * width;
     for (var x = 0; x < width; x++) {
-      final sx = x - shiftX;
-      final sy = y - shiftY;
-      // 非周期な多周波＋疑似ノイズパターン（狭い窓内でエイリアシングしない）
-      final wave =
-          46.0 * math.sin(sx * 0.13 + sy * 0.07) * math.cos(sy * 0.11) +
-          34.0 * math.sin(sx * 0.23 - sy * 0.19) +
-          28.0 * math.cos(sx * 0.05 + sy * 0.29);
-      final cellX = (sx / 7).floor();
-      final cellY = (sy / 7).floor();
-      final hash = ((cellX * 73856093) ^ (cellY * 19349663)) & 0xff;
-      final tile = (hash % 64) - 32.0;
-      final val = 120.0 + brightnessOffset + wave + tile;
-      data[y * width + x] = val.round().clamp(0, 255);
+      final refPt = inv.project(Offset(x.toDouble(), y.toDouble()));
+      if (refPt == null) {
+        out[row + x] = 0;
+      } else {
+        final v = _evalSyntheticDesk(refPt.dx, refPt.dy) + brightnessOffset;
+        out[row + x] = v.round().clamp(0, 255);
+      }
     }
   }
-  return data;
+  return out;
+}
+
+/// 中心 (cx, cy) 周りの回転＋スケール＋平行移動＋透視傾きホモグラフィを構築する。
+ArHomography _makeTestHomography({
+  required double cx,
+  required double cy,
+  double tx = 0,
+  double ty = 0,
+  double angleRad = 0,
+  double scale = 1.0,
+  double p1 = 0,
+  double p2 = 0,
+}) {
+  final c = math.cos(angleRad) * scale;
+  final s = math.sin(angleRad) * scale;
+  final tToCenter = ArHomography.fromList([1, 0, -cx, 0, 1, -cy, 0, 0, 1]);
+  final core = ArHomography.fromList([c, -s, tx, s, c, ty, p1, p2, 1]);
+  final tBack = ArHomography.fromList([1, 0, cx, 0, 1, cy, 0, 0, 1]);
+  return tBack.multiply(core).multiply(tToCenter);
+}
+
+Float32List _perspectiveMat4({
+  required double fovYRad,
+  required double aspect,
+  double near = 0.05,
+  double far = 20.0,
+}) {
+  final f = 1.0 / math.tan(fovYRad * 0.5);
+  final nf = 1.0 / (near - far);
+  return Float32List.fromList([
+    f / aspect, 0, 0, 0, //
+    0, f, 0, 0, //
+    0, 0, (far + near) * nf, -1, //
+    0, 0, (2 * far * near) * nf, 0, //
+  ]);
 }
 
 void main() {
@@ -115,143 +193,260 @@ void main() {
     });
   });
 
-  group('ArSpatial', () {
-    test('下向き45度で水平面アンカーを配置し、ロール・ヨー回転後も机面高さが保たれる', () {
-      const viewport = Size(400, 800);
-      final pose = ArPose.fromYawPitchRoll(yaw: 0, pitch: -math.pi / 4);
-      final anchor = ArPlaneAnchor.placeFromPose(pose, viewport: viewport);
-
-      expect(anchor.origin.y, closeTo(-0.62, 0.05));
-
-      final centerSpot = projectSpot(
-        index: 4,
-        anchor: anchor,
-        pose: pose,
-        viewport: viewport,
+  group('ArHomography', () {
+    test('外れ値25%混入の透視変換点群から RANSAC+IRLS で 0.5px 未満の誤差で復元する', () {
+      const size = Size(160, 240);
+      final gt = _makeTestHomography(
+        cx: 80,
+        cy: 120,
+        tx: 11.5,
+        ty: -8.2,
+        angleRad: 0.14,
+        scale: 1.06,
+        p1: 0.00022,
+        p2: -0.00018,
       );
-      expect(centerSpot.isInFront, isTrue);
-      expect(centerSpot.isOnScreen, isTrue);
 
-      final rolledPose = ArPose.fromYawPitchRoll(
-        yaw: 0,
-        pitch: -math.pi / 4,
-        roll: 0.5,
-      );
-      final rolledCenter = projectSpot(
-        index: 4,
-        anchor: anchor,
-        pose: rolledPose,
-        viewport: viewport,
-      );
-      expect(rolledCenter.isInFront, isTrue);
-      expect(rolledCenter.isOnScreen, isTrue);
-      expect(rolledCenter.upAxis.dx.abs(), greaterThan(5.0));
+      final rng = math.Random(99);
+      final src = <Offset>[];
+      final dst = <Offset>[];
+      for (var i = 0; i < 40; i++) {
+        final p = Offset(20 + rng.nextDouble() * 120, 24 + rng.nextDouble() * 192);
+        src.add(p);
+        if (i < 10) {
+          // 25% の外れ値
+          dst.add(Offset(rng.nextDouble() * 160, rng.nextDouble() * 240));
+        } else {
+          final q = gt.project(p)!;
+          dst.add(q + Offset((rng.nextDouble() - 0.5) * 0.4, (rng.nextDouble() - 0.5) * 0.4));
+        }
+      }
 
-      final yawedPose = pose.rotatedAroundWorldUp(math.pi / 2);
-      final offLeft = projectSpot(
-        index: 4,
-        anchor: anchor,
-        pose: yawedPose,
-        viewport: viewport,
+      final est = estimateHomographyRansac(
+        src: src,
+        dst: dst,
+        frameSize: size,
+        thresholdPx: 1.6,
+        minInliers: 20,
       );
-      expect(offLeft.offScreenDirection, -1);
+      expect(est, isNotNull);
+      expect(est!.inliers.length, greaterThanOrEqualTo(28));
 
-      final initialY = anchor.origin.y;
-      final initialX = anchor.origin.x;
-      anchor.shiftByScreenDelta(
-        dxPx: 24,
-        dyPx: -12,
-        pose: pose,
-        viewport: viewport,
+      var maxErr = 0.0;
+      for (final probe in const [
+        Offset(40, 60),
+        Offset(120, 60),
+        Offset(80, 120),
+        Offset(40, 180),
+        Offset(120, 180),
+      ]) {
+        final err = (est.homography.project(probe)! - gt.project(probe)!).distance;
+        if (err > maxErr) maxErr = err;
+      }
+      expect(maxErr, lessThan(0.5));
+    });
+
+    test('純回転ホモグラフィは 3D 姿勢投影と一致し、反転行列は棄却される', () {
+      const size = Size(160, 240);
+      final p1 = ArPose.fromYawPitchRoll(yaw: 0, pitch: -0.5);
+      final p2 = ArPose.fromYawPitchRoll(yaw: 0.18, pitch: -0.42, roll: 0.08);
+      final hRot = rotationHomographyFromPoses(
+        fromPose: p1,
+        toPose: p2,
+        frameSize: size,
       );
-      expect(anchor.origin.y, closeTo(initialY, 1e-6));
-      expect(anchor.origin.x, greaterThan(initialX));
+
+      const worldPt = ArVec3(0.25, -0.8, -1.5);
+      final s1 = projectWorldPoint(worldPt, p1, size)!;
+      final s2 = projectWorldPoint(worldPt, p2, size)!;
+      final s2FromH = hRot.project(s1)!;
+      expect((s2FromH - s2).distance, lessThan(0.05));
+
+      // 左右反転行列は物理的に不正として弾かれる
+      final flipped = ArHomography.fromList([-1, 0, 160, 0, 1, 0, 0, 0, 1]);
+      expect(flipped.isPhysicallyValid(size), isFalse);
     });
   });
 
-  group('ArSurfaceTracker', () {
-    test('事前スキャンでキーフレーム地図を構築し、照合ズレ修正と明度耐性を検証する', () {
+  group('ArSpatial (WebXR 4×4 投影)', () {
+    test('ARCore の 4×4 行列から 3×3 スポットと上向き法線を正確に投影する', () {
       const viewport = Size(400, 800);
-      const width = 96;
-      const height = 144;
-      final basePose = ArPose.fromYawPitchRoll(yaw: 0, pitch: -0.65);
-      final anchor = ArPlaneAnchor.placeFromPose(basePose, viewport: viewport);
-      final tracker = ArSurfaceTracker();
+      final proj = _perspectiveMat4(
+        fovYRad: math.pi / 3,
+        aspect: viewport.width / viewport.height,
+      );
+      // カメラは原点で -Z 方向を向く恒等ビュー
+      final view = Float32List.fromList([
+        1, 0, 0, 0, //
+        0, 1, 0, 0, //
+        0, 0, 1, 0, //
+        0, 0, 0, 1, //
+      ]);
+      // 机面アンカーがカメラ前方 1.2m・下 0.3m にある
+      final anchor = Float32List.fromList([
+        1, 0, 0, 0, //
+        0, 1, 0, 0, //
+        0, 0, 1, 0, //
+        0, -0.3, -1.2, 1, //
+      ]);
 
-      // 少しずつ向きを変えながらスキャンして 3 キーフレームを取得させる
-      late ArScanStatus status;
+      final center = projectSpotWithXrMatrices(
+        index: 4,
+        viewMatrix: view,
+        projectionMatrix: proj,
+        anchorMatrix: anchor,
+        viewport: viewport,
+      );
+      expect(center.isInFront, isTrue);
+      expect(center.isOnScreen, isTrue);
+      expect(center.screenPos.dx, closeTo(200, 0.5));
+      expect(center.screenPos.dy, greaterThan(400));
+      // 机面から鉛直上向き（画面上は負の Y 方向）
+      expect(center.upAxis.dy, lessThan(-15));
+
+      final corners = projectXrBoardCorners(
+        viewMatrix: view,
+        projectionMatrix: proj,
+        anchorMatrix: anchor,
+        viewport: viewport,
+      );
+      expect(corners, isNotNull);
+      expect(corners!.length, 4);
+    });
+  });
+
+  group('ArSurfaceTracker (VIO 4段階ホモグラフィ SLAM)', () {
+    test('事前スキャン→連続移動→元視点復帰でゼロドリフト、急回転・遮蔽再検出も動作する', () {
+      const w = 160;
+      const h = 240;
+      const sampleSize = Size(160, 240);
+      final tracker = ArSurfaceTracker();
+      final basePose = ArPose.fromYawPitchRoll(yaw: 0, pitch: -0.6);
+      final baseLuma = _renderWarpedDesk(
+        width: w,
+        height: h,
+        refToLive: ArHomography.identity(),
+      );
+
+      // Stage 1: 4 象限事前スキャンで基準キーフレーム R0 をロック
+      late ArScanStatus scanStatus;
       for (var i = 0; i < 4; i++) {
-        final scanPose = basePose.rotatedAroundWorldUp(i * 0.12);
-        status = tracker.processScanFrame(
-          frame: ArFrameSample(
-            width: width,
-            height: height,
-            luma: _texturedFrame(width, height),
-            pose: scanPose,
-          ),
-          anchor: anchor,
-          viewport: viewport,
+        scanStatus = tracker.processScanFrame(
+          ArFrameSample(width: w, height: h, luma: baseLuma, pose: basePose),
         );
+        if (scanStatus.isComplete) break;
+      }
+      expect(scanStatus.isComplete, isTrue);
+      expect(tracker.state, ArTrackingState.locked);
+      expect(scanStatus.featureCount, greaterThanOrEqualTo(24));
+
+      // Stage 2 + 3: 平行移動・回転・透視傾き・明度変化を経由して元の視点へ戻る（ゼロドリフト検証）
+      final motionSteps = <ArHomography>[
+        for (var k = 1; k <= 6; k++)
+          _makeTestHomography(
+            cx: 80,
+            cy: 120,
+            tx: k * 2.5,
+            ty: -k * 1.8,
+            angleRad: k * 0.025,
+            scale: 1.0 + k * 0.012,
+            p1: k * 0.00004,
+          ),
+        for (var k = 5; k >= 0; k--)
+          _makeTestHomography(
+            cx: 80,
+            cy: 120,
+            tx: k * 2.5,
+            ty: -k * 1.8,
+            angleRad: k * 0.025,
+            scale: 1.0 + k * 0.012,
+            p1: k * 0.00004,
+          ),
+      ];
+
+      late ArTrackUpdate lastUpdate;
+      for (var i = 0; i < motionSteps.length; i++) {
+        final gt = motionSteps[i];
+        final frame = ArFrameSample(
+          width: w,
+          height: h,
+          luma: _renderWarpedDesk(
+            width: w,
+            height: h,
+            refToLive: gt,
+            brightnessOffset: (i % 3) * 12,
+          ),
+          pose: basePose,
+        );
+        lastUpdate = tracker.processTrackFrame(frame);
+        expect(lastUpdate.state, ArTrackingState.locked);
       }
 
-      expect(tracker.hasMap, isTrue);
-      expect(status.isComplete, isTrue);
-      expect(status.landmarkCount, greaterThanOrEqualTo(18));
-      expect(status.previewFeatureNorms, isNotEmpty);
+      // 元視点（Identity）へ戻ったときの 9 点誤差が 1.0px 未満（ゼロドリフト）
+      final finalH = lastUpdate.homography!;
+      for (var i = 0; i < 9; i++) {
+        final row = (i ~/ 3) - 1;
+        final col = (i % 3) - 1;
+        final pt = Offset(80 + col * 26.0, 128 + row * 19.0);
+        final err = (finalH.project(pt)! - pt).distance;
+        expect(err, lessThan(1.0));
+      }
 
-      // カメラ映像のテクスチャが (+5, -3) px ズレ + 明るさ +30 変化しても ZNCC で正確に追従する
-      final shiftedFrame = ArFrameSample(
-        width: width,
-        height: height,
-        luma: _texturedFrame(
-          width,
-          height,
-          shiftX: 5,
-          shiftY: -3,
-          brightnessOffset: 30,
+      // IMU 事前予測ありの急回転（+20px 相当）でもロストせず追従
+      final fastPose = basePose.rotatedAroundWorldUp(0.11);
+      final fastH = rotationHomographyFromPoses(
+        fromPose: basePose,
+        toPose: fastPose,
+        frameSize: sampleSize,
+      );
+      final fastUpdate = tracker.processTrackFrame(
+        ArFrameSample(
+          width: w,
+          height: h,
+          luma: _renderWarpedDesk(width: w, height: h, refToLive: fastH),
+          pose: fastPose,
         ),
-        pose: basePose,
       );
-      final loc = tracker.localize(
-        current: shiftedFrame,
-        anchor: anchor,
-        viewport: viewport,
-      );
-      expect(loc, isNotNull);
-      expect(loc!.locked, isTrue);
-      expect(loc.matchedLandmarks, greaterThanOrEqualTo(4));
-      expect(loc.dxPx * (width / viewport.width), closeTo(5.0, 0.8));
-      expect(loc.dyPx * (height / viewport.height), closeTo(-3.0, 0.8));
+      expect(fastUpdate.state, ArTrackingState.locked);
+      final fastErr =
+          (fastUpdate.homography!.project(const Offset(80, 120))! -
+                  fastH.project(const Offset(80, 120))!)
+              .distance;
+      expect(fastErr, lessThan(1.8));
 
-      // 閉ループ実証：一度アンカーが横にズレても、元の映像へ戻れば登録済みランドマークへ引き戻される
-      final originalX = anchor.origin.x;
-      anchor.shiftByScreenDelta(
-        dxPx: loc.dxPx,
-        dyPx: loc.dyPx,
-        pose: basePose,
-        viewport: viewport,
-      );
-      expect((anchor.origin.x - originalX).abs(), greaterThan(0.01));
+      // Stage 4: 真っ黒な遮蔽フレームで lost になり、再び机フレームを映すと rBRIEF で自動復帰する
+      final black = Uint8List(w * h);
+      ArTrackUpdate? lostUpdate;
+      for (var i = 0; i < 3; i++) {
+        lostUpdate = tracker.processTrackFrame(
+          ArFrameSample(width: w, height: h, luma: black, pose: basePose),
+        );
+      }
+      expect(lostUpdate!.state, ArTrackingState.lost);
+      expect(tracker.state, ArTrackingState.lost);
 
-      final returnLoc = tracker.localize(
-        current: ArFrameSample(
-          width: width,
-          height: height,
-          luma: _texturedFrame(width, height),
+      final relocGt = _makeTestHomography(
+        cx: 80,
+        cy: 120,
+        tx: -7.0,
+        ty: 5.0,
+        angleRad: -0.06,
+      );
+      final relocUpdate = tracker.processTrackFrame(
+        ArFrameSample(
+          width: w,
+          height: h,
+          luma: _renderWarpedDesk(width: w, height: h, refToLive: relocGt),
           pose: basePose,
         ),
-        anchor: anchor,
-        viewport: viewport,
       );
-      expect(returnLoc, isNotNull);
-      expect(returnLoc!.locked, isTrue);
-      anchor.shiftByScreenDelta(
-        dxPx: returnLoc.dxPx,
-        dyPx: returnLoc.dyPx,
-        pose: basePose,
-        viewport: viewport,
-      );
-      expect(anchor.origin.x, closeTo(originalX, 0.015));
+      expect(relocUpdate.state, ArTrackingState.locked);
+      expect(relocUpdate.homography, isNotNull);
+      final relocErr =
+          (relocUpdate.homography!.project(const Offset(80, 120))! -
+                  relocGt.project(const Offset(80, 120))!)
+              .distance;
+      expect(relocErr, lessThan(1.5));
     });
   });
 
@@ -331,7 +526,9 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.byType(ArView), findsOneWidget);
-        expect(find.text('机・床をスキャン中'), findsOneWidget);
+        expect(find.text('スキャンを開始'), findsOneWidget);
+        expect(find.text('姿勢追従モード'), findsNothing);
+        expect(find.text('このまま配置'), findsNothing);
         expect(sender.sendCount, 0);
 
         await tester.tap(find.byIcon(Icons.close));
@@ -372,32 +569,74 @@ void main() {
     });
   });
 
-  group('ArView 画面', () {
-    testWidgets('事前スキャン画面から配置スキップし、開始から終了リザルト表示まで動作する', (tester) async {
+  group('ArView 画面（スキャン→開始→ロスト一時停止→復帰→終了）', () {
+    testWidgets('視点追従モード無しでスキャン完了後に開始し、ロスト中はタイマー一時停止して復帰後に終了する', (
+      tester,
+    ) async {
       final core = ArCore(random: math.Random(7));
+      ArFrameCallback? frameSink;
+
       await tester.pumpWidget(
         MaterialApp(
           home: ArView(
             core: core,
             sensor: _FakeArSensor(),
+            xrSession: _FakeXrSession(supported: false),
             cameraViewOverride: const SizedBox.expand(),
+            onBindFrameSink: (sink) => frameSink = sink,
           ),
         ),
       );
       await tester.pumpAndSettle();
 
+      // 視点追従・スキップ配置が存在しないこと
+      expect(find.text('姿勢追従モード'), findsNothing);
+      expect(find.text('このまま配置'), findsNothing);
+      expect(find.text('スキャンを開始'), findsOneWidget);
+
+      await tester.tap(find.widgetWithText(FilledButton, 'スキャンを開始'));
+      await tester.pumpAndSettle();
       expect(find.text('机・床をスキャン中'), findsOneWidget);
-      await tester.tap(find.text('このまま配置'));
+
+      // 4 象限に特徴のある机フレームを流し込んでスキャン完了させる
+      const w = 160;
+      const h = 240;
+      final deskLuma = _renderWarpedDesk(
+        width: w,
+        height: h,
+        refToLive: ArHomography.identity(),
+      );
+      for (var i = 0; i < 4; i++) {
+        frameSink!(deskLuma, w, h);
+        await tester.pump();
+      }
       await tester.pumpAndSettle();
 
       expect(find.text('スタート'), findsOneWidget);
       await tester.tap(find.widgetWithText(FilledButton, 'スタート'));
       await tester.pump();
-      await tester.pump();
-
       expect(core.phase, ArPhase.running);
 
-      for (var i = 0; i < 460; i++) {
+      // 少し進めてから遮蔽フレームでロストさせる
+      await tester.pump(const Duration(milliseconds: 500));
+      final black = Uint8List(w * h);
+      for (var i = 0; i < 3; i++) {
+        frameSink!(black, w, h);
+        await tester.pump();
+      }
+      expect(find.text('再検出中…'), findsOneWidget);
+
+      // ロスト中はタイマーが一時停止することを確認
+      final pausedTime = core.timeRemaining;
+      await tester.pump(const Duration(milliseconds: 1000));
+      expect(core.timeRemaining, closeTo(pausedTime, 0.05));
+
+      // 机フレームへ復帰させると自動再開し、45秒経過で終了画面が出る
+      frameSink!(deskLuma, w, h);
+      await tester.pump();
+      expect(find.text('再検出中…'), findsNothing);
+
+      for (var i = 0; i < 480; i++) {
         await tester.pump(const Duration(milliseconds: 100));
         if (core.phase == ArPhase.finished) break;
       }

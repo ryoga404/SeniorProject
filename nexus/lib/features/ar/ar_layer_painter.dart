@@ -6,41 +6,51 @@ import 'package:flutter/material.dart';
 import 'ar_core.dart';
 import 'ar_spatial.dart';
 
-/// 水平面アンカー上に配置されたスポット・エフェクトを描画する。
+/// 平面アンカー（WebXR / ホモグラフィ共通）上に配置されたスポット・エフェクトを描画する。
 class ArLayerPainter extends CustomPainter {
   const ArLayerPainter({
     required this.spots,
     required this.projectedSpots,
     required this.effects,
-    required this.anchor,
-    required this.pose,
-    required this.showPlaneGuide,
+    required this.boardCorners,
+    required this.showBoardGuide,
     this.isScanning = false,
+    this.isTrackingLost = false,
     this.scanFeatureNorms = const [],
-    this.focalScale = 0.80,
+    this.scanQuadrantCounts = const [0, 0, 0, 0],
   });
 
   final List<ArSpot> spots;
   final List<ProjectedSpot> projectedSpots;
   final List<ArSpotEffect> effects;
-  final ArPlaneAnchor anchor;
-  final ArPose pose;
-  final bool showPlaneGuide;
+  final List<Offset>? boardCorners;
+  final bool showBoardGuide;
   final bool isScanning;
+  final bool isTrackingLost;
   final List<Offset> scanFeatureNorms;
-  final double focalScale;
+  final List<int> scanQuadrantCounts;
 
   @override
   void paint(Canvas canvas, Size size) {
     _drawReticle(canvas, size);
 
-    if (showPlaneGuide || isScanning) {
-      _drawPlaneGridGuide(canvas, size);
+    if (isTrackingLost) {
+      _drawLostGuide(canvas, size);
+      return;
     }
 
     if (isScanning) {
+      if (boardCorners != null && boardCorners!.length == 4) {
+        _drawBoardQuad(canvas, boardCorners!, scanning: true);
+      } else {
+        _drawQuadrantGuide(canvas, size);
+      }
       _drawScanFeatures(canvas, size);
       return;
+    }
+
+    if (showBoardGuide && boardCorners != null && boardCorners!.length == 4) {
+      _drawBoardQuad(canvas, boardCorners!, scanning: false);
     }
 
     final ordered = [
@@ -76,29 +86,60 @@ class ArLayerPainter extends CustomPainter {
     );
   }
 
-  void _drawPlaneGridGuide(Canvas canvas, Size size) {
-    final halfExtent = anchor.cellSpacing * 1.55;
-    final corners = [
-      anchor.origin -
-          anchor.planeRight * halfExtent +
-          anchor.planeForward * halfExtent,
-      anchor.origin +
-          anchor.planeRight * halfExtent +
-          anchor.planeForward * halfExtent,
-      anchor.origin +
-          anchor.planeRight * halfExtent -
-          anchor.planeForward * halfExtent,
-      anchor.origin -
-          anchor.planeRight * halfExtent -
-          anchor.planeForward * halfExtent,
-    ];
-    final pts = <Offset>[];
-    for (final c in corners) {
-      final p = projectWorldPoint(c, pose, size, focalScale: focalScale);
-      if (p == null) return;
-      pts.add(p);
-    }
+  void _drawLostGuide(Canvas canvas, Size size) {
+    final rect = Rect.fromCenter(
+      center: Offset(size.width * 0.5, size.height * 0.46),
+      width: size.width * 0.62,
+      height: size.width * 0.62,
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(rect, const Radius.circular(18)),
+      Paint()
+        ..color = const Color(0xAAFFAB00)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.2,
+    );
+  }
 
+  void _drawQuadrantGuide(Canvas canvas, Size size) {
+    final area = Rect.fromLTRB(
+      size.width * 0.12,
+      size.height * 0.16,
+      size.width * 0.88,
+      size.height * 0.72,
+    );
+    final midX = area.center.dx;
+    final midY = area.center.dy;
+    final quads = [
+      Rect.fromLTRB(area.left, area.top, midX - 4, midY - 4),
+      Rect.fromLTRB(midX + 4, area.top, area.right, midY - 4),
+      Rect.fromLTRB(area.left, midY + 4, midX - 4, area.bottom),
+      Rect.fromLTRB(midX + 4, midY + 4, area.right, area.bottom),
+    ];
+
+    for (var i = 0; i < 4; i++) {
+      final ok = i < scanQuadrantCounts.length && scanQuadrantCounts[i] >= 5;
+      final rrect = RRect.fromRectAndRadius(quads[i], const Radius.circular(10));
+      canvas.drawRRect(
+        rrect,
+        Paint()
+          ..color = ok ? const Color(0x1C00E5FF) : const Color(0x0DFFFFFF),
+      );
+      canvas.drawRRect(
+        rrect,
+        Paint()
+          ..color = ok ? const Color(0xCC00E5FF) : const Color(0x55FFFFFF)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = ok ? 2.0 : 1.2,
+      );
+    }
+  }
+
+  void _drawBoardQuad(
+    Canvas canvas,
+    List<Offset> pts, {
+    required bool scanning,
+  }) {
     final quad = Path()
       ..moveTo(pts[0].dx, pts[0].dy)
       ..lineTo(pts[1].dx, pts[1].dy)
@@ -109,18 +150,18 @@ class ArLayerPainter extends CustomPainter {
     canvas.drawPath(
       quad,
       Paint()
-        ..color = isScanning
+        ..color = scanning
             ? const Color(0x2800E5FF)
             : const Color(0x1E00E676),
     );
     canvas.drawPath(
       quad,
       Paint()
-        ..color = isScanning
+        ..color = scanning
             ? const Color(0xCC00E5FF)
             : const Color(0x9900E676)
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.8,
+        ..strokeWidth = 2.0,
     );
   }
 
@@ -129,18 +170,17 @@ class ArLayerPainter extends CustomPainter {
     final ringPaint = Paint()
       ..color = const Color(0x99FFFFFF)
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.4;
+      ..strokeWidth = 1.3;
     for (final norm in scanFeatureNorms) {
       final pt = Offset(norm.dx * size.width, norm.dy * size.height);
-      canvas.drawCircle(pt, 3.2, dotPaint);
-      canvas.drawCircle(pt, 7.0, ringPaint);
+      canvas.drawCircle(pt, 3.0, dotPaint);
+      canvas.drawCircle(pt, 6.5, ringPaint);
     }
   }
 
   Float64List _spotMatrix(ProjectedSpot projected) {
     final u = projected.axisU;
     var v = projected.axisV;
-    // 真横に近い角度でも穴が完全に潰れないよう最小厚みを確保
     final det = u.dx * v.dy - u.dy * v.dx;
     if (det.abs() < 4.0) {
       final uLen = u.distance;
@@ -173,7 +213,6 @@ class ArLayerPainter extends CustomPainter {
     final matrix = _spotMatrix(projected);
     final unitCircle = Rect.fromCircle(center: Offset.zero, radius: 1.0);
 
-    // 机面上に張り付く透視楕円（影・フチ・穴内部）
     canvas.save();
     canvas.transform(matrix);
     canvas.drawCircle(
@@ -396,9 +435,7 @@ class ArLayerPainter extends CustomPainter {
       if (!projected.isInFront) continue;
 
       final t = (effect.elapsed / ArSpotEffect.durationSeconds).clamp(0.0, 1.0);
-      final pos =
-          projected.screenPos +
-          projected.upAxis * (0.48 + t * 0.36);
+      final pos = projected.screenPos + projected.upAxis * (0.48 + t * 0.36);
       final color = !effect.isPositive
           ? const Color(0xFFFF5252)
           : (effect.isBonus
@@ -409,7 +446,8 @@ class ArLayerPainter extends CustomPainter {
         text: TextSpan(
           text: effect.label,
           style: TextStyle(
-            fontSize: (effect.isBonus ? 24 : 20) * projected.scale.clamp(0.85, 1.4),
+            fontSize:
+                (effect.isBonus ? 24 : 20) * projected.scale.clamp(0.85, 1.4),
             fontWeight: FontWeight.w900,
             color: color.withValues(alpha: effect.opacity),
             shadows: [

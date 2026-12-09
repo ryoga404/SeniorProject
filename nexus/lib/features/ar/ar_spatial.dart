@@ -1,5 +1,8 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui' show Offset, Size;
+
+import 'ar_homography.dart';
 
 /// 3D 空間ベクトル（+Y が鉛直上向き、+X が右、-Z が基準正面）。
 class ArVec3 {
@@ -37,7 +40,7 @@ class ArVec3 {
 
 /// カメラの 3D 姿勢（ワールド座標系における直交基底）。
 ///
-/// ジンバルロックを起こさず、ロール・チルト・パンを正確に表現する。
+/// センサー併用時のフレーム間事前予測・60fps 補間・重力法線算出に用いる。
 class ArPose {
   const ArPose({
     required this.right,
@@ -50,7 +53,6 @@ class ArPose {
       up = const ArVec3(0, 1, 0),
       forward = const ArVec3(0, 0, -1);
 
-  /// テスト・ドラッグフォールバック用：ヨー・ピッチ・ロール（ラジアン）から姿勢を構築する。
   factory ArPose.fromYawPitchRoll({
     required double yaw,
     required double pitch,
@@ -95,140 +97,6 @@ class ArPose {
   }
 }
 
-/// 現実の水平面（机・テーブル等）に固定された 3×3 空間アンカー。
-class ArPlaneAnchor {
-  ArPlaneAnchor({
-    required this.origin,
-    required this.planeRight,
-    required this.planeForward,
-    this.cellSpacing = 0.18,
-    this.spotRadius = 0.064,
-  });
-
-  /// 現在のカメラ姿勢から机・水平面を推定して配置する。
-  factory ArPlaneAnchor.placeFromPose(
-    ArPose pose, {
-    Offset normalizedScreenPoint = const Offset(0.5, 0.54),
-    Size viewport = const Size(400, 800),
-    double deskHeightBelowCamera = 0.62,
-    double focalScale = 0.80,
-  }) {
-    final ray = rayFromNormalizedScreen(
-      normalizedScreenPoint,
-      pose,
-      viewport,
-      focalScale: focalScale,
-    );
-
-    final ArVec3 origin;
-    if (ray.y < -0.15) {
-      final t = (-deskHeightBelowCamera / ray.y).clamp(0.45, 2.2);
-      origin = ray * t;
-    } else {
-      final horiz = ArVec3(ray.x, 0, ray.z).normalized();
-      origin = ArVec3(horiz.x * 1.15, -0.35, horiz.z * 1.15);
-    }
-
-    var horizForward = ArVec3(pose.forward.x, 0, pose.forward.z);
-    if (horizForward.length < 0.15) {
-      horizForward = ArVec3(pose.up.x, 0, pose.up.z);
-    }
-    final planeForward = horizForward.normalized();
-    final planeRight = ArVec3(
-      -planeForward.z,
-      0,
-      planeForward.x,
-    ).normalized(const ArVec3(1, 0, 0));
-
-    return ArPlaneAnchor(
-      origin: origin,
-      planeRight: planeRight,
-      planeForward: planeForward,
-    );
-  }
-
-  ArVec3 origin;
-  final ArVec3 planeRight;
-  final ArVec3 planeForward;
-  final double cellSpacing;
-  final double spotRadius;
-
-  /// 3×3 グリッドの [index] 番目（0..8）のワールド座標を返す。
-  ArVec3 spotWorldPosition(int index) {
-    final row = (index ~/ 3) - 1;
-    final col = (index % 3) - 1;
-    return origin +
-        planeRight * (col * cellSpacing) +
-        planeForward * (-row * cellSpacing);
-  }
-
-  /// 映像トラッキングで検出された画面上のズレを、同一水平面上の移動として反映する。
-  void shiftByScreenDelta({
-    required double dxPx,
-    required double dyPx,
-    required ArPose pose,
-    required Size viewport,
-    double focalScale = 0.80,
-  }) {
-    if (viewport.width <= 0 || viewport.height <= 0) return;
-    final currentScreen = projectWorldPoint(
-      origin,
-      pose,
-      viewport,
-      focalScale: focalScale,
-    );
-    if (currentScreen == null) return;
-
-    final targetNorm = Offset(
-      (currentScreen.dx + dxPx) / viewport.width,
-      (currentScreen.dy + dyPx) / viewport.height,
-    );
-    final ray = rayFromNormalizedScreen(
-      targetNorm,
-      pose,
-      viewport,
-      focalScale: focalScale,
-    );
-
-    if (ray.y.abs() > 0.12 && (ray.y * origin.y) > 0) {
-      final t = origin.y / ray.y;
-      if (t > 0.30 && t < 3.5) {
-        final candidate = ArVec3(ray.x * t, origin.y, ray.z * t);
-        final delta = candidate - origin;
-        final dist = delta.length;
-        if (dist > 0.14) {
-          origin = origin + delta * (0.14 / dist);
-        } else {
-          origin = candidate;
-        }
-        return;
-      }
-    }
-
-    final depth = origin.dot(pose.forward).clamp(0.4, 2.5);
-    final focal = arFocalLength(viewport, focalScale: focalScale);
-    final worldDelta =
-        pose.right * ((dxPx / focal) * depth) -
-        pose.up * ((dyPx / focal) * depth);
-    // 水平面から浮き沈みしないよう Y は維持する
-    origin = ArVec3(
-      origin.x + worldDelta.x.clamp(-0.10, 0.10),
-      origin.y,
-      origin.z + worldDelta.z.clamp(-0.10, 0.10),
-    );
-  }
-
-  /// 端末の前後移動に伴うスケール比でカメラからの相対距離を調整する。
-  void applyScaleRatio(double scaleRatio) {
-    if ((scaleRatio - 1.0).abs() < 1e-4) return;
-    final clamped = scaleRatio.clamp(0.97, 1.03);
-    final next = origin * (1.0 / clamped);
-    final dist = next.length;
-    if (dist < 0.38 || dist > 2.6) return;
-    origin = ArVec3(next.x, next.y.clamp(-1.5, -0.20), next.z);
-  }
-}
-
 /// 画面に投影された各ポイントの描画・当たり判定用データ。
 class ProjectedSpot {
   const ProjectedSpot({
@@ -247,10 +115,10 @@ class ProjectedSpot {
   final int index;
   final Offset screenPos;
 
-  /// 水平面上の右方向ベクトル（半径ぶんの画面上ベクトル）。
+  /// 机面上の右方向ベクトル（半径ぶんの画面上ベクトル）。
   final Offset axisU;
 
-  /// 水平面上の奥行き方向ベクトル（半径ぶんの画面上ベクトル）。
+  /// 机面上の奥行き方向ベクトル（半径ぶんの画面上ベクトル）。
   final Offset axisV;
 
   /// 机面から垂直上方へ伸びる画面上ベクトル。
@@ -268,20 +136,7 @@ class ProjectedSpot {
 double arFocalLength(Size viewport, {double focalScale = 0.80}) =>
     math.max(viewport.width, viewport.height) * focalScale;
 
-/// 正規化された画面座標 [norm]（0..1）からカメラ空間レイをワールド座標で返す。
-ArVec3 rayFromNormalizedScreen(
-  Offset norm,
-  ArPose pose,
-  Size viewport, {
-  double focalScale = 0.80,
-}) {
-  final f = arFocalLength(viewport, focalScale: focalScale);
-  final dx = (norm.dx - 0.5) * viewport.width / f;
-  final dy = (0.5 - norm.dy) * viewport.height / f;
-  return (pose.forward + pose.right * dx + pose.up * dy).normalized();
-}
-
-/// ワールド座標 [point] を画面座標へ投影する。カメラ後方なら null。
+/// ワールド座標 [point] を 3D 姿勢 [pose] で画面座標へ投影する（テスト・検証用）。
 Offset? projectWorldPoint(
   ArVec3 point,
   ArPose pose,
@@ -299,18 +154,105 @@ Offset? projectWorldPoint(
   );
 }
 
-/// アンカー上のスポット [index] を現在の姿勢・画面サイズへ投影する。
-ProjectedSpot projectSpot({
-  required int index,
-  required ArPlaneAnchor anchor,
-  required ArPose pose,
+// --- Engine A: WebXR (ARCore) 4×4 行列投影 ---
+
+({Offset screen, double clipW})? _projectXrLocalPoint({
+  required double lx,
+  required double ly,
+  required double lz,
+  required Float32List anchorMatrix,
+  required Float32List viewMatrix,
+  required Float32List projectionMatrix,
   required Size viewport,
-  double focalScale = 0.80,
 }) {
-  final pos = anchor.spotWorldPosition(index);
-  final z = pos.dot(pose.forward);
-  final x = pos.dot(pose.right);
-  if (z <= 0.18) {
+  // 列優先 4×4: anchor * [lx, ly, lz, 1]^T
+  final wx =
+      anchorMatrix[0] * lx +
+      anchorMatrix[4] * ly +
+      anchorMatrix[8] * lz +
+      anchorMatrix[12];
+  final wy =
+      anchorMatrix[1] * lx +
+      anchorMatrix[5] * ly +
+      anchorMatrix[9] * lz +
+      anchorMatrix[13];
+  final wz =
+      anchorMatrix[2] * lx +
+      anchorMatrix[6] * ly +
+      anchorMatrix[10] * lz +
+      anchorMatrix[14];
+
+  // view * world
+  final vx =
+      viewMatrix[0] * wx +
+      viewMatrix[4] * wy +
+      viewMatrix[8] * wz +
+      viewMatrix[12];
+  final vy =
+      viewMatrix[1] * wx +
+      viewMatrix[5] * wy +
+      viewMatrix[9] * wz +
+      viewMatrix[13];
+  final vz =
+      viewMatrix[2] * wx +
+      viewMatrix[6] * wy +
+      viewMatrix[10] * wz +
+      viewMatrix[14];
+
+  // projection * view
+  final cx =
+      projectionMatrix[0] * vx +
+      projectionMatrix[4] * vy +
+      projectionMatrix[8] * vz +
+      projectionMatrix[12];
+  final cy =
+      projectionMatrix[1] * vx +
+      projectionMatrix[5] * vy +
+      projectionMatrix[9] * vz +
+      projectionMatrix[13];
+  final cw =
+      projectionMatrix[3] * vx +
+      projectionMatrix[7] * vy +
+      projectionMatrix[11] * vz +
+      projectionMatrix[15];
+
+  if (cw <= 0.12) return null;
+  final ndcX = cx / cw;
+  final ndcY = cy / cw;
+  return (
+    screen: Offset(
+      (ndcX + 1.0) * 0.5 * viewport.width,
+      (1.0 - ndcY) * 0.5 * viewport.height,
+    ),
+    clipW: cw,
+  );
+}
+
+/// WebXR（ARCore）の 4×4 行列から 3×3 スポット [index] を画面座標へ厳密投影する。
+ProjectedSpot projectSpotWithXrMatrices({
+  required int index,
+  required Float32List viewMatrix,
+  required Float32List projectionMatrix,
+  required Float32List anchorMatrix,
+  required Size viewport,
+  double cellSpacing = 0.14,
+  double spotRadius = 0.052,
+}) {
+  final row = (index ~/ 3) - 1;
+  final col = (index % 3) - 1;
+  final lx = col * cellSpacing;
+  final lz = row * cellSpacing;
+
+  final centerRes = _projectXrLocalPoint(
+    lx: lx,
+    ly: 0,
+    lz: lz,
+    anchorMatrix: anchorMatrix,
+    viewMatrix: viewMatrix,
+    projectionMatrix: projectionMatrix,
+    viewport: viewport,
+  );
+  if (centerRes == null) {
     return ProjectedSpot(
       index: index,
       screenPos: Offset.zero,
@@ -318,47 +260,45 @@ ProjectedSpot projectSpot({
       axisV: Offset.zero,
       upAxis: const Offset(0, -1),
       scale: 0,
-      depth: z,
+      depth: 0,
       isInFront: false,
       isOnScreen: false,
-      offScreenDirection: x < 0 ? -1 : 1,
+      offScreenDirection: 0,
     );
   }
 
-  final center = projectWorldPoint(
-    pos,
-    pose,
-    viewport,
-    focalScale: focalScale,
-  )!;
-  final uPt =
-      projectWorldPoint(
-        pos + anchor.planeRight * anchor.spotRadius,
-        pose,
-        viewport,
-        focalScale: focalScale,
-      ) ??
-      (center + const Offset(48, 0));
-  final vPt =
-      projectWorldPoint(
-        pos + anchor.planeForward * anchor.spotRadius,
-        pose,
-        viewport,
-        focalScale: focalScale,
-      ) ??
-      (center + const Offset(0, -24));
-  final upPt =
-      projectWorldPoint(
-        pos + ArVec3(0, anchor.spotRadius * 2.1, 0),
-        pose,
-        viewport,
-        focalScale: focalScale,
-      ) ??
-      (center + const Offset(0, -80));
+  final center = centerRes.screen;
+  final uRes = _projectXrLocalPoint(
+    lx: lx + spotRadius,
+    ly: 0,
+    lz: lz,
+    anchorMatrix: anchorMatrix,
+    viewMatrix: viewMatrix,
+    projectionMatrix: projectionMatrix,
+    viewport: viewport,
+  );
+  final vRes = _projectXrLocalPoint(
+    lx: lx,
+    ly: 0,
+    lz: lz + spotRadius,
+    anchorMatrix: anchorMatrix,
+    viewMatrix: viewMatrix,
+    projectionMatrix: projectionMatrix,
+    viewport: viewport,
+  );
+  final upRes = _projectXrLocalPoint(
+    lx: lx,
+    ly: spotRadius * 2.1,
+    lz: lz,
+    anchorMatrix: anchorMatrix,
+    viewMatrix: viewMatrix,
+    projectionMatrix: projectionMatrix,
+    viewport: viewport,
+  );
 
-  final axisU = uPt - center;
-  final axisV = vPt - center;
-  final upAxis = upPt - center;
+  final axisU = uRes != null ? uRes.screen - center : const Offset(44, 0);
+  final axisV = vRes != null ? vRes.screen - center : const Offset(0, 22);
+  final upAxis = upRes != null ? upRes.screen - center : const Offset(0, -80);
   final scale = (axisU.distance / 52.0).clamp(0.38, 2.2);
 
   const margin = 48.0;
@@ -367,9 +307,7 @@ ProjectedSpot projectSpot({
       center.dx <= viewport.width + margin &&
       center.dy >= -margin &&
       center.dy <= viewport.height + margin;
-  final offScreenDirection = isOnScreen
-      ? 0
-      : (center.dx < viewport.width * 0.5 ? -1 : 1);
+  final offDir = isOnScreen ? 0 : (center.dx < viewport.width * 0.5 ? -1 : 1);
 
   return ProjectedSpot(
     index: index,
@@ -378,9 +316,167 @@ ProjectedSpot projectSpot({
     axisV: axisV,
     upAxis: upAxis,
     scale: scale,
-    depth: z,
+    depth: centerRes.clipW,
     isInFront: true,
     isOnScreen: isOnScreen,
-    offScreenDirection: offScreenDirection,
+    offScreenDirection: offDir,
   );
+}
+
+/// WebXR 盤面の 4 隅（プレビュー枠描画用）を画面座標へ投影する。
+List<Offset>? projectXrBoardCorners({
+  required Float32List viewMatrix,
+  required Float32List projectionMatrix,
+  required Float32List anchorMatrix,
+  required Size viewport,
+  double cellSpacing = 0.14,
+}) {
+  final half = cellSpacing * 1.55;
+  final localCorners = [
+    (-half, -half),
+    (half, -half),
+    (half, half),
+    (-half, half),
+  ];
+  final out = <Offset>[];
+  for (final (lx, lz) in localCorners) {
+    final res = _projectXrLocalPoint(
+      lx: lx,
+      ly: 0,
+      lz: lz,
+      anchorMatrix: anchorMatrix,
+      viewMatrix: viewMatrix,
+      projectionMatrix: projectionMatrix,
+      viewport: viewport,
+    );
+    if (res == null) return null;
+    out.add(res.screen);
+  }
+  return out;
+}
+
+// --- Engine B: 平面ホモグラフィ投影 ---
+
+/// 基準キーフレーム上の 3×3 スポット [index] をホモグラフィ [homography] で画面座標へ投影する。
+ProjectedSpot projectSpotWithHomography({
+  required int index,
+  required ArHomography homography,
+  required Size sampleSize,
+  required Size viewport,
+  Offset refBoardCenterNorm = const Offset(0.5, 0.54),
+  double refCellSpacingNorm = 0.165,
+  double refSpotRadiusNorm = 0.058,
+  double focalScale = 0.80,
+  ArPose? pose,
+}) {
+  final sw = sampleSize.width;
+  final sh = sampleSize.height;
+  final minDim = math.min(sw, sh);
+
+  final row = (index ~/ 3) - 1;
+  final col = (index % 3) - 1;
+  final step = minDim * refCellSpacingNorm;
+  // 机を斜めから見た自然な縦横比（奥行き方向 0.72 倍）で基準配置する
+  final refPt = Offset(
+    refBoardCenterNorm.dx * sw + col * step,
+    refBoardCenterNorm.dy * sh + row * step * 0.72,
+  );
+
+  final wHom = homography.homogeneousW(refPt);
+  final liveSample = homography.project(refPt);
+  if (liveSample == null || wHom <= 0.12) {
+    return ProjectedSpot(
+      index: index,
+      screenPos: Offset.zero,
+      axisU: Offset.zero,
+      axisV: Offset.zero,
+      upAxis: const Offset(0, -1),
+      scale: 0,
+      depth: 0,
+      isInFront: false,
+      isOnScreen: false,
+      offScreenDirection: 0,
+    );
+  }
+
+  final scaleX = viewport.width / sw;
+  final scaleY = viewport.height / sh;
+  final center = Offset(liveSample.dx * scaleX, liveSample.dy * scaleY);
+
+  final radiusSample = minDim * refSpotRadiusNorm;
+  final jac = homography.localJacobian(refPt, radiusSample);
+  final axisU = Offset(jac.axisU.dx * scaleX, jac.axisU.dy * scaleY);
+  // 机面楕円の縦軸は基準配置の透視比（0.55）を掛ける
+  final axisV = Offset(
+    jac.axisV.dx * scaleX * 0.55,
+    jac.axisV.dy * scaleY * 0.55,
+  );
+  final radiusPx = axisU.distance.clamp(14.0, 140.0);
+  final scale = (radiusPx / 52.0).clamp(0.38, 2.2);
+
+  final upAxis = computeDeskUpAxis(
+    homography: homography,
+    refCenter: refPt,
+    liveCenter: liveSample,
+    frameSize: sampleSize,
+    localRadiusPx: radiusPx,
+    focalScale: focalScale,
+    pose: pose,
+  );
+
+  const margin = 48.0;
+  final isOnScreen =
+      center.dx >= -margin &&
+      center.dx <= viewport.width + margin &&
+      center.dy >= -margin &&
+      center.dy <= viewport.height + margin;
+  final offDir = isOnScreen ? 0 : (center.dx < viewport.width * 0.5 ? -1 : 1);
+
+  return ProjectedSpot(
+    index: index,
+    screenPos: center,
+    axisU: axisU,
+    axisV: axisV,
+    upAxis: upAxis,
+    scale: scale,
+    depth: wHom,
+    isInFront: true,
+    isOnScreen: isOnScreen,
+    offScreenDirection: offDir,
+  );
+}
+
+/// ホモグラフィ盤面の 4 隅（ガイド枠描画用）を画面座標へ投影する。
+List<Offset>? projectHomographyBoardCorners({
+  required ArHomography homography,
+  required Size sampleSize,
+  required Size viewport,
+  Offset refBoardCenterNorm = const Offset(0.5, 0.54),
+  double refCellSpacingNorm = 0.165,
+}) {
+  final sw = sampleSize.width;
+  final sh = sampleSize.height;
+  final minDim = math.min(sw, sh);
+  final halfX = minDim * refCellSpacingNorm * 1.55;
+  final halfY = halfX * 0.72;
+  final cx = refBoardCenterNorm.dx * sw;
+  final cy = refBoardCenterNorm.dy * sh;
+
+  final refCorners = [
+    Offset(cx - halfX, cy - halfY),
+    Offset(cx + halfX, cy - halfY),
+    Offset(cx + halfX, cy + halfY),
+    Offset(cx - halfX, cy + halfY),
+  ];
+
+  final scaleX = viewport.width / sw;
+  final scaleY = viewport.height / sh;
+  final out = <Offset>[];
+  for (final p in refCorners) {
+    if (homography.homogeneousW(p) <= 0.12) return null;
+    final q = homography.project(p);
+    if (q == null) return null;
+    out.add(Offset(q.dx * scaleX, q.dy * scaleY));
+  }
+  return out;
 }
