@@ -439,20 +439,23 @@ void main() {
       expect(find.text('なし'), findsOneWidget);
     });
 
-    testWidgets('管理者は個人情報の欄が出ず、ロールとメールアドレスだけ', (tester) async {
+    testWidgets('管理者は登録名を表示し、個人情報の欄は出さない', (tester) async {
       final repo = InMemoryAuthRepository();
       final admin = (await tester.runAsync(
         () => repo.createInitialAdmin(
           email: 'admin@example.com',
           password: 'password1',
+          displayName: '管理者 太郎',
         ),
       ))!;
       await pumpProfile(tester, repo: repo, user: admin);
 
       expect(tester.widget<Text>(find.byKey(kProfileRoleKey)).data, '管理者');
       expect(find.text('基本情報'), findsNothing);
+      expect(find.text('管理者 太郎'), findsWidgets);
+      expect(find.text('管理者名'), findsOneWidget);
       expect(find.text('admin@example.com'), findsNothing);
-      expect(find.text('****'), findsOneWidget);
+      expect(find.text('*******'), findsOneWidget);
     });
 
     testWidgets('画像を選ぶとアイコンが保存され、削除ボタンが出る。削除すると戻る', (tester) async {

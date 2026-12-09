@@ -9,6 +9,7 @@ import 'user.dart';
 
 /// 画面をテストで探すためのキー
 const Key kLoginEmailKey = ValueKey('login_email');
+const Key kLoginDisplayNameKey = ValueKey('login_display_name');
 const Key kLoginPasswordKey = ValueKey('login_password');
 const Key kLoginConfirmKey = ValueKey('login_confirm');
 const Key kLoginSubmitKey = ValueKey('login_submit');
@@ -51,6 +52,7 @@ class LoginScreen extends StatefulWidget {
 
 class _LoginScreenState extends State<LoginScreen> {
   final _formKey = GlobalKey<FormState>();
+  final _displayName = TextEditingController();
   final _email = TextEditingController();
   final _password = TextEditingController();
   final _confirm = TextEditingController();
@@ -73,6 +75,7 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   void dispose() {
     _email.dispose();
+    _displayName.dispose();
     _password.dispose();
     _confirm.dispose();
     _code.dispose();
@@ -100,7 +103,13 @@ class _LoginScreenState extends State<LoginScreen> {
     if (!(_formKey.currentState?.validate() ?? false)) return;
 
     if (_setup) {
-      await _run(() => widget.session.setUpAdmin(_email.text, _password.text));
+      await _run(
+        () => widget.session.setUpAdmin(
+          _email.text,
+          _password.text,
+          displayName: _displayName.text,
+        ),
+      );
       return;
     }
     switch (_step) {
@@ -288,6 +297,25 @@ class _LoginScreenState extends State<LoginScreen> {
 
   List<Widget> _setupFields() {
     return [
+      TextFormField(
+        key: kLoginDisplayNameKey,
+        controller: _displayName,
+        textInputAction: TextInputAction.next,
+        decoration: const InputDecoration(
+          labelText: '管理者名',
+          prefixIcon: Icon(Icons.person_outline),
+          border: OutlineInputBorder(),
+        ),
+        validator: (value) {
+          try {
+            validateDisplayName(value ?? '');
+          } on InvalidUserInputException catch (e) {
+            return e.message;
+          }
+          return null;
+        },
+      ),
+      const SizedBox(height: 16),
       TextFormField(
         key: kLoginEmailKey,
         controller: _email,

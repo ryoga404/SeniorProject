@@ -85,6 +85,7 @@ class InitialSetupAlreadyDoneException extends AuthException {
 class NewUser {
   const NewUser({
     required this.role,
+    this.displayName = '',
     this.email = '',
     this.password = '',
     this.lastName = '',
@@ -104,6 +105,9 @@ class NewUser {
   });
 
   final UserRole role;
+
+  /// 管理者の表示名。ほかの役割は姓・名から作る。
+  final String displayName;
 
   /// ログイン用のメールアドレス。全役割で必須で、認証コードの送り先の1つになる。
   /// 学生・教員は、下の [schoolEmail1] / [schoolEmail2] / [contactEmail] も任意で登録できる
@@ -229,7 +233,12 @@ void validateNewUser(NewUser user) {
   // 学生はパスワードを持たない（メールアドレスだけ）。管理者・教員は必須
   if (user.role.usesPassword) validatePassword(user.password);
   validateEmail(user.email);
-  if (user.role == UserRole.admin) return;
+  if (user.role == UserRole.admin) {
+    if (user.displayName.trim().isNotEmpty) {
+      validateDisplayName(user.displayName);
+    }
+    return;
+  }
 
   _requireText(user.lastName, '姓', kMaxNameLength);
   _requireText(user.firstName, '名', kMaxNameLength);
@@ -264,6 +273,7 @@ void validateNewUser(NewUser user) {
 class UpdateUserData {
   const UpdateUserData({
     required this.role,
+    this.displayName = '',
     this.email = '',
     this.password = '',
     this.lastName = '',
@@ -283,6 +293,9 @@ class UpdateUserData {
   });
 
   final UserRole role;
+
+  /// 管理者の表示名。ほかの役割は姓・名から作る。
+  final String displayName;
 
   /// ログイン用のメールアドレス。
   final String email;
@@ -336,7 +349,10 @@ void validateUpdateUser(UpdateUserData user) {
     validatePassword(user.password);
   }
   validateEmail(user.email);
-  if (user.role == UserRole.admin) return;
+  if (user.role == UserRole.admin) {
+    validateDisplayName(user.displayName);
+    return;
+  }
 
   _requireText(user.lastName, '姓', kMaxNameLength);
   _requireText(user.firstName, '名', kMaxNameLength);
@@ -371,6 +387,11 @@ void validateUpdateUser(UpdateUserData user) {
 
 /// メールアドレスを1つも入力していないときのメッセージ
 const String kAtLeastOneEmailMessage = 'メールアドレスを1つ以上入力してください';
+
+/// 表示名の入力チェック（必須、最大 [kMaxNameLength] 文字）
+void validateDisplayName(String value) {
+  _requireText(value, '名前', kMaxNameLength);
+}
 
 final RegExp _kanaPattern = RegExp(r'^[\u3041-\u3096\u30A1-\u30FA\u30FC]+$');
 
@@ -511,6 +532,7 @@ abstract class AuthRepository {
   Future<AppUser> createInitialAdmin({
     required String email,
     required String password,
+    String displayName = '',
   });
 
   /// ユーザーを作る。作る人の役割 [creatorRole] が作れない役割（[UserRole.creatableRoles] に無いもの）は
@@ -616,10 +638,16 @@ class InMemoryAuthRepository implements AuthRepository {
   Future<AppUser> createInitialAdmin({
     required String email,
     required String password,
+    String displayName = '',
   }) async {
     if (_users.isNotEmpty) throw const InitialSetupAlreadyDoneException();
     return _add(
-      NewUser(role: UserRole.admin, email: email, password: password),
+      NewUser(
+        role: UserRole.admin,
+        displayName: displayName,
+        email: email,
+        password: password,
+      ),
     );
   }
 
@@ -678,7 +706,7 @@ class InMemoryAuthRepository implements AuthRepository {
       email: emails.first.address,
       role: data.role,
       displayName: data.role == UserRole.admin
-          ? emails.first.address
+          ? data.displayName.trim()
           : '${data.lastName.trim()} ${data.firstName.trim()}',
       number: data.role == UserRole.admin ? null : number,
     );
@@ -730,7 +758,9 @@ class InMemoryAuthRepository implements AuthRepository {
       email: emails.first.address,
       role: input.role,
       displayName: input.role == UserRole.admin
-          ? emails.first.address
+          ? input.displayName.trim().isEmpty
+                ? emails.first.address
+                : input.displayName.trim()
           : '${input.lastName.trim()} ${input.firstName.trim()}',
       number: input.role == UserRole.admin ? null : number,
     );

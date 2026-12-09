@@ -842,6 +842,7 @@ void main() {
 
       expect(find.text('初期管理者の作成'), findsOneWidget);
 
+      await tester.enterText(find.byKey(kLoginDisplayNameKey), '管理者 太郎');
       await tester.enterText(find.byKey(kLoginEmailKey), 'admin@example.com');
       await tester.enterText(find.byKey(kLoginPasswordKey), 'password1');
       await tester.enterText(find.byKey(kLoginConfirmKey), 'password1');
@@ -849,12 +850,14 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('時間割'), findsOneWidget);
+      expect(find.text('管理者 太郎'), findsWidgets);
       expect(find.textContaining('管理者'), findsWidgets);
     });
 
     testWidgets('初期管理者のパスワード確認が違うと作れない', (tester) async {
       await pumpApp(tester, InMemoryAuthRepository());
 
+      await tester.enterText(find.byKey(kLoginDisplayNameKey), '管理者 太郎');
       await tester.enterText(find.byKey(kLoginEmailKey), 'admin@example.com');
       await tester.enterText(find.byKey(kLoginPasswordKey), 'password1');
       await tester.enterText(find.byKey(kLoginConfirmKey), 'different1');

@@ -72,11 +72,16 @@ class ApiAuthRepository implements AuthRepository {
   Future<AppUser> createInitialAdmin({
     required String email,
     required String password,
+    String displayName = '',
   }) async {
     try {
       final data = await _client.postJson(
         '/auth/initial-admin',
-        body: {'email': email, 'password': password},
+        body: {
+          'email': email,
+          'password': password,
+          'displayName': displayName,
+        },
       );
       return await _acceptAuthResponse(data);
     } on ApiException catch (e) {
@@ -95,6 +100,7 @@ class ApiAuthRepository implements AuthRepository {
         '/users',
         body: {
           'role': user.role.dbValue,
+          'displayName': user.displayName,
           'email': user.email,
           'password': user.password,
           'lastName': user.lastName,
@@ -132,6 +138,7 @@ class ApiAuthRepository implements AuthRepository {
         '/users/${Uri.encodeComponent(userId)}',
         body: {
           'role': data.role.dbValue,
+          'displayName': data.displayName,
           'email': data.email,
           'password': data.password,
           'lastName': data.lastName,

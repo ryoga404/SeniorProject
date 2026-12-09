@@ -757,6 +757,7 @@ class _HomeScreenState extends State<HomeScreen> {
       UserListScreen(
         repository: session.repository,
         currentUser: user,
+        onUserUpdated: session.updateCurrentUser,
         icons: session.icons,
         classRepository: widget.classRepository,
       ),

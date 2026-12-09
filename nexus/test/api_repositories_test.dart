@@ -119,13 +119,14 @@ void main() {
       final mock = MockClient((request) async {
         expect(request.method, 'POST');
         expect(request.url.path, '/auth/initial-admin');
+        expect(jsonDecode(request.body)['displayName'], '管理者 太郎');
         return _jsonResponse({
           'token': 'issued-jwt-abc',
           'user': {
             'id': 'user-1',
             'email': 'admin@example.com',
             'role': 'admin',
-            'displayName': 'admin@example.com',
+            'displayName': '管理者 太郎',
             'number': null,
           },
         }, 201);
@@ -139,9 +140,11 @@ void main() {
       final user = await repo.createInitialAdmin(
         email: 'admin@example.com',
         password: 'password123',
+        displayName: '管理者 太郎',
       );
       expect(user.id, 'user-1');
       expect(user.role, UserRole.admin);
+      expect(user.displayName, '管理者 太郎');
       expect(client.token, 'issued-jwt-abc');
       expect(persistedToken, 'issued-jwt-abc');
     });

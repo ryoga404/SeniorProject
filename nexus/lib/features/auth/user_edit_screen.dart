@@ -8,6 +8,7 @@ import 'user.dart';
 /// 画面をテストで探すためのキー
 const Key kEditUserLastNameKey = ValueKey('edit_user_last_name');
 const Key kEditUserFirstNameKey = ValueKey('edit_user_first_name');
+const Key kEditUserDisplayNameKey = ValueKey('edit_user_display_name');
 const Key kEditUserLastKanaKey = ValueKey('edit_user_last_kana');
 const Key kEditUserFirstKanaKey = ValueKey('edit_user_first_kana');
 const Key kEditUserNumberKey = ValueKey('edit_user_number');
@@ -54,6 +55,7 @@ class _UserEditScreenState extends State<UserEditScreen> {
 
   final _lastName = TextEditingController();
   final _firstName = TextEditingController();
+  final _displayName = TextEditingController();
   final _lastKana = TextEditingController();
   final _firstKana = TextEditingController();
   final _number = TextEditingController();
@@ -85,6 +87,7 @@ class _UserEditScreenState extends State<UserEditScreen> {
   List<TextEditingController> get _controllers => [
         _lastName,
         _firstName,
+        _displayName,
         _lastKana,
         _firstKana,
         _number,
@@ -113,6 +116,7 @@ class _UserEditScreenState extends State<UserEditScreen> {
 
       _lastName.text = profile.lastName;
       _firstName.text = profile.firstName;
+      _displayName.text = profile.user.displayName;
       _lastKana.text = profile.lastNameKana;
       _firstKana.text = profile.firstNameKana;
       _number.text = widget.user.number ?? '';
@@ -171,11 +175,12 @@ class _UserEditScreenState extends State<UserEditScreen> {
 
     setState(() => _saving = true);
     try {
-      await widget.repository.updateUser(
+      final updatedUser = await widget.repository.updateUser(
         userId: widget.user.id,
         updaterRole: widget.updater.role,
         data: UpdateUserData(
           role: _role,
+          displayName: _displayName.text,
           email: _email.text,
           password: _role.usesPassword ? _password.text : '',
           lastName: _lastName.text,
@@ -199,7 +204,7 @@ class _UserEditScreenState extends State<UserEditScreen> {
       );
 
       if (!mounted) return;
-      Navigator.of(context).pop(true);
+      Navigator.of(context).pop(updatedUser);
     } on DuplicateEmailException catch (e) {
       setState(() => _emailError = e.message);
     } on DuplicateUserNumberException catch (e) {
@@ -280,6 +285,21 @@ class _UserEditScreenState extends State<UserEditScreen> {
                         ),
                       ],
                       const SizedBox(height: 16),
+
+                      if (_role == UserRole.admin) ...[
+                        TextFormField(
+                          key: kEditUserDisplayNameKey,
+                          controller: _displayName,
+                          decoration: const InputDecoration(
+                            labelText: '管理者名',
+                            border: OutlineInputBorder(),
+                          ),
+                          validator: (v) => _check(
+                            () => validateDisplayName(v ?? ''),
+                          ),
+                        ),
+                        const SizedBox(height: 24),
+                      ],
 
                       // 個人情報（学生・教員）
                       if (_needsPersonal) ...[

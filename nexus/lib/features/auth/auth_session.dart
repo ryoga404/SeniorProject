@@ -124,14 +124,26 @@ class AuthSession extends ChangeNotifier {
     await _signIn(await repository.verifyLoginCode(email: email, code: code));
   }
 
+  /// ログイン中のユーザーを管理画面で更新したとき、画面にも新しい情報を反映する。
+  void updateCurrentUser(AppUser user) {
+    if (_currentUser?.id != user.id) return;
+    _currentUser = user;
+    notifyListeners();
+  }
+
   /// 初期管理者を作り、そのままログインする。失敗すると [AuthException]。
   ///
   /// ユーザーが1人もいないときだけ使える。初期設定はメール送信の準備（サーバーの用意）より前に
   /// 進められるよう、ここだけはコードなしでログインする。
-  Future<void> setUpAdmin(String email, String password) async {
+  Future<void> setUpAdmin(
+    String email,
+    String password, {
+    String displayName = '',
+  }) async {
     final admin = await repository.createInitialAdmin(
       email: email,
       password: password,
+      displayName: displayName,
     );
     _needsSetup = false;
     await _signIn(admin);

@@ -148,6 +148,8 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
               value: user.role.label,
               valueKey: kProfileRoleKey,
             ),
+            if (user.role.isAdmin)
+              _Row(label: '管理者名', value: user.displayName),
             _Row(
               label: user.role.isStudent ? '学籍番号' : '教員番号',
               value: user.number ?? '',
@@ -201,7 +203,7 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
   Widget _buildHeader(BuildContext context, UserProfile profile) {
     final theme = Theme.of(context);
     final user = profile.user;
-    final name = user.role.isAdmin ? '管理者' : profile.fullName;
+    final name = user.role.isAdmin ? user.displayName : profile.fullName;
     return Column(
       children: [
         UserAvatar(

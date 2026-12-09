@@ -150,7 +150,7 @@ class AppUser {
 
   final UserRole role;
 
-  /// 画面に出す名前。学生・教員は「姓 名」、管理者はメールアドレス
+  /// 画面に出す名前。学生・教員は「姓 名」、管理者は登録した表示名
   final String displayName;
 
   /// 学籍番号（学生）／教員番号（教員）。管理者は null
@@ -176,8 +176,7 @@ class AppUser {
 
 /// ユーザー画面に出す、本人の個人情報。
 ///
-/// 学生・教員は個人情報マスタ（student_masters / teacher_masters）の内容、管理者は個人情報を持たないので
-/// メールアドレスだけ（氏名などは空）。
+/// 学生・教員は個人情報マスタ（student_masters / teacher_masters）の内容、管理者は表示名とメールアドレスを持つ。
 class UserProfile {
   const UserProfile({
     required this.user,
@@ -215,7 +214,7 @@ class UserProfile {
   /// 登録しているメールアドレス（ログイン用・学校配布①②・連絡用）
   final List<UserEmail> emails;
 
-  /// 氏名（「姓 名」）。管理者は空ではなく [AppUser.displayName]（メールアドレス）
+  /// 氏名（「姓 名」）。管理者は [AppUser.displayName] を返す。
   String get fullName => lastName.isEmpty && firstName.isEmpty
       ? user.displayName
       : '$lastName $firstName';

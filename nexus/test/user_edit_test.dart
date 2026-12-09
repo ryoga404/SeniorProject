@@ -291,5 +291,40 @@ void main() {
       expect(find.text('鈴木 太郎'), findsOneWidget);
       expect(find.text('ユーザー情報を更新しました'), findsOneWidget);
     });
+
+    testWidgets('管理者名を変更して保存できる', (tester) async {
+      AppUser? updatedCurrentUser;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: UserListScreen(
+            repository: repo,
+            currentUser: admin,
+            onUserUpdated: (user) => updatedCurrentUser = user,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(userListTileKey(admin.id)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(kUserListEditButtonKey));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(kEditUserDisplayNameKey), findsOneWidget);
+      await tester.enterText(
+        find.byKey(kEditUserDisplayNameKey),
+        '管理者 新名',
+      );
+      await tester.ensureVisible(find.byKey(kEditUserSubmitKey));
+      await tester.tap(find.byKey(kEditUserSubmitKey));
+      await tester.pumpAndSettle();
+
+      expect(find.text('管理者 新名'), findsOneWidget);
+      expect(
+        (await repo.allUsers()).singleWhere((user) => user.id == admin.id).displayName,
+        '管理者 新名',
+      );
+      expect(updatedCurrentUser?.displayName, '管理者 新名');
+    });
   });
 }

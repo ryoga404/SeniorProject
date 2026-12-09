@@ -54,12 +54,14 @@ class UserListScreen extends StatefulWidget {
     super.key,
     required this.repository,
     required this.currentUser,
+    this.onUserUpdated,
     this.icons,
     this.classRepository,
   });
 
   final AuthRepository repository;
   final AppUser currentUser;
+  final ValueChanged<AppUser>? onUserUpdated;
   final UserIconCache? icons;
 
   /// 学生の所属学科の表示・選択に使う学科一覧の取得元。省略すると、所属学科の選択欄は出さない
@@ -117,7 +119,7 @@ class _UserListScreenState extends State<UserListScreen> {
   }
 
   Future<void> _openEditUser(AppUser user) async {
-    final updated = await Navigator.of(context).push<bool>(
+    final updated = await Navigator.of(context).push<AppUser>(
       MaterialPageRoute(
         builder: (_) => UserEditScreen(
           user: user,
@@ -127,7 +129,10 @@ class _UserListScreenState extends State<UserListScreen> {
         ),
       ),
     );
-    if (updated == true) {
+    if (updated != null) {
+      if (updated.id == widget.currentUser.id) {
+        widget.onUserUpdated?.call(updated);
+      }
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('ユーザー情報を更新しました')),
@@ -348,7 +353,7 @@ class _UserListCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final displayName = user.role.isAdmin ? '管理者' : user.displayName;
+    final displayName = user.displayName;
 
     Color badgeColor;
     Color badgeTextColor;
@@ -478,9 +483,8 @@ class _UserDetailSheet extends StatelessWidget {
             if (profile == null) {
               return const Center(child: Text('情報が見つかりません'));
             }
-            final profileName = user.role.isAdmin
-                ? '管理者'
-                : profile.fullName;
+            final profileName =
+                user.role.isAdmin ? user.displayName : profile.fullName;
 
             return SelectionArea(
               child: ListView(
