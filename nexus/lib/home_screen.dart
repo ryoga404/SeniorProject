@@ -20,6 +20,7 @@ import 'features/class_room/class_room.dart';
 import 'features/class_room/class_room_repository.dart';
 import 'features/class_room/class_room_screen.dart';
 import 'features/class_room/local_file_service.dart';
+import 'features/chat/chat.dart' show ChatException;
 import 'features/chat/chat_center.dart';
 import 'features/chat/chat_screen.dart';
 import 'features/home/home_dashboard.dart';
@@ -416,6 +417,7 @@ class _HomeScreenState extends State<HomeScreen> {
       actorRole: widget.session?.currentUser?.role,
       authorName: widget.session?.currentUser?.displayName ?? kSystemUserName,
       notifier: widget.classRoomNotifier,
+      onOpenChat: _canChat ? _openMemberChat : null,
       // 時間割は、すでにある時間割画面をそのクラスのタブで開く
       onOpenTimetable: () => _push(
         _timetableScreen(initialClassId: schoolClass.id),
@@ -737,6 +739,26 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  /// クラスのメンバーとの1対1会話を取得（無ければ作成）して開く
+  Future<void> _openMemberChat(String partnerId) async {
+    final chat = widget.chatCenter;
+    final user = widget.session?.currentUser;
+    if (chat == null || user == null) return;
+    try {
+      final roomId = await chat.repository.openDirectRoom(
+        userId: user.id,
+        partnerId: partnerId,
+      );
+      if (!mounted) return;
+      _openChat(roomId: roomId);
+    } on ChatException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.message)),
+      );
+    }
+  }
+
   /// ユーザー画面（自分の情報・ロールの確認とアイコンの設定）を開く
   void _openProfile(AppUser user) {
     final session = widget.session;
@@ -779,19 +801,34 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _confirmLogout() async {
-    final ok = await showDialog<bool>(
+    final ok = await showMonoDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('ログアウト'),
-        content: const Text('ログアウトしますか？'),
+        title: Row(
+          children: [
+            Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: const Icon(Icons.logout_outlined),
+            ),
+            const SizedBox(width: 12),
+            const Expanded(child: Text('ログアウトしますか？')),
+          ],
+        ),
+        content: const Text('ログアウトすると、次回は再度ログインが必要です。'),
         actions: [
-          TextButton(
+          OutlinedButton(
             onPressed: () => Navigator.of(context).pop(false),
             child: const Text('キャンセル'),
           ),
-          FilledButton(
+          FilledButton.icon(
             onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('ログアウト'),
+            icon: const Icon(Icons.logout, size: 18),
+            label: const Text('ログアウト'),
           ),
         ],
       ),

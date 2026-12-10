@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nexus/features/school_class/class_list_screen.dart';
 import 'package:nexus/features/school_class/class_repository.dart';
 import 'package:nexus/features/school_class/course.dart';
 import 'package:nexus/features/school_class/school_class.dart';
@@ -53,6 +54,30 @@ Future<void> submit(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('クラス一覧ではクラスIDを表示しない', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ClassListScreen(
+          repository: repositoryWithCourses(
+            classes: const [
+              SchoolClass(
+                id: 'IS1A',
+                year: 2026,
+                courseId: 'IS',
+                grade: 1,
+                name: '1年A組',
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('1年A組'), findsOneWidget);
+    expect(find.text('IS1A'), findsNothing);
+  });
+
   testWidgets('クラスが無いときは案内が表示される', (tester) async {
     await openClassList(tester, repositoryWithCourses());
 
@@ -76,7 +101,7 @@ void main() {
     );
 
     expect(find.text('1年A組'), findsOneWidget);
-    expect(find.text('IS1A'), findsOneWidget);
+    expect(find.text('IS1A'), findsNothing);
     expect(find.text('2026年度 ・ 情報システム科 ・ 1年'), findsOneWidget);
   });
 
@@ -91,7 +116,7 @@ void main() {
     await submit(tester);
 
     expect(find.text('2年B組'), findsOneWidget);
-    expect(find.text('IS2B'), findsOneWidget);
+    expect(find.text('IS2B'), findsNothing);
     expect(
       find.text('${currentSchoolYear()}年度 ・ 情報システム科 ・ 2年'),
       findsOneWidget,

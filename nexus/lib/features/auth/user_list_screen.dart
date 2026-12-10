@@ -564,8 +564,6 @@ class _UserDetailSheet extends StatelessWidget {
                       user.role.isStudent ? '学籍番号' : '教員番号',
                       user.number!,
                     ),
-                  _buildInfoTile('ユーザーID', user.id),
-
                   // 個人情報（学生・教員）
                   if (!user.role.isAdmin) ...[
                     const SizedBox(height: 16),
@@ -681,4 +679,3 @@ class _UserDetailSheet extends StatelessWidget {
     );
   }
 }
-

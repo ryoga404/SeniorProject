@@ -228,6 +228,8 @@ void main() {
       expect(find.text('群馬県太田市1-2-3'), findsNothing);
       expect(find.text('09012345678'), findsNothing);
       expect(find.text('yamada@example.com'), findsNothing);
+      expect(find.text('ユーザーID'), findsNothing);
+      expect(find.text(student.id), findsNothing);
 
       final detailScrollable = find
           .descendant(
@@ -301,6 +303,57 @@ void main() {
 
       expect(find.byKey(kHomeTabUserListKey), findsOneWidget);
       expect(find.text('ユーザー一覧'), findsOneWidget);
+    });
+
+    testWidgets('ログアウト確認ダイアログからキャンセルとログアウトを選べる', (tester) async {
+      tester.view.physicalSize = const Size(1100, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final session = AuthSession(repo, sender: const DebugOtpSender());
+      await session.loginWithEmail(admin.email);
+      final classRepo = InMemoryClassRepository();
+      final subjectRepo = InMemorySubjectRepository();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: HomeScreen(
+            subjectRepository: subjectRepo,
+            timetableRepository: InMemoryTimetableRepository(
+              classRepository: classRepo,
+              subjectRepository: subjectRepo,
+            ),
+            classRepository: classRepo,
+            classRoomRepository: InMemoryClassRoomRepository(),
+            session: session,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final accountName = find.text(admin.displayName).last;
+      await tester.tap(accountName);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(kHomeLogoutKey));
+      await tester.pumpAndSettle();
+
+      expect(find.text('ログアウトしますか？'), findsOneWidget);
+      expect(
+        find.text('ログアウトすると、次回は再度ログインが必要です。'),
+        findsOneWidget,
+      );
+      await tester.tap(find.widgetWithText(OutlinedButton, 'キャンセル'));
+      await tester.pumpAndSettle();
+      expect(session.currentUser, isNotNull);
+
+      await tester.tap(find.text(admin.displayName).last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(kHomeLogoutKey));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'ログアウト'));
+      await tester.pumpAndSettle();
+
+      expect(session.currentUser, isNull);
     });
 
     testWidgets('学生でログイン時は「ユーザー一覧」タブが表示されない', (tester) async {

@@ -11,13 +11,15 @@ const Key kUserProfileDialogKey = ValueKey('user_profile_dialog');
 const Key kUserProfileNameKey = ValueKey('user_profile_dialog_name');
 const Key kUserProfileKanaKey = ValueKey('user_profile_dialog_kana');
 const Key kUserProfileRoleKey = ValueKey('user_profile_dialog_role');
+const Key kUserProfileChatButtonKey = ValueKey('user_profile_dialog_chat');
 
 /// 相手の名前（ふりがなつき）・アイコン・ロールを出すポップアップを開く。
 ///
-/// チャットの相手やクラスのメンバーのアイコンを押したときに使う。
+/// チャットの相手やクラスのメンバーを選んだときに使う。
 /// [loadProfile] で個人情報を読み、読めなかったとき（または渡さないとき）は、
 /// 分かっている [fallbackName] と [fallbackRole] だけを出す。
 /// 住所・電話番号などは出さない（名前・ふりがな・アイコン・ロールだけ）。
+/// [onOpenChat] を渡すと、チャットを開くボタンも出す。
 Future<void> showUserProfileDialog(
   BuildContext context, {
   required String userId,
@@ -25,6 +27,7 @@ Future<void> showUserProfileDialog(
   UserRole? fallbackRole,
   UserProfileLoader? loadProfile,
   UserIconCache? icons,
+  Future<void> Function()? onOpenChat,
 }) {
   return showDialog<void>(
     context: context,
@@ -34,6 +37,7 @@ Future<void> showUserProfileDialog(
       fallbackRole: fallbackRole,
       loadProfile: loadProfile,
       icons: icons,
+      onOpenChat: onOpenChat,
     ),
   );
 }
@@ -94,6 +98,7 @@ class _UserProfileDialog extends StatefulWidget {
     this.fallbackRole,
     this.loadProfile,
     this.icons,
+    this.onOpenChat,
   });
 
   final String userId;
@@ -101,6 +106,7 @@ class _UserProfileDialog extends StatefulWidget {
   final UserRole? fallbackRole;
   final UserProfileLoader? loadProfile;
   final UserIconCache? icons;
+  final Future<void> Function()? onOpenChat;
 
   @override
   State<_UserProfileDialog> createState() => _UserProfileDialogState();
@@ -142,6 +148,7 @@ class _UserProfileDialogState extends State<_UserProfileDialog> {
     final name = profile?.fullName ?? widget.fallbackName;
     final kana = profile?.fullNameKana ?? '';
     final role = profile?.user.role ?? widget.fallbackRole;
+    final onOpenChat = widget.onOpenChat;
 
     return AlertDialog(
       key: kUserProfileDialogKey,
@@ -179,6 +186,16 @@ class _UserProfileDialogState extends State<_UserProfileDialog> {
                 visualDensity: VisualDensity.compact,
               ),
             ],
+            if (onOpenChat != null)
+              IconButton.filledTonal(
+                key: kUserProfileChatButtonKey,
+                tooltip: 'チャット',
+                onPressed: () async {
+                  Navigator.of(context).pop();
+                  await onOpenChat();
+                },
+                icon: const Icon(Icons.chat_bubble_outline),
+              ),
             if (_loading)
               const Padding(
                 padding: EdgeInsets.only(top: 12),

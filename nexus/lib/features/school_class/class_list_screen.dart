@@ -293,26 +293,9 @@ class _ClassListScreenState extends State<ClassListScreen> {
             '${schoolClass.year}年度 ・ $courseName ・ ${schoolClass.gradesLabel}',
             style: const TextStyle(fontSize: 12, color: kMonoGrey),
           ),
-          trailing: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: kMonoSoft,
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Text(
-                  schoolClass.id,
-                  style: const TextStyle(fontSize: 12, color: kMonoGrey),
-                ),
-              ),
-              if (roomBuilder != null) ...[
-                const SizedBox(width: 4),
-                const Icon(Icons.chevron_right, color: kMonoGrey),
-              ],
-            ],
-          ),
+          trailing: roomBuilder == null
+              ? null
+              : const Icon(Icons.chevron_right, color: kMonoGrey),
           onTap: roomBuilder == null
               ? null
               : () => Navigator.of(context).push<void>(

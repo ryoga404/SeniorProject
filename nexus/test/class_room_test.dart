@@ -8,6 +8,7 @@ import 'package:nexus/features/class_room/class_room_repository.dart';
 import 'package:nexus/features/class_room/class_room_screen.dart';
 import 'package:nexus/features/class_room/local_file_service.dart';
 import 'package:nexus/features/auth/user.dart';
+import 'package:nexus/features/auth/user_profile_dialog.dart';
 import 'package:nexus/features/school_class/class_repository.dart';
 import 'package:nexus/features/school_class/course.dart';
 import 'package:nexus/features/school_class/school_class.dart';
@@ -320,6 +321,51 @@ void main() {
       expect(find.text('まだ投稿がありません'), findsOneWidget);
       expect(find.text('ファイル'), findsOneWidget);
       expect(find.text('時間割'), findsOneWidget);
+    });
+
+    testWidgets('メンバー行からプロフィールを開き、チャットボタンで相手を開ける', (tester) async {
+      final repo = InMemoryClassRoomRepository(classRepository: _classes());
+      await repo.addMember(
+        classId: _class1.id,
+        userId: 'member-1',
+        displayName: 'メンバー花子',
+        role: UserRole.student,
+      );
+      String? openedChatUserId;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ClassRoomScreen(
+            schoolClass: _class1,
+            repository: repo,
+            fileService: _FakeFileService(),
+            onOpenTimetable: () {},
+            actorId: 'teacher-1',
+            actorRole: UserRole.teacher,
+            onOpenChat: (userId) async => openedChatUserId = userId,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(kMembersButtonKey));
+      await tester.pumpAndSettle();
+      final memberRow = find.ancestor(
+        of: find.text('メンバー花子'),
+        matching: find.byType(ListTile),
+      );
+      await tester.tap(memberRow);
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(kUserProfileDialogKey), findsOneWidget);
+      expect(find.byKey(kUserProfileRoleKey), findsOneWidget);
+      expect(find.byKey(kUserProfileChatButtonKey), findsOneWidget);
+
+      await tester.tap(find.byKey(kUserProfileChatButtonKey));
+      await tester.pumpAndSettle();
+
+      expect(openedChatUserId, 'member-1');
+      expect(find.byKey(kUserProfileDialogKey), findsNothing);
+      expect(find.text('メンバー一覧'), findsNothing);
     });
 
     testWidgets('タイトルと本文を入力して投稿すると、システムの名前で掲示板に出る', (tester) async {

@@ -65,6 +65,7 @@ class ClassRoomScreen extends StatefulWidget {
     this.actorRole,
     this.courseName,
     this.authorName = kSystemUserName,
+    this.onOpenChat,
     this.imagePicker = const FilePickerImagePicker(),
     this.notifier,
   });
@@ -90,6 +91,9 @@ class ClassRoomScreen extends StatefulWidget {
 
   /// 投稿・アップロードする人の名前（ログイン中のユーザー名。ログインしていないときは [kSystemUserName]）
   final String authorName;
+
+  /// クラスメンバーとの1対1チャットを開く。省略するとプロフィールにボタンを出さない
+  final Future<void> Function(String userId)? onOpenChat;
 
   /// 投稿に添える画像を端末から選ぶ窓口（テストでは偽物に差し替える）
   final ImagePickerService imagePicker;
@@ -492,15 +496,13 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
   }
 
   Widget _memberTile(ClassMember member) {
+    final openChat = widget.onOpenChat;
     return ListTile(
       dense: true,
       contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-      leading: UserAvatarButton(
+      leading: UserAvatar(
         userId: member.userId,
         name: member.displayName,
-        role: member.role,
-        loadProfile: widget.authRepository?.profile,
-        icons: widget.iconCache,
         radius: 14,
       ),
       title: Text(
@@ -510,6 +512,20 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
       subtitle: Text(
         member.role.label,
         style: const TextStyle(color: kMonoGrey),
+      ),
+      onTap: () => showUserProfileDialog(
+        context,
+        userId: member.userId,
+        fallbackName: member.displayName,
+        fallbackRole: member.role,
+        loadProfile: widget.authRepository?.profile,
+        icons: widget.iconCache,
+        onOpenChat: openChat == null || member.userId == widget.actorId
+            ? null
+            : () async {
+                Navigator.of(context).pop();
+                await openChat(member.userId);
+              },
       ),
     );
   }

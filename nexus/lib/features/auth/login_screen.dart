@@ -6,6 +6,7 @@ import '../24/f24_gate.dart';
 import '../24/f24_view.dart';
 import '../ar/ar_gate.dart';
 import '../ar/ar_view.dart';
+import 'mono_form_theme.dart';
 import 'auth_repository.dart';
 import 'auth_dev_config.dart';
 import 'auth_session.dart';
@@ -269,93 +270,177 @@ class _LoginScreenState extends State<LoginScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final theme = monoFormTheme(Theme.of(context));
     final setup = _setup;
 
-    return Scaffold(
-      body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 400),
-              child: Form(
-                key: _formKey,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Image.asset(
-                      'assets/icon/icon_toka.png',
-                      height: 96,
-                      fit: BoxFit.contain,
-                      semanticLabel: 'NEXUS',
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      'NEXUS',
-                      textAlign: TextAlign.center,
-                      style: theme.textTheme.headlineMedium?.copyWith(
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    const SizedBox(height: 24),
-                    Text(
-                      setup ? '初期管理者の作成' : 'ログイン',
-                      textAlign: TextAlign.center,
-                      style: theme.textTheme.titleMedium,
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      _guide(),
-                      textAlign: TextAlign.center,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                    const SizedBox(height: 20),
-                    if (setup) ..._setupFields() else ..._loginFields(theme),
-                    if (_error != null) ...[
-                      const SizedBox(height: 12),
-                      Text(
-                        _error!,
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: theme.colorScheme.error),
-                      ),
-                    ],
-                    const SizedBox(height: 24),
-                    FilledButton(
-                      key: kLoginSubmitKey,
-                      onPressed: _busy ? null : _submit,
-                      style: FilledButton.styleFrom(
-                        minimumSize: const Size.fromHeight(48),
-                      ),
-                      child: _busy
-                          ? const SizedBox(
-                              width: 20,
-                              height: 20,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : Text(_submitLabel),
-                    ),
-                    if (!setup && _step == _Step.code) ...[
-                      const SizedBox(height: 8),
-                      TextButton(
-                        key: kLoginResendKey,
-                        onPressed: _busy ? null : _resend,
-                        child: const Text('コードを再送する'),
-                      ),
-                    ],
-                    if (!setup && _step != _Step.email)
-                      TextButton(
-                        key: kLoginBackKey,
-                        onPressed: _busy ? null : _backToEmail,
-                        child: const Text('メールアドレスを入力し直す'),
-                      ),
-                  ],
+    return Theme(
+      data: theme,
+      child: Scaffold(
+        backgroundColor: kMonoBackground,
+        body: SafeArea(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final compact = constraints.maxWidth < 480;
+              return SingleChildScrollView(
+                padding: EdgeInsets.symmetric(
+                  horizontal: compact ? 16 : 24,
+                  vertical: 28,
                 ),
-              ),
-            ),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(minHeight: constraints.maxHeight),
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 460),
+                      child: Container(
+                        padding: EdgeInsets.all(compact ? 22 : 32),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(24),
+                          border: Border.all(color: kMonoLine),
+                          boxShadow: const [
+                            BoxShadow(
+                              color: Color(0x0A000000),
+                              blurRadius: 28,
+                              offset: Offset(0, 12),
+                            ),
+                          ],
+                        ),
+                        child: Form(
+                          key: _formKey,
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Center(
+                                child: Container(
+                                  width: 76,
+                                  height: 76,
+                                  decoration: BoxDecoration(
+                                    color: kMonoSoft,
+                                    borderRadius: BorderRadius.circular(22),
+                                  ),
+                                  child: Center(
+                                    child: Image.asset(
+                                      'assets/icon/icon_toka.png',
+                                      height: 58,
+                                      fit: BoxFit.contain,
+                                      semanticLabel: 'NEXUS',
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 16),
+                              Text(
+                                'NEXUS',
+                                textAlign: TextAlign.center,
+                                style: theme.textTheme.headlineSmall?.copyWith(
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 2,
+                                ),
+                              ),
+                              const SizedBox(height: 20),
+                              Text(
+                                setup ? '初期管理者の作成' : 'ログイン',
+                                textAlign: TextAlign.center,
+                                style: theme.textTheme.titleLarge?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              Text(
+                                _guide(),
+                                textAlign: TextAlign.center,
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  color: kMonoGrey,
+                                  height: 1.5,
+                                ),
+                              ),
+                              const SizedBox(height: 24),
+                              if (setup)
+                                ..._setupFields(theme)
+                              else
+                                ..._loginFields(theme),
+                              if (_error != null) ...[
+                                const SizedBox(height: 12),
+                                Container(
+                                  padding: const EdgeInsets.all(12),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFFFEEEE),
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Icon(
+                                        Icons.error_outline,
+                                        color: theme.colorScheme.error,
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          _error!,
+                                          style: TextStyle(
+                                            color: theme.colorScheme.error,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                              const SizedBox(height: 24),
+                              FilledButton(
+                                key: kLoginSubmitKey,
+                                onPressed: _busy ? null : _submit,
+                                style: FilledButton.styleFrom(
+                                  minimumSize: const Size.fromHeight(52),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(14),
+                                  ),
+                                ),
+                                child: _busy
+                                    ? const SizedBox(
+                                        width: 20,
+                                        height: 20,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                        ),
+                                      )
+                                    : Row(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.center,
+                                        children: [
+                                          Text(_submitLabel),
+                                          const SizedBox(width: 8),
+                                          const Icon(
+                                            Icons.arrow_forward_rounded,
+                                            size: 18,
+                                          ),
+                                        ],
+                                      ),
+                              ),
+                              if (!setup && _step == _Step.code) ...[
+                                const SizedBox(height: 8),
+                                TextButton(
+                                  key: kLoginResendKey,
+                                  onPressed: _busy ? null : _resend,
+                                  child: const Text('コードを再送する'),
+                                ),
+                              ],
+                              if (!setup && _step != _Step.email)
+                                TextButton(
+                                  key: kLoginBackKey,
+                                  onPressed: _busy ? null : _backToEmail,
+                                  child: const Text('メールアドレスを入力し直す'),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            },
           ),
         ),
       ),
@@ -378,7 +463,7 @@ class _LoginScreenState extends State<LoginScreen> {
     }
   }
 
-  List<Widget> _setupFields() {
+  List<Widget> _setupFields(ThemeData theme) {
     return [
       TextFormField(
         key: kLoginDisplayNameKey,
@@ -387,7 +472,9 @@ class _LoginScreenState extends State<LoginScreen> {
         decoration: const InputDecoration(
           labelText: '管理者名',
           prefixIcon: Icon(Icons.person_outline),
-          border: OutlineInputBorder(),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.all(Radius.circular(12)),
+          ),
         ),
         validator: (value) {
           try {
@@ -399,14 +486,16 @@ class _LoginScreenState extends State<LoginScreen> {
         },
       ),
       const SizedBox(height: 16),
-      Text('基本情報（任意）', style: Theme.of(context).textTheme.titleSmall),
+      Text('基本情報（任意）', style: theme.textTheme.titleSmall),
       const SizedBox(height: 8),
       DropdownButtonFormField<String>(
         key: kLoginAdminGenderKey,
         initialValue: _adminGender.isEmpty ? null : _adminGender,
         decoration: const InputDecoration(
           labelText: '性別',
-          border: OutlineInputBorder(),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.all(Radius.circular(12)),
+          ),
         ),
         items: [
           for (final gender in kGenderOptions)
@@ -421,7 +510,9 @@ class _LoginScreenState extends State<LoginScreen> {
         keyboardType: TextInputType.number,
         decoration: const InputDecoration(
           labelText: '生年月日（数字8桁、例: 20050401）',
-          border: OutlineInputBorder(),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.all(Radius.circular(12)),
+          ),
         ),
         validator: (value) {
           if ((value ?? '').isEmpty) return null;
@@ -439,7 +530,9 @@ class _LoginScreenState extends State<LoginScreen> {
         controller: _adminAddress,
         decoration: const InputDecoration(
           labelText: '住所',
-          border: OutlineInputBorder(),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.all(Radius.circular(12)),
+          ),
         ),
         validator: (value) {
           if ((value ?? '').trim().isEmpty) return null;
@@ -458,7 +551,9 @@ class _LoginScreenState extends State<LoginScreen> {
         keyboardType: TextInputType.phone,
         decoration: const InputDecoration(
           labelText: '電話番号①（固定・任意）',
-          border: OutlineInputBorder(),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.all(Radius.circular(12)),
+          ),
         ),
         validator: (value) {
           try {
@@ -476,7 +571,9 @@ class _LoginScreenState extends State<LoginScreen> {
         keyboardType: TextInputType.phone,
         decoration: const InputDecoration(
           labelText: '電話番号②（携帯・任意）',
-          border: OutlineInputBorder(),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.all(Radius.circular(12)),
+          ),
         ),
         validator: (value) {
           try {
@@ -496,7 +593,9 @@ class _LoginScreenState extends State<LoginScreen> {
         decoration: const InputDecoration(
           labelText: 'メールアドレス',
           prefixIcon: Icon(Icons.mail_outline),
-          border: OutlineInputBorder(),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.all(Radius.circular(12)),
+          ),
         ),
         validator: _validateEmail,
       ),
@@ -509,7 +608,9 @@ class _LoginScreenState extends State<LoginScreen> {
         decoration: InputDecoration(
           labelText: 'パスワード（情報変更時の本人確認用）',
           prefixIcon: const Icon(Icons.lock_outline),
-          border: const OutlineInputBorder(),
+          border: const OutlineInputBorder(
+            borderRadius: BorderRadius.all(Radius.circular(12)),
+          ),
           suffixIcon: IconButton(
             tooltip: _obscure ? '表示する' : '隠す',
             icon: Icon(
@@ -539,7 +640,9 @@ class _LoginScreenState extends State<LoginScreen> {
         decoration: const InputDecoration(
           labelText: 'パスワード（確認）',
           prefixIcon: Icon(Icons.lock_outline),
-          border: OutlineInputBorder(),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.all(Radius.circular(12)),
+          ),
         ),
         validator: (value) => value != _password.text ? 'パスワードが一致しません' : null,
       ),
@@ -560,27 +663,42 @@ class _LoginScreenState extends State<LoginScreen> {
             decoration: const InputDecoration(
               labelText: 'メールアドレス',
               prefixIcon: Icon(Icons.mail_outline),
-              border: OutlineInputBorder(),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.all(Radius.circular(12)),
+              ),
             ),
             validator: _validateEmail,
           ),
         ];
       case _Step.choose:
         return [
-          for (final d in _destinations)
-            ListTile(
-              key: loginDestinationKey(d.kind),
-              contentPadding: EdgeInsets.zero,
-              leading: Icon(
-                d.kind == _selected
-                    ? Icons.radio_button_checked
-                    : Icons.radio_button_unchecked,
-                color: d.kind == _selected ? theme.colorScheme.primary : null,
+          for (final d in _destinations) ...[
+            Container(
+              margin: const EdgeInsets.only(bottom: 8),
+              decoration: BoxDecoration(
+                color: d.kind == _selected ? kMonoSoft : Colors.white,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: d.kind == _selected ? kMonoInk : kMonoLine,
+                ),
               ),
-              title: Text(d.kind.label),
-              subtitle: Text(d.masked),
-              onTap: _busy ? null : () => setState(() => _selected = d.kind),
+              child: ListTile(
+                key: loginDestinationKey(d.kind),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                leading: Icon(
+                  d.kind == _selected
+                      ? Icons.radio_button_checked
+                      : Icons.radio_button_unchecked,
+                  color: d.kind == _selected ? kMonoInk : kMonoGrey,
+                ),
+                title: Text(d.kind.label),
+                subtitle: Text(d.masked),
+                onTap: _busy ? null : () => setState(() => _selected = d.kind),
+              ),
             ),
+          ],
         ];
       case _Step.code:
         return [
@@ -594,11 +712,18 @@ class _LoginScreenState extends State<LoginScreen> {
               FilteringTextInputFormatter.digitsOnly,
               LengthLimitingTextInputFormatter(kOtpLength),
             ],
+            textAlign: TextAlign.center,
+            style: theme.textTheme.headlineSmall?.copyWith(
+              fontWeight: FontWeight.w700,
+              letterSpacing: 8,
+            ),
             onFieldSubmitted: (_) => _submit(),
             decoration: const InputDecoration(
               labelText: '認証コード',
               prefixIcon: Icon(Icons.pin_outlined),
-              border: OutlineInputBorder(),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.all(Radius.circular(12)),
+              ),
             ),
             validator: (value) => (value ?? '').trim().length != kOtpLength
                 ? '$kOtpLength桁の認証コードを入力してください'
