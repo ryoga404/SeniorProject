@@ -220,12 +220,21 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // 初期表示は週間ビュー（案B）で横スクロール可能
+      // 初期表示は週間ビュー（案B）で横スクロール可能＆ヘッダーは1段コンパクト
       expect(find.text('プログラミング基礎演習'), findsOneWidget);
+      expect(find.text('週間'), findsOneWidget);
+      // 1タップで日別表示へ切替・週間表示へ復帰できる
+      await tester.tap(find.text('週間'));
+      await tester.pumpAndSettle();
+      expect(find.text('日別'), findsOneWidget);
+      await tester.tap(find.text('日別'));
+      await tester.pumpAndSettle();
+      expect(find.text('週間'), findsOneWidget);
 
       // 編集モードへ切替えて空きコマをタップ → フルスクリーン編集ダイアログが開く
       await tester.tap(find.text('編集'));
       await tester.pumpAndSettle();
+      expect(find.text('完了'), findsOneWidget);
       final monday = timetableDateOf(today, TimetableDay.monday);
       await tester.tap(find.byKey(timetableCellKey('IS1A-$year', monday, 2)));
       await tester.pumpAndSettle();
