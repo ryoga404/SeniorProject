@@ -738,6 +738,40 @@ void main() {
       expectWeekDates(0);
     });
 
+    testWidgets('日別では表示日の見出しを使い、曜日選択ボタンを表示しない', (tester) async {
+      await openTimetable(tester);
+      await goToNextWeek(tester);
+      await tester.tap(find.text('日別'));
+      await tester.pumpAndSettle();
+
+      final day = TimetableDay.values[DateTime.now().weekday - 1];
+      final selectedDate = weekDay(1, day);
+      expect(
+        find.text('${selectedDate.month}/${selectedDate.day}（${day.label}）'),
+        findsOneWidget,
+      );
+      expect(find.text('${selectedDate.month}/${selectedDate.day}'), findsOneWidget);
+      expect(find.textContaining('〜'), findsNothing);
+      expect(find.byType(ChoiceChip), findsNothing);
+
+      await tester.fling(find.byType(PageView), const Offset(-400, 0), 1000);
+      await tester.pumpAndSettle();
+      final nextDate = selectedDate.add(const Duration(days: 1));
+      final nextDay = TimetableDay.values[nextDate.weekday - 1];
+      expect(
+        find.text('${nextDate.month}/${nextDate.day}（${nextDay.label}）'),
+        findsOneWidget,
+      );
+      expect(find.text('${nextDate.month}/${nextDate.day}'), findsOneWidget);
+
+      await tester.fling(find.byType(PageView), const Offset(400, 0), 1000);
+      await tester.pumpAndSettle();
+      expect(
+        find.text('${selectedDate.month}/${selectedDate.day}（${day.label}）'),
+        findsOneWidget,
+      );
+    });
+
     testWidgets('前・次の週ボタンで週を移動できる', (tester) async {
       await openTimetable(tester);
 

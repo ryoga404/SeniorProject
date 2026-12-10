@@ -151,20 +151,18 @@ class _TimetableScreenState extends State<TimetableScreen>
   /// true なら「日別」（1日だけ）、false なら「週間」
   bool _dayView = false;
 
-  /// 日別表示で選んでいる曜日。未選択なら今日（平日でなければ月曜）
-  TimetableDay? _dayChoice;
-
   TabController? _tabController;
   List<String> _tabIds = const [];
   List<SchoolClass> _tabClasses = const [];
   String? _selectedClassId;
 
-  /// 今週から前後に移動できる週数（520週 ≒ 10年）
-  static const int _weekRange = 520;
+  /// 前後に移動できるページ数（週間表示では520週、日別では520日）
+  static const int _pageRange = 520;
 
-  /// 週送りのページ。_weekRange が今週
-  final PageController _weekController = PageController(initialPage: _weekRange);
-  int _weekPage = _weekRange;
+  /// 表示ページの中央。週間表示では週単位、日別表示では日単位で移動する
+  final PageController _weekController = PageController(initialPage: _pageRange);
+  int _weekPage = _pageRange;
+  DateTime _pageAnchorDate = DateTime.now();
 
   bool get _editing => widget.canEdit && _editMode;
 
@@ -196,10 +194,6 @@ class _TimetableScreenState extends State<TimetableScreen>
           c,
     ];
   }
-
-  /// 日別表示で表示する曜日
-  TimetableDay get _focusDay =>
-      _dayChoice ?? TimetableDay.values[DateTime.now().weekday - 1];
 
   @override
   void initState() {
@@ -458,7 +452,6 @@ class _TimetableScreenState extends State<TimetableScreen>
             ),
           ],
           const SizedBox(height: 12),
-          if (_dayView) _buildDayChips(),
           Expanded(child: _buildWeekPager()),
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 12),
@@ -552,14 +545,19 @@ class _TimetableScreenState extends State<TimetableScreen>
     );
   }
 
-  /// [page] 週目に表示する週の基準日（その週のどこかの日）
+  /// [page] に対応する日付。週間表示では週単位、日別表示では日単位で進める
   DateTime _weekReference(int page) {
-    final now = DateTime.now();
-    return DateTime(now.year, now.month, now.day + 7 * (page - _weekRange));
+    final pageOffset = page - _pageRange;
+    final dayOffset = pageOffset * (_dayView ? 1 : 7);
+    return DateTime(
+      _pageAnchorDate.year,
+      _pageAnchorDate.month,
+      _pageAnchorDate.day + dayOffset,
+    );
   }
 
-  void _goToWeek(int page) {
-    if (page < 0 || page > _weekRange * 2) return;
+  void _goToPage(int page) {
+    if (page < 0 || page > _pageRange * 2) return;
     _weekController.animateToPage(
       page,
       duration: const Duration(milliseconds: 250),
@@ -567,14 +565,30 @@ class _TimetableScreenState extends State<TimetableScreen>
     );
   }
 
-  /// 「< 10/19（月）〜 10/25（日） >」と、週間／日別の切り替え
+  void _setDayView(bool value) {
+    if (_dayView == value) return;
+    final reference = _weekReference(_weekPage);
+    setState(() {
+      _pageAnchorDate = reference;
+      _weekPage = _pageRange;
+      _dayView = value;
+    });
+    if (_weekController.hasClients) {
+      _weekController.jumpToPage(_pageRange);
+    }
+  }
+
+  /// 日付と週間／日別の切り替え
   Widget _buildWeekBar() {
     final theme = Theme.of(context);
     final reference = _weekReference(_weekPage);
     final monday = timetableDateOf(reference, TimetableDay.monday);
     final sunday = timetableDateOf(reference, TimetableDay.sunday);
-    final label = '${monday.month}/${monday.day}（月）〜'
-        '${sunday.month}/${sunday.day}（日）';
+    final day = TimetableDay.values[reference.weekday - 1];
+    final label = _dayView
+        ? '${reference.month}/${reference.day}（${day.label}）'
+        : '${monday.month}/${monday.day}（月）〜'
+              '${sunday.month}/${sunday.day}（日）';
 
     return Wrap(
       alignment: WrapAlignment.spaceBetween,
@@ -585,17 +599,17 @@ class _TimetableScreenState extends State<TimetableScreen>
           mainAxisSize: MainAxisSize.min,
           children: [
             _SquareButton(
-              tooltip: '前の週',
+              tooltip: _dayView ? '前の日' : '前の週',
               icon: Icons.chevron_left,
-              onTap: () => _goToWeek(_weekPage - 1),
+              onTap: () => _goToPage(_weekPage - 1),
             ),
             const SizedBox(width: 12),
             Text(label, style: theme.textTheme.titleMedium),
             const SizedBox(width: 12),
             _SquareButton(
-              tooltip: '次の週',
+              tooltip: _dayView ? '次の日' : '次の週',
               icon: Icons.chevron_right,
-              onTap: () => _goToWeek(_weekPage + 1),
+              onTap: () => _goToPage(_weekPage + 1),
             ),
           ],
         ),
@@ -611,7 +625,7 @@ class _TimetableScreenState extends State<TimetableScreen>
             const SizedBox(width: 12),
             _ViewToggle(
               dayView: _dayView,
-              onChanged: (value) => setState(() => _dayView = value),
+              onChanged: _setDayView,
             ),
           ],
         ),
@@ -619,31 +633,12 @@ class _TimetableScreenState extends State<TimetableScreen>
     );
   }
 
-  /// 日別表示で、見たい曜日を選ぶ
-  Widget _buildDayChips() {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Wrap(
-        spacing: 8,
-        children: [
-          for (final day in TimetableDay.values)
-            ChoiceChip(
-              label: Text(day.label),
-              selected: day == _focusDay,
-              selectedColor: _kAccent,
-              onSelected: (_) => setState(() => _dayChoice = day),
-            ),
-        ],
-      ),
-    );
-  }
-
-  /// 左右スワイプで週を送るグリッド。選択中のクラスの時間割を表示する。
+  /// 左右スワイプで週間表示は週単位、日別表示は日単位に移動するグリッド。
   /// 週が変わって年度が変わると、その年度のクラスのタブに切り替わる。
   Widget _buildWeekPager() {
     return PageView.builder(
       controller: _weekController,
-      itemCount: _weekRange * 2 + 1,
+      itemCount: _pageRange * 2 + 1,
       onPageChanged: (page) {
         setState(() {
           _weekPage = page;
@@ -702,7 +697,9 @@ class _TimetableScreenState extends State<TimetableScreen>
 
   Widget _buildGrid(String classId, DateTime weekReference) {
     final theme = Theme.of(context);
-    final days = _dayView ? [_focusDay] : TimetableDay.values;
+    final days = _dayView
+        ? [TimetableDay.values[weekReference.weekday - 1]]
+        : TimetableDay.values;
     final dates = [for (final day in days) timetableDateOf(weekReference, day)];
 
     return LayoutBuilder(
