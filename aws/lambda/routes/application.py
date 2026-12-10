@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import datetime as dt
+import re
 import time
 from typing import Any
 
@@ -75,6 +77,53 @@ _DETAIL_TABLES = (
     "name_tag_reissue_requests",
     "application_extra_fields",
 )
+
+
+_DATE_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
+
+
+def _is_real_date(value: str) -> bool:
+    match = _DATE_RE.match(value)
+    if not match:
+        return False
+    year, month, day = int(match.group(1)), int(match.group(2)), int(match.group(3))
+    if not (2000 <= year <= 2100):
+        return False
+    try:
+        dt.date(year, month, day)
+        return True
+    except ValueError:
+        return False
+
+
+def _parse_slot_int(value: Any) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        stripped = value.strip()
+        if stripped.lstrip("-").isdigit():
+            return int(stripped)
+    return None
+
+
+def _slot_json(row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "classroomId": row["classroom_id"],
+        "usageDate": row["usage_date"],
+        "startMinute": int(row["start_minute"]),
+        "endMinute": int(row["end_minute"]),
+    }
+
+
+def _slots_overlap(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    return (
+        a["classroom_id"] == b["classroom_id"]
+        and a["usage_date"] == b["usage_date"]
+        and a["start_minute"] < b["end_minute"]
+        and a["end_minute"] > b["start_minute"]
+    )
 
 
 def _minute(payload: dict[str, str], minute_key: str, hour_key: str) -> int | None:
@@ -216,10 +265,10 @@ def _ensure_classroom_slot(tx_id: str, payload: dict[str, str], app_id: str) -> 
     classroom_id = payload.get("classroomId")
     if classroom_id is None:
         return
-    usage_date = payload.get("usageDate")
+    usage_date = payload.get("usageDate") or ""
     start = _minute(payload, "startMinute", "startHour")
     end = _minute(payload, "endMinute", "endHour")
-    if not usage_date or start is None or end is None or start < 0 or end > 24 * 60 or end <= start:
+    if not _is_real_date(usage_date) or start is None or end is None or start < 0 or end > 24 * 60 or end <= start:
         raise ApiError(400, "APPLICATION_PERMISSION", "教室使用日時と時間帯を正しく入力してください")
     room = db.query_one(
         "SELECT classroom_id FROM application_classrooms WHERE classroom_id = :cid AND enabled = TRUE LIMIT 1",
@@ -228,6 +277,18 @@ def _ensure_classroom_slot(tx_id: str, payload: dict[str, str], app_id: str) -> 
     )
     if not room:
         raise ApiError(400, "APPLICATION_PERMISSION", "利用できる教室を選択してください")
+    blocked = db.query_one(
+        """
+        SELECT 1 FROM classroom_blocked_slots
+        WHERE classroom_id = :cid AND usage_date = :ud
+          AND start_minute < :end_m AND end_minute > :start_m
+        LIMIT 1
+        """,
+        {"cid": classroom_id, "ud": usage_date, "end_m": end, "start_m": start},
+        tx_id=tx_id,
+    )
+    if blocked:
+        raise ApiError(409, "APPLICATION_PERMISSION", "指定した教室の時間帯は使用禁止に設定されています")
     conflict = db.query_one(
         """
         SELECT 1 FROM classroom_requests c
@@ -294,6 +355,131 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
         if updated == 0:
             raise ApiError(404, "APPLICATION_PERMISSION", "教室が見つかりません")
         return 200, {"ok": True}
+
+    # Anonymized classroom usage slots & admin blocked slots
+    if path == "/applications/classroom-slots":
+        if method == "GET":
+            approved_rows = db.query(
+                """
+                SELECT c.classroom_id, c.usage_date, c.start_minute, c.end_minute
+                FROM classroom_requests c
+                JOIN applications a ON a.application_id = c.application_id
+                WHERE a.type_id = 'classroom'
+                  AND a.status = 'approved'
+                  AND c.classroom_id IS NOT NULL
+                  AND c.usage_date IS NOT NULL
+                  AND c.start_minute IS NOT NULL
+                  AND c.end_minute IS NOT NULL
+                  AND c.end_minute > c.start_minute
+                ORDER BY c.usage_date ASC, c.start_minute ASC, c.classroom_id ASC
+                """
+            )
+            blocked_rows = db.query(
+                """
+                SELECT classroom_id, usage_date, start_minute, end_minute
+                FROM classroom_blocked_slots
+                ORDER BY usage_date ASC, start_minute ASC, classroom_id ASC
+                """
+            )
+            return 200, {
+                "approvedSlots": [_slot_json(r) for r in approved_rows],
+                "blockedSlots": [_slot_json(r) for r in blocked_rows],
+            }
+
+        if method == "PUT":
+            if not is_admin(caller["role"]):
+                raise ApiError(403, "APPLICATION_PERMISSION", "使用禁止枠を変更できるのは管理者だけです")
+            raw_slots = body.get("blockedSlots")
+            if not isinstance(raw_slots, list):
+                raise ApiError(400, "APPLICATION_PERMISSION", "使用禁止枠の形式が不正です")
+
+            parsed_slots: list[dict[str, Any]] = []
+            for item in raw_slots:
+                if not isinstance(item, dict):
+                    raise ApiError(400, "APPLICATION_PERMISSION", "使用禁止枠の形式が不正です")
+                cid = str(item.get("classroomId") or "").strip()
+                usage_date = str(item.get("usageDate") or "").strip()
+                start = _parse_slot_int(item.get("startMinute"))
+                end = _parse_slot_int(item.get("endMinute"))
+                if (
+                    not cid
+                    or not _is_real_date(usage_date)
+                    or start is None
+                    or end is None
+                    or start < 0
+                    or end > 24 * 60
+                    or end <= start
+                ):
+                    raise ApiError(400, "APPLICATION_PERMISSION", "教室使用日時と時間帯を正しく入力してください")
+                parsed_slots.append({
+                    "classroom_id": cid,
+                    "usage_date": usage_date,
+                    "start_minute": start,
+                    "end_minute": end,
+                })
+
+            for idx, slot in enumerate(parsed_slots):
+                for other in parsed_slots[idx + 1 :]:
+                    if _slots_overlap(slot, other):
+                        raise ApiError(400, "APPLICATION_PERMISSION", "使用禁止枠の時間帯が重複しています")
+
+            now_ts = auth_jwt.now_iso()
+            with db.transaction() as tx:
+                for cid in dict.fromkeys(s["classroom_id"] for s in parsed_slots):
+                    exists = db.query_one(
+                        "SELECT classroom_id FROM application_classrooms WHERE classroom_id = :cid LIMIT 1",
+                        {"cid": cid},
+                        tx_id=tx,
+                    )
+                    if not exists:
+                        raise ApiError(404, "APPLICATION_PERMISSION", "教室が見つかりません")
+
+                for slot in parsed_slots:
+                    conflict = db.query_one(
+                        """
+                        SELECT 1 FROM classroom_requests c
+                        JOIN applications a ON a.application_id = c.application_id
+                        WHERE a.type_id = 'classroom' AND a.status = 'approved'
+                          AND c.classroom_id = :cid AND c.usage_date = :ud
+                          AND c.start_minute < :end_m AND c.end_minute > :start_m
+                        LIMIT 1
+                        """,
+                        {
+                            "cid": slot["classroom_id"],
+                            "ud": slot["usage_date"],
+                            "end_m": slot["end_minute"],
+                            "start_m": slot["start_minute"],
+                        },
+                        tx_id=tx,
+                    )
+                    if conflict:
+                        raise ApiError(
+                            409,
+                            "APPLICATION_PERMISSION",
+                            "承認済みの利用時間には使用禁止枠を設定できません",
+                        )
+
+                db.execute("DELETE FROM classroom_blocked_slots", tx_id=tx)
+                for slot in parsed_slots:
+                    db.execute(
+                        """
+                        INSERT INTO classroom_blocked_slots (
+                          classroom_id, usage_date, start_minute, end_minute, created_at, created_by
+                        ) VALUES (
+                          :cid, :ud, :start_m, :end_m, CAST(:now AS TIMESTAMPTZ), :cb
+                        )
+                        """,
+                        {
+                            "cid": slot["classroom_id"],
+                            "ud": slot["usage_date"],
+                            "start_m": slot["start_minute"],
+                            "end_m": slot["end_minute"],
+                            "now": now_ts,
+                            "cb": caller["user_id"],
+                        },
+                        tx_id=tx,
+                    )
+            return 200, {"ok": True}
 
     # Approval routes
     if path.startswith("/applications/routes/"):

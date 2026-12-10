@@ -1260,6 +1260,218 @@ class ApplicationAndRecordsRoutesTest(unittest.TestCase):
         self.assertEqual(ctx.exception.status_code, 409)
         self.assertIn("予約済み", ctx.exception.message)
 
+    def test_classroom_slots_get_returns_anonymized_approved_and_blocked_slots(self) -> None:
+        student = {"user_id": "u-stu", "role": "student"}
+
+        def fake_query(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
+            if "FROM classroom_requests c" in sql:
+                return [
+                    {
+                        "classroom_id": "rm-1",
+                        "usage_date": "2026-10-10",
+                        "start_minute": 600,
+                        "end_minute": 660,
+                    }
+                ]
+            if "FROM classroom_blocked_slots" in sql:
+                return [
+                    {
+                        "classroom_id": "rm-1",
+                        "usage_date": "2026-10-10",
+                        "start_minute": 720,
+                        "end_minute": 780,
+                    }
+                ]
+            return []
+
+        with mock.patch.object(db, "query", side_effect=fake_query):
+            status, payload = application_routes.handle(
+                "GET", "/applications/classroom-slots", {}, {}, student
+            )  # type: ignore[misc]
+
+        self.assertEqual(status, 200)
+        self.assertEqual(
+            payload,
+            {
+                "approvedSlots": [
+                    {
+                        "classroomId": "rm-1",
+                        "usageDate": "2026-10-10",
+                        "startMinute": 600,
+                        "endMinute": 660,
+                    }
+                ],
+                "blockedSlots": [
+                    {
+                        "classroomId": "rm-1",
+                        "usageDate": "2026-10-10",
+                        "startMinute": 720,
+                        "endMinute": 780,
+                    }
+                ],
+            },
+        )
+
+    def test_classroom_slots_put_requires_admin_and_validates_and_replaces(self) -> None:
+        teacher = {"user_id": "u-teacher", "role": "teacher"}
+        admin = {"user_id": "u-admin", "role": "admin"}
+
+        # 1. Non-admin rejected with 403
+        with self.assertRaises(ApiError) as ctx_perm:
+            application_routes.handle(
+                "PUT", "/applications/classroom-slots", {"blockedSlots": []}, {}, teacher
+            )
+        self.assertEqual(ctx_perm.exception.status_code, 403)
+
+        # 2. Invalid date / overlapping input rejected with 400
+        with self.assertRaises(ApiError) as ctx_date:
+            application_routes.handle(
+                "PUT",
+                "/applications/classroom-slots",
+                {
+                    "blockedSlots": [
+                        {
+                            "classroomId": "rm-1",
+                            "usageDate": "2026-02-30",
+                            "startMinute": 600,
+                            "endMinute": 660,
+                        }
+                    ]
+                },
+                {},
+                admin,
+            )
+        self.assertEqual(ctx_date.exception.status_code, 400)
+
+        with self.assertRaises(ApiError) as ctx_dup:
+            application_routes.handle(
+                "PUT",
+                "/applications/classroom-slots",
+                {
+                    "blockedSlots": [
+                        {"classroomId": "rm-1", "usageDate": "2026-10-10", "startMinute": 600, "endMinute": 660},
+                        {"classroomId": "rm-1", "usageDate": "2026-10-10", "startMinute": 630, "endMinute": 720},
+                    ]
+                },
+                {},
+                admin,
+            )
+        self.assertEqual(ctx_dup.exception.status_code, 400)
+        self.assertIn("重複", ctx_dup.exception.message)
+
+        # 3. Unknown classroom rejected with 404
+        with mock.patch.object(db, "transaction", _fake_tx), \
+             mock.patch.object(db, "query_one", return_value=None):
+            with self.assertRaises(ApiError) as ctx_room:
+                application_routes.handle(
+                    "PUT",
+                    "/applications/classroom-slots",
+                    {
+                        "blockedSlots": [
+                            {"classroomId": "missing", "usageDate": "2026-10-10", "startMinute": 600, "endMinute": 660}
+                        ]
+                    },
+                    {},
+                    admin,
+                )
+        self.assertEqual(ctx_room.exception.status_code, 404)
+
+        # 4. Overlap with approved booking rejected with 409
+        def fake_conflict_query_one(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
+            if "FROM application_classrooms" in sql:
+                return {"classroom_id": "rm-1"}
+            if "FROM classroom_requests c" in sql:
+                return {"?column?": 1}
+            return None
+
+        with mock.patch.object(db, "transaction", _fake_tx), \
+             mock.patch.object(db, "query_one", side_effect=fake_conflict_query_one):
+            with self.assertRaises(ApiError) as ctx_conflict:
+                application_routes.handle(
+                    "PUT",
+                    "/applications/classroom-slots",
+                    {
+                        "blockedSlots": [
+                            {"classroomId": "rm-1", "usageDate": "2026-10-10", "startMinute": 600, "endMinute": 660}
+                        ]
+                    },
+                    {},
+                    admin,
+                )
+        self.assertEqual(ctx_conflict.exception.status_code, 409)
+        self.assertIn("承認済み", ctx_conflict.exception.message)
+
+        # 5. Valid save deletes previous blocked slots and inserts new ones
+        executed: list[tuple[str, dict[str, Any]]] = []
+
+        def fake_ok_query_one(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
+            if "FROM application_classrooms" in sql:
+                return {"classroom_id": "rm-1"}
+            return None
+
+        def fake_exec(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None) -> int:
+            executed.append((sql, params or {}))
+            return 1
+
+        with mock.patch.object(db, "transaction", _fake_tx), \
+             mock.patch.object(db, "query_one", side_effect=fake_ok_query_one), \
+             mock.patch.object(db, "execute", side_effect=fake_exec):
+            status, payload = application_routes.handle(
+                "PUT",
+                "/applications/classroom-slots",
+                {
+                    "blockedSlots": [
+                        {"classroomId": "rm-1", "usageDate": "2026-10-10", "startMinute": 720, "endMinute": 780}
+                    ]
+                },
+                {},
+                admin,
+            )  # type: ignore[misc]
+        self.assertEqual((status, payload), (200, {"ok": True}))
+        self.assertIn("DELETE FROM classroom_blocked_slots", executed[0][0])
+        self.assertIn("INSERT INTO classroom_blocked_slots", executed[1][0])
+        self.assertEqual(executed[1][1]["cid"], "rm-1")
+        self.assertEqual(executed[1][1]["start_m"], 720)
+        self.assertEqual(executed[1][1]["end_m"], 780)
+        self.assertEqual(executed[1][1]["cb"], "u-admin")
+
+    def test_classroom_application_rejects_blocked_slot(self) -> None:
+        student = {"user_id": "u-stu", "role": "student"}
+
+        def fake_query_one(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
+            if "FROM application_types WHERE type_id" in sql:
+                return {"type_id": "classroom"}
+            if "FROM applications WHERE application_id" in sql:
+                return None
+            if "FROM application_types t" in sql:
+                return {"ver": 1, "req": 1}
+            if "FROM application_classrooms" in sql:
+                return {"classroom_id": "rm-1"}
+            if "FROM classroom_blocked_slots" in sql:
+                return {"?column?": 1}
+            return None
+
+        with mock.patch.object(db, "transaction", _fake_tx), \
+             mock.patch.object(db, "query_one", side_effect=fake_query_one):
+            with self.assertRaises(ApiError) as ctx:
+                application_routes.handle(
+                    "POST",
+                    "/applications",
+                    {
+                        "type": "classroom",
+                        "payload": {
+                            "classroomId": "rm-1",
+                            "usageDate": "2026-10-10",
+                            "startMinute": "720",
+                            "endMinute": "780",
+                        },
+                    },
+                    {},
+                    student,
+                )
+        self.assertEqual(ctx.exception.status_code, 409)
+        self.assertIn("使用禁止", ctx.exception.message)
+
     def test_records_validation_errors_return_400_invalid_input(self) -> None:
         staff = {"user_id": "u-teacher", "role": "teacher"}
         student = {"user_id": "u-stu", "role": "student"}
