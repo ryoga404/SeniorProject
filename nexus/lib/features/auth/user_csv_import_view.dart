@@ -314,28 +314,6 @@ class _UserCsvImportViewState extends State<UserCsvImportView> {
           ),
         ),
       ],
-      const SizedBox(height: 8),
-      for (final row in errors)
-        ListTile(
-          dense: true,
-          leading: Icon(Icons.error_outline, color: theme.colorScheme.error),
-          title: Text('${row.line}行目'),
-          subtitle: Text(
-            row.error!,
-            style: TextStyle(color: theme.colorScheme.error),
-          ),
-        ),
-      for (final row in valid)
-        ListTile(
-          dense: true,
-          leading: Icon(
-            failedLines.contains(row.line)
-                ? Icons.warning_amber_outlined
-                : Icons.check_circle_outline,
-          ),
-          title: Text(row.label),
-          subtitle: Text('${row.user!.number} ・ ${row.user!.email}'),
-        ),
       const SizedBox(height: 12),
       FilledButton(
         key: kCsvImportKey,
@@ -355,6 +333,33 @@ class _UserCsvImportViewState extends State<UserCsvImportView> {
               )
             : Text('${valid.length}人を登録する'),
       ),
+      const SizedBox(height: 8),
+      for (final row in errors)
+        ListTile(
+          dense: true,
+          contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+          leading: Icon(Icons.error_outline, color: theme.colorScheme.error),
+          title: Text('${row.line}行目'),
+          subtitle: Text(
+            row.error!,
+            style: TextStyle(color: theme.colorScheme.error),
+          ),
+        ),
+      for (final row in valid)
+        ListTile(
+          dense: true,
+          contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+          leading: Icon(
+            failedLines.contains(row.line)
+                ? Icons.warning_amber_outlined
+                : Icons.check_circle_outline,
+          ),
+          title: Text(row.label, overflow: TextOverflow.ellipsis),
+          subtitle: Text(
+            '${row.user!.number} ・ ${row.user!.email}',
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
     ];
   }
 }

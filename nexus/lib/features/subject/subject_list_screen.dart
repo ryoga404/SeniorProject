@@ -208,19 +208,17 @@ class _SubjectListScreenState extends State<SubjectListScreen> {
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           ConstrainedBox(
-            constraints: const BoxConstraints(minWidth: 220, maxWidth: 420),
-            child: SizedBox(
-              height: 40,
-              child: TextField(
-                key: const ValueKey('subject_search'),
-                decoration: const InputDecoration(
-                  hintText: '科目ID・科目名・学科名で検索',
-                  prefixIcon: Icon(Icons.search, size: 20),
-                  isDense: true,
-                  contentPadding: EdgeInsets.symmetric(horizontal: 12),
-                ),
-                onChanged: (value) => _updateQuery(_query.withKeyword(value)),
+            constraints: const BoxConstraints(minWidth: 200, maxWidth: 420),
+            child: TextField(
+              key: const ValueKey('subject_search'),
+              decoration: const InputDecoration(
+                hintText: '科目ID・科目名・学科名で検索',
+                prefixIcon: Icon(Icons.search, size: 20),
+                isDense: true,
+                contentPadding:
+                    EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               ),
+              onChanged: (value) => _updateQuery(_query.withKeyword(value)),
             ),
           ),
           OutlinedButton.icon(
@@ -309,6 +307,7 @@ class _SubjectListScreenState extends State<SubjectListScreen> {
       return const MonoMessage('該当する授業科目がありません');
     }
     return ListView.separated(
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       itemCount: _subjects.length,
       separatorBuilder: (_, __) => const Divider(height: 1),
       itemBuilder: (context, index) => _buildRow(_subjects[index]),
@@ -387,9 +386,14 @@ class _SubjectListScreenState extends State<SubjectListScreen> {
                         ),
                       ),
                       const SizedBox(width: 8),
-                      Text(
-                        subject.id,
-                        style: const TextStyle(fontSize: 12, color: kMonoGrey),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 96),
+                        child: Text(
+                          subject.id,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 12, color: kMonoGrey),
+                        ),
                       ),
                     ],
                   ),
@@ -502,6 +506,7 @@ class _SubjectFilterDialogState extends State<_SubjectFilterDialog> {
                 Padding(
                   padding: const EdgeInsets.only(bottom: 4),
                   child: DropdownButtonFormField<String?>(
+                    key: ValueKey('subject_filter_dept_$_department'),
                     initialValue: _department,
                     isExpanded: true,
                     dropdownColor: Colors.white,

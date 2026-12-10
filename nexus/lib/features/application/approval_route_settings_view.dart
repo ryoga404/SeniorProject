@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../auth/mono_form_theme.dart';
 import '../auth/user.dart';
 import 'application.dart';
 import 'application_repository.dart';
@@ -125,7 +126,12 @@ class _ApprovalRouteSettingsViewState extends State<ApprovalRouteSettingsView> {
     final theme = Theme.of(context);
     final steps = _steps;
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: EdgeInsets.fromLTRB(
+        16,
+        16,
+        16,
+        MediaQuery.paddingOf(context).bottom + 24,
+      ),
       children: [
         Text(
           '承認ルート',
@@ -149,7 +155,10 @@ class _ApprovalRouteSettingsViewState extends State<ApprovalRouteSettingsView> {
           isExpanded: true,
           items: [
             for (final type in ApplicationType.all)
-              DropdownMenuItem(value: type.value, child: Text(type.label)),
+              DropdownMenuItem(
+                value: type.value,
+                child: Text(type.label, overflow: TextOverflow.ellipsis),
+              ),
           ],
           onChanged: _saving || steps == null
               ? null
@@ -235,13 +244,24 @@ class _ApprovalRouteSettingsViewState extends State<ApprovalRouteSettingsView> {
               runSpacing: 4,
               children: [
                 for (final UserRole role in kApprovalRouteRoles)
-                  FilterChip(
-                    key: approvalRouteChipKey(step, role.dbValue),
-                    label: Text(role.label),
-                    selected: steps[index].contains(role.dbValue),
-                    onSelected: _saving
-                        ? null
-                        : (selected) => _toggle(index, role.dbValue, selected),
+                  Builder(
+                    builder: (context) {
+                      final isSelected = steps[index].contains(role.dbValue);
+                      return FilterChip(
+                        key: approvalRouteChipKey(step, role.dbValue),
+                        label: Text(role.label),
+                        selected: isSelected,
+                        selectedColor: kMonoInk,
+                        checkmarkColor: Colors.white,
+                        labelStyle: TextStyle(
+                          color: isSelected ? Colors.white : kMonoInk,
+                        ),
+                        onSelected: _saving
+                            ? null
+                            : (selected) =>
+                                _toggle(index, role.dbValue, selected),
+                      );
+                    },
                   ),
               ],
             ),

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../school_class/class_repository.dart';
 import '../school_class/course.dart';
+import '../shell/mono_list_widgets.dart';
 
 /// 画面をテストで探すためのキー
 const Key kStudentCoursePickerKey = ValueKey('student_course_picker');
@@ -144,8 +145,12 @@ class _StudentCoursePickerState extends State<StudentCoursePicker> {
                       for (var i = 0; i < widget.selected.length; i++)
                         Chip(
                           key: studentCourseChipKey(widget.selected[i]),
-                          label: Text(
-                            '${i + 1}. ${byId[widget.selected[i]]?.name ?? widget.selected[i]}',
+                          label: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 220),
+                            child: Text(
+                              '${i + 1}. ${byId[widget.selected[i]]?.name ?? widget.selected[i]}',
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
                           onDeleted: widget.enabled
                               ? () => _remove(widget.selected[i])
@@ -192,52 +197,50 @@ class _CoursePickerDialogState extends State<_CoursePickerDialog> {
       for (final c in widget.courses)
         if (query.isEmpty || c.name.contains(query) || c.id.contains(query)) c,
     ];
-    return AlertDialog(
+    return ResponsiveMonoDialog(
       title: const Text('所属学科を選択'),
-      contentPadding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-      content: SizedBox(
-        width: 420,
-        height: 380,
-        child: Column(
-          children: [
-            TextField(
-              key: kStudentCourseSearchKey,
-              onChanged: (value) => setState(() => _query = value),
-              decoration: const InputDecoration(
-                hintText: '学科名で検索',
-                prefixIcon: Icon(Icons.search),
-                isDense: true,
-              ),
+      desktopWidth: 420,
+      desktopMaxHeight: 380,
+      body: Column(
+        children: [
+          TextField(
+            key: kStudentCourseSearchKey,
+            onChanged: (value) => setState(() => _query = value),
+            decoration: const InputDecoration(
+              hintText: '学科名で検索',
+              prefixIcon: Icon(Icons.search),
+              isDense: true,
             ),
-            const SizedBox(height: 8),
-            Expanded(
-              child: visible.isEmpty
-                  ? const Center(child: Text('該当する学科がありません'))
-                  : ListView(
-                      children: [
-                        for (final course in visible)
-                          CheckboxListTile(
-                            key: studentCourseOptionKey(course.id),
-                            dense: true,
-                            controlAffinity: ListTileControlAffinity.leading,
-                            contentPadding: EdgeInsets.zero,
-                            title: Text(course.name),
-                            value: _selected.contains(course.id),
-                            onChanged: (checked) => setState(() {
-                              if (checked == true) {
-                                if (!_selected.contains(course.id)) {
-                                  _selected.add(course.id);
-                                }
-                              } else {
-                                _selected.remove(course.id);
+          ),
+          const SizedBox(height: 8),
+          Expanded(
+            child: visible.isEmpty
+                ? const Center(child: Text('該当する学科がありません'))
+                : ListView(
+                    keyboardDismissBehavior:
+                        ScrollViewKeyboardDismissBehavior.onDrag,
+                    children: [
+                      for (final course in visible)
+                        CheckboxListTile(
+                          key: studentCourseOptionKey(course.id),
+                          controlAffinity: ListTileControlAffinity.leading,
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(course.name),
+                          value: _selected.contains(course.id),
+                          onChanged: (checked) => setState(() {
+                            if (checked == true) {
+                              if (!_selected.contains(course.id)) {
+                                _selected.add(course.id);
                               }
-                            }),
-                          ),
-                      ],
-                    ),
-            ),
-          ],
-        ),
+                            } else {
+                              _selected.remove(course.id);
+                            }
+                          }),
+                        ),
+                    ],
+                  ),
+          ),
+        ],
       ),
       actions: [
         TextButton(
@@ -246,7 +249,7 @@ class _CoursePickerDialogState extends State<_CoursePickerDialog> {
         ),
         FilledButton(
           key: kStudentCourseDoneKey,
-          style: FilledButton.styleFrom(minimumSize: const Size(96, 40)),
+          style: FilledButton.styleFrom(minimumSize: const Size(96, 44)),
           onPressed: () => Navigator.pop(context, _selected),
           child: Text(_selected.isEmpty ? '完了' : '完了（${_selected.length}件）'),
         ),

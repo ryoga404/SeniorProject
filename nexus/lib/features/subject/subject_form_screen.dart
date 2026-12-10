@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../auth/mono_form_theme.dart';
 import '../auth/user.dart';
 import 'subject.dart';
 import 'subject_repository.dart';
@@ -234,6 +235,7 @@ class _SubjectFormScreenState extends State<SubjectFormScreen> {
         child: Form(
           key: _formKey,
           child: ListView(
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
             padding: const EdgeInsets.all(16),
             children: [
               TextFormField(
@@ -268,6 +270,7 @@ class _SubjectFormScreenState extends State<SubjectFormScreen> {
                   value: _departmentOptions?.contains(_department) == true
                       ? _department
                       : null,
+                  isExpanded: true,
                   decoration: InputDecoration(
                     labelText: '学科名',
                     helperText: '登録されている学科か「$kCommonDepartment」から選びます',
@@ -275,7 +278,10 @@ class _SubjectFormScreenState extends State<SubjectFormScreen> {
                   ),
                   items: [
                     for (final name in _departmentOptions ?? const <String>[])
-                      DropdownMenuItem(value: name, child: Text(name)),
+                      DropdownMenuItem(
+                        value: name,
+                        child: Text(name, overflow: TextOverflow.ellipsis),
+                      ),
                   ],
                   onChanged: (value) => setState(() => _department = value),
                   validator: (v) => _required(v, '学科名'),
@@ -293,31 +299,55 @@ class _SubjectFormScreenState extends State<SubjectFormScreen> {
               const SizedBox(height: 24),
               Text('学期', style: Theme.of(context).textTheme.labelLarge),
               const SizedBox(height: 8),
-              SegmentedButton<Term>(
-                segments: [
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
                   for (final term in _termChoices())
-                    ButtonSegment<Term>(value: term, label: Text(term.label)),
+                    ChoiceChip(
+                      label: Text(term.label),
+                      selected: _term == term,
+                      showCheckmark: false,
+                      selectedColor: kMonoInk,
+                      backgroundColor: Colors.white,
+                      side: BorderSide(
+                        color: _term == term ? kMonoInk : kMonoLine,
+                      ),
+                      labelStyle: TextStyle(
+                        color: _term == term ? Colors.white : kMonoInk,
+                        fontWeight: _term == term ? FontWeight.w600 : null,
+                      ),
+                      onSelected: (_) => setState(() => _term = term),
+                    ),
                 ],
-                selected: {_term},
-                onSelectionChanged: (selection) =>
-                    setState(() => _term = selection.first),
               ),
               const SizedBox(height: 24),
               Text('学年', style: Theme.of(context).textTheme.labelLarge),
               const SizedBox(height: 8),
-              SegmentedButton<int>(
-                segments: [
-                  // 「共通」はどの学年の時間割にも使える科目
-                  ButtonSegment<int>(
-                    value: kCommonGrade,
-                    label: Text(subjectGradeLabel(kCommonGrade)),
-                  ),
-                  for (var g = 1; g <= _maxGradeChoice(); g++)
-                    ButtonSegment<int>(value: g, label: Text(subjectGradeLabel(g))),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final g in [
+                    kCommonGrade,
+                    for (var i = 1; i <= _maxGradeChoice(); i++) i,
+                  ])
+                    ChoiceChip(
+                      label: Text(subjectGradeLabel(g)),
+                      selected: _grade == g,
+                      showCheckmark: false,
+                      selectedColor: kMonoInk,
+                      backgroundColor: Colors.white,
+                      side: BorderSide(
+                        color: _grade == g ? kMonoInk : kMonoLine,
+                      ),
+                      labelStyle: TextStyle(
+                        color: _grade == g ? Colors.white : kMonoInk,
+                        fontWeight: _grade == g ? FontWeight.w600 : null,
+                      ),
+                      onSelected: (_) => setState(() => _grade = g),
+                    ),
                 ],
-                selected: {_grade},
-                onSelectionChanged: (selection) =>
-                    setState(() => _grade = selection.first),
               ),
               const SizedBox(height: 24),
               TextFormField(

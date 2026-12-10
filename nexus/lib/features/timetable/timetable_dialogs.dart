@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../auth/user.dart';
+import '../shell/mono_list_widgets.dart';
 import '../subject/subject.dart';
 import '../subject/subject_repository.dart';
 import 'timetable_entry.dart';
@@ -355,7 +356,8 @@ class _TimetableEditDialogState extends State<_TimetableEditDialog> {
     return InputDecorator(
       key: const ValueKey('teacher_field'),
       decoration: const InputDecoration(
-        labelText: '担当教員（科目から自動で入ります）',
+        labelText: '担当教員',
+        helperText: '科目から自動で入ります',
         border: OutlineInputBorder(),
       ),
       child: Text(teacher.isEmpty ? '—' : teacher),
@@ -496,9 +498,11 @@ class _TimetableEditDialogState extends State<_TimetableEditDialog> {
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('授業の削除'),
-        content: Text(
-          '${timetableSlotLabel(widget.date, widget.period)}の'
-          '「${widget.initial?.subjectName ?? ''}」を削除しますか？',
+        content: SingleChildScrollView(
+          child: Text(
+            '${timetableSlotLabel(widget.date, widget.period)}の'
+            '「${widget.initial?.subjectName ?? ''}」を削除しますか？',
+          ),
         ),
         actions: [
           TextButton(
@@ -535,91 +539,92 @@ class _TimetableEditDialogState extends State<_TimetableEditDialog> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return AlertDialog(
+    return ResponsiveMonoDialog(
       title: Text(timetableSlotLabel(widget.date, widget.period)),
-      content: SingleChildScrollView(
-        child: Form(
-          key: _formKey,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (widget.personal)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: Text(
-                    'ここで登録した内容は、あなたにだけ表示されます',
-                    style: theme.textTheme.bodySmall,
-                  ),
+      scrollable: true,
+      desktopWidth: 460,
+      onClose: _busy ? null : () => Navigator.of(context).pop(false),
+      body: Form(
+        key: _formKey,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (widget.personal)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Text(
+                  'ここで登録した内容は、あなたにだけ表示されます',
+                  style: theme.textTheme.bodySmall,
                 ),
-              _buildSubjectField(theme),
+              ),
+            _buildSubjectField(theme),
+            const SizedBox(height: 12),
+            _buildTeacherField(),
+            const SizedBox(height: 12),
+            TextFormField(
+              controller: _roomController,
+              decoration: const InputDecoration(
+                labelText: '教室',
+                border: OutlineInputBorder(),
+              ),
+              textInputAction: TextInputAction.next,
+            ),
+            const SizedBox(height: 12),
+            TextFormField(
+              controller: _noticeController,
+              decoration: const InputDecoration(
+                labelText: '連絡事項',
+                alignLabelWithHint: true,
+                border: OutlineInputBorder(),
+              ),
+              minLines: 3,
+              maxLines: 5,
+              keyboardType: TextInputType.multiline,
+            ),
+            const SizedBox(height: 4),
+            CheckboxListTile(
+              key: const ValueKey('cancelled_switch'),
+              contentPadding: EdgeInsets.zero,
+              title: const Text('休講'),
+              value: _isCancelled,
+              onChanged: _busy ? null : (value) => setState(() {
+                _isCancelled = value ?? false;
+              }),
+            ),
+            CheckboxListTile(
+              key: const ValueKey('classroom_changed_switch'),
+              contentPadding: EdgeInsets.zero,
+              title: const Text('教室変更'),
+              value: _isClassroomChanged,
+              onChanged: _busy ? null : (value) => setState(() {
+                _isClassroomChanged = value ?? false;
+              }),
+            ),
+            const SizedBox(height: 4),
+            SwitchListTile(
+              key: const ValueKey('exam_switch'),
+              contentPadding: EdgeInsets.zero,
+              tileColor: Colors.transparent,
+              selected: _isExam,
+              selectedTileColor: const Color(0xFFDCEBFF),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+              title: const Text('科目試験'),
+              subtitle: const Text('青文字・青いマスで表示されます'),
+              value: _isExam,
+              activeThumbColor: const Color(0xFF174EA6),
+              onChanged: _busy ? null : (v) => setState(() => _isExam = v),
+            ),
+            if (_error != null) ...[
               const SizedBox(height: 12),
-              _buildTeacherField(),
-              const SizedBox(height: 12),
-              TextFormField(
-                controller: _roomController,
-                decoration: const InputDecoration(
-                  labelText: '教室',
-                  border: OutlineInputBorder(),
-                ),
-                textInputAction: TextInputAction.next,
+              Text(
+                _error!,
+                style: theme.textTheme.bodyMedium
+                    ?.copyWith(color: theme.colorScheme.error),
               ),
-              const SizedBox(height: 12),
-              TextFormField(
-                controller: _noticeController,
-                decoration: const InputDecoration(
-                  labelText: '連絡事項',
-                  alignLabelWithHint: true,
-                  border: OutlineInputBorder(),
-                ),
-                minLines: 3,
-                maxLines: 5,
-                keyboardType: TextInputType.multiline,
-              ),
-              const SizedBox(height: 4),
-              CheckboxListTile(
-                key: const ValueKey('cancelled_switch'),
-                contentPadding: EdgeInsets.zero,
-                title: const Text('休講'),
-                value: _isCancelled,
-                onChanged: _busy ? null : (value) => setState(() {
-                  _isCancelled = value ?? false;
-                }),
-              ),
-              CheckboxListTile(
-                key: const ValueKey('classroom_changed_switch'),
-                contentPadding: EdgeInsets.zero,
-                title: const Text('教室変更'),
-                value: _isClassroomChanged,
-                onChanged: _busy ? null : (value) => setState(() {
-                  _isClassroomChanged = value ?? false;
-                }),
-              ),
-              const SizedBox(height: 4),
-              SwitchListTile(
-                key: const ValueKey('exam_switch'),
-                contentPadding: EdgeInsets.zero,
-                tileColor: Colors.transparent,
-                selected: _isExam,
-                selectedTileColor: const Color(0xFFDCEBFF),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                title: const Text('科目試験'),
-                subtitle: const Text('青文字・青いマスで表示されます'),
-                value: _isExam,
-                activeThumbColor: const Color(0xFF174EA6),
-                onChanged: _busy ? null : (v) => setState(() => _isExam = v),
-              ),
-              if (_error != null) ...[
-                const SizedBox(height: 12),
-                Text(
-                  _error!,
-                  style: theme.textTheme.bodyMedium
-                      ?.copyWith(color: theme.colorScheme.error),
-                ),
-              ],
             ],
-          ),
+          ],
         ),
       ),
       actions: [
@@ -734,9 +739,11 @@ class _TimetableEventEditDialogState extends State<_TimetableEventEditDialog> {
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('行事の削除'),
-        content: Text(
-          '${timetableDateLabel(widget.date)}の'
-          '「${widget.initial?.title ?? ''}」を削除しますか？',
+        content: SingleChildScrollView(
+          child: Text(
+            '${timetableDateLabel(widget.date)}の'
+            '「${widget.initial?.title ?? ''}」を削除しますか？',
+          ),
         ),
         actions: [
           TextButton(
@@ -772,53 +779,55 @@ class _TimetableEventEditDialogState extends State<_TimetableEventEditDialog> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return AlertDialog(
+    final compact = isCompactViewport(context);
+    return ResponsiveMonoDialog(
       title: Text('${timetableDateLabel(widget.date)}の行事'),
-      content: SingleChildScrollView(
-        child: Form(
-          key: _formKey,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextFormField(
-                key: const ValueKey('event_title_field'),
-                controller: _titleController,
-                autofocus: true,
-                maxLength: kMaxTimetableEventTitleLength,
-                decoration: const InputDecoration(
-                  labelText: '行事名',
-                  hintText: '例: 遠足、健康診断、文化祭',
-                  border: OutlineInputBorder(),
-                ),
-                textInputAction: TextInputAction.next,
-                validator: (v) =>
-                    (v ?? '').trim().isEmpty ? '行事名を入力してください' : null,
+      scrollable: true,
+      desktopWidth: 440,
+      onClose: _busy ? null : () => Navigator.of(context).pop(false),
+      body: Form(
+        key: _formKey,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextFormField(
+              key: const ValueKey('event_title_field'),
+              controller: _titleController,
+              autofocus: !compact,
+              maxLength: kMaxTimetableEventTitleLength,
+              decoration: const InputDecoration(
+                labelText: '行事名',
+                hintText: '例: 遠足、健康診断、文化祭',
+                border: OutlineInputBorder(),
               ),
+              textInputAction: TextInputAction.next,
+              validator: (v) =>
+                  (v ?? '').trim().isEmpty ? '行事名を入力してください' : null,
+            ),
+            const SizedBox(height: 12),
+            TextFormField(
+              key: const ValueKey('event_note_field'),
+              controller: _noteController,
+              maxLength: kMaxTimetableEventNoteLength,
+              decoration: const InputDecoration(
+                labelText: 'メモ（任意）',
+                hintText: '集合時間・持ち物など',
+                alignLabelWithHint: true,
+                border: OutlineInputBorder(),
+              ),
+              minLines: 3,
+              maxLines: 5,
+              keyboardType: TextInputType.multiline,
+            ),
+            if (_error != null) ...[
               const SizedBox(height: 12),
-              TextFormField(
-                key: const ValueKey('event_note_field'),
-                controller: _noteController,
-                maxLength: kMaxTimetableEventNoteLength,
-                decoration: const InputDecoration(
-                  labelText: 'メモ（任意）',
-                  hintText: '集合時間・持ち物など',
-                  alignLabelWithHint: true,
-                  border: OutlineInputBorder(),
-                ),
-                minLines: 3,
-                maxLines: 5,
-                keyboardType: TextInputType.multiline,
+              Text(
+                _error!,
+                style: theme.textTheme.bodyMedium
+                    ?.copyWith(color: theme.colorScheme.error),
               ),
-              if (_error != null) ...[
-                const SizedBox(height: 12),
-                Text(
-                  _error!,
-                  style: theme.textTheme.bodyMedium
-                      ?.copyWith(color: theme.colorScheme.error),
-                ),
-              ],
             ],
-          ),
+          ],
         ),
       ),
       actions: [

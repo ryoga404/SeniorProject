@@ -36,9 +36,9 @@ class ApplicationStatusBadge extends StatelessWidget {
           const Color(0xFF444444),
         ),
       ApplicationStatus.received => (
-          const Color(0xFF8A8A8A),
+          const Color(0xFF595959),
           Colors.white,
-          const Color(0xFF8A8A8A),
+          const Color(0xFF595959),
         ),
       ApplicationStatus.rejected => (Colors.white, kAppInk, kAppInk),
       ApplicationStatus.draft ||
@@ -58,6 +58,9 @@ class ApplicationStatusBadge extends StatelessWidget {
           const SizedBox(width: 4),
           Text(
             status.label,
+            maxLines: 1,
+            softWrap: false,
+            overflow: TextOverflow.ellipsis,
             style: TextStyle(
               fontSize: 12,
               fontWeight: FontWeight.w600,

@@ -246,7 +246,13 @@ class _UserEditScreenState extends State<UserEditScreen> {
           : Form(
               key: _formKey,
               child: SingleChildScrollView(
-                padding: const EdgeInsets.all(24),
+                keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                padding: EdgeInsets.fromLTRB(
+                  MediaQuery.sizeOf(context).width < 460 ? 16 : 24,
+                  16,
+                  MediaQuery.sizeOf(context).width < 460 ? 16 : 24,
+                  MediaQuery.paddingOf(context).bottom + 24,
+                ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -256,6 +262,7 @@ class _UserEditScreenState extends State<UserEditScreen> {
                       DropdownButtonFormField<UserRole>(
                         key: kEditUserRoleKey,
                         value: _role,
+                        isExpanded: true,
                         decoration: const InputDecoration(
                           labelText: '教員の職種',
                           border: OutlineInputBorder(),
@@ -306,6 +313,7 @@ class _UserEditScreenState extends State<UserEditScreen> {
                       const SizedBox(height: 12),
                       DropdownButtonFormField<String>(
                         key: kEditUserGenderKey,
+                        isExpanded: true,
                         initialValue: kGenderOptions.contains(_gender)
                             ? _gender
                             : null,
@@ -324,10 +332,12 @@ class _UserEditScreenState extends State<UserEditScreen> {
                         key: kEditUserBirthDateKey,
                         controller: _birthDate,
                         decoration: const InputDecoration(
-                          labelText: '生年月日（数字8桁、例: 20050401）',
+                          labelText: '生年月日',
+                          helperText: '数字8桁（例: 20050401）',
                           border: OutlineInputBorder(),
                         ),
                         keyboardType: TextInputType.number,
+                        textInputAction: TextInputAction.next,
                         validator: (v) => (v ?? '').isEmpty
                             ? null
                             : _check(() => validateBirthDate(v!)),
@@ -387,11 +397,13 @@ class _UserEditScreenState extends State<UserEditScreen> {
                       ),
                       const SizedBox(height: 12),
                       Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Expanded(
                             child: TextFormField(
                               key: kEditUserLastNameKey,
                               controller: _lastName,
+                              textInputAction: TextInputAction.next,
                               decoration: const InputDecoration(
                                 labelText: '姓',
                                 border: OutlineInputBorder(),
@@ -404,6 +416,7 @@ class _UserEditScreenState extends State<UserEditScreen> {
                             child: TextFormField(
                               key: kEditUserFirstNameKey,
                               controller: _firstName,
+                              textInputAction: TextInputAction.next,
                               decoration: const InputDecoration(
                                 labelText: '名',
                                 border: OutlineInputBorder(),
@@ -414,37 +427,67 @@ class _UserEditScreenState extends State<UserEditScreen> {
                         ],
                       ),
                       const SizedBox(height: 12),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: TextFormField(
-                              key: kEditUserLastKanaKey,
-                              controller: _lastKana,
-                              decoration: const InputDecoration(
-                                labelText: 'せい（ふりがな）',
-                                border: OutlineInputBorder(),
-                              ),
-                              validator: (v) => _check(
-                                () => validateKana(v ?? '', 'せい（ふりがな）'),
+                      if (MediaQuery.sizeOf(context).width < 460) ...[
+                        TextFormField(
+                          key: kEditUserLastKanaKey,
+                          controller: _lastKana,
+                          textInputAction: TextInputAction.next,
+                          decoration: const InputDecoration(
+                            labelText: 'せい（ふりがな）',
+                            border: OutlineInputBorder(),
+                          ),
+                          validator: (v) => _check(
+                            () => validateKana(v ?? '', 'せい（ふりがな）'),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        TextFormField(
+                          key: kEditUserFirstKanaKey,
+                          controller: _firstKana,
+                          textInputAction: TextInputAction.next,
+                          decoration: const InputDecoration(
+                            labelText: 'めい（ふりがな）',
+                            border: OutlineInputBorder(),
+                          ),
+                          validator: (v) => _check(
+                            () => validateKana(v ?? '', 'めい（ふりがな）'),
+                          ),
+                        ),
+                      ] else
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: TextFormField(
+                                key: kEditUserLastKanaKey,
+                                controller: _lastKana,
+                                textInputAction: TextInputAction.next,
+                                decoration: const InputDecoration(
+                                  labelText: 'せい（ふりがな）',
+                                  border: OutlineInputBorder(),
+                                ),
+                                validator: (v) => _check(
+                                  () => validateKana(v ?? '', 'せい（ふりがな）'),
+                                ),
                               ),
                             ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: TextFormField(
-                              key: kEditUserFirstKanaKey,
-                              controller: _firstKana,
-                              decoration: const InputDecoration(
-                                labelText: 'めい（ふりがな）',
-                                border: OutlineInputBorder(),
-                              ),
-                              validator: (v) => _check(
-                                () => validateKana(v ?? '', 'めい（ふりがな）'),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: TextFormField(
+                                key: kEditUserFirstKanaKey,
+                                controller: _firstKana,
+                                textInputAction: TextInputAction.next,
+                                decoration: const InputDecoration(
+                                  labelText: 'めい（ふりがな）',
+                                  border: OutlineInputBorder(),
+                                ),
+                                validator: (v) => _check(
+                                  () => validateKana(v ?? '', 'めい（ふりがな）'),
+                                ),
                               ),
                             ),
-                          ),
-                        ],
-                      ),
+                          ],
+                        ),
                       const SizedBox(height: 12),
                       TextFormField(
                         key: kEditUserNumberKey,
@@ -469,6 +512,7 @@ class _UserEditScreenState extends State<UserEditScreen> {
                       const SizedBox(height: 12),
                       DropdownButtonFormField<String>(
                         key: kEditUserGenderKey,
+                        isExpanded: true,
                         // 以前「その他」「未回答」で保存されたものは選び直してもらう
                         value: kGenderOptions.contains(_gender)
                             ? _gender
@@ -489,10 +533,12 @@ class _UserEditScreenState extends State<UserEditScreen> {
                         key: kEditUserBirthDateKey,
                         controller: _birthDate,
                         decoration: const InputDecoration(
-                          labelText: '生年月日（数字8桁、例: 20050401）',
+                          labelText: '生年月日',
+                          helperText: '数字8桁（例: 20050401）',
                           border: OutlineInputBorder(),
                         ),
                         keyboardType: TextInputType.number,
+                        textInputAction: TextInputAction.next,
                         validator: (v) =>
                             _check(() => validateBirthDate(v ?? '')),
                       ),
@@ -617,8 +663,8 @@ class _UserEditScreenState extends State<UserEditScreen> {
                         controller: _password,
                         obscureText: _obscure,
                         decoration: InputDecoration(
-                          labelText: '新しいパスワード（変更する場合のみ入力）',
-                          helperText: '変更しない場合は空欄のままにしてください（8文字以上）',
+                          labelText: '新しいパスワード',
+                          helperText: '変更しない場合は空欄のまま（8文字以上）',
                           border: const OutlineInputBorder(),
                           suffixIcon: IconButton(
                             icon: Icon(

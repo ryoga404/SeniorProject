@@ -7,6 +7,7 @@ import '../auth/image_picker_service.dart';
 import '../auth/user.dart';
 import '../auth/user_avatar.dart';
 import '../auth/user_profile_dialog.dart';
+import '../shell/mono_list_widgets.dart';
 import 'chat.dart';
 import 'chat_group_avatar.dart';
 import 'chat_repository.dart';
@@ -321,11 +322,13 @@ class _GroupDialogState extends State<_GroupDialog> {
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('グループから退出'),
-        content: Text(
-          '「${info.name}」から退出しますか？\n'
-          '退出すると、このグループのメッセージは読めなくなり、会話一覧からも消えます。'
-          '再び参加するには、メンバーに招待してもらう必要があります。'
-          '${isCreator ? '\n\nあなたはグループの作成者です。退出すると、残ったメンバーの先頭の人に作成者の権限（メンバーを外す権限）が引き継がれます。' : ''}',
+        content: SingleChildScrollView(
+          child: Text(
+            '「${info.name}」から退出しますか？\n'
+            '退出すると、このグループのメッセージは読めなくなり、会話一覧からも消えます。'
+            '再び参加するには、メンバーに招待してもらう必要があります。'
+            '${isCreator ? '\n\nあなたはグループの作成者です。退出すると、残ったメンバーの先頭の人に作成者の権限（メンバーを外す権限）が引き継がれます。' : ''}',
+          ),
         ),
         actions: [
           TextButton(
@@ -377,11 +380,12 @@ class _GroupDialogState extends State<_GroupDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
+    return ResponsiveMonoDialog(
       key: kChatGroupDialogKey,
       title: const Text('グループ情報'),
       scrollable: true,
-      content: SizedBox(width: 420, child: _buildBody(context)),
+      desktopWidth: 420,
+      body: _buildBody(context),
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
@@ -468,27 +472,46 @@ class _GroupDialogState extends State<_GroupDialog> {
               roomId: widget.roomId,
               userId: widget.user.id,
               iconUpdatedAt: info.iconUpdatedAt,
-              radius: 36,
+              radius: 32,
             ),
-            const SizedBox(width: 16),
+            const SizedBox(width: 12),
             Expanded(
-              child: _editingName
-                  ? TextField(
-                      key: kChatGroupNameFieldKey,
-                      controller: _name,
-                      autofocus: true,
-                      maxLength: kMaxChatGroupNameLength,
-                      decoration: const InputDecoration(
-                        labelText: 'グループ名',
-                        border: OutlineInputBorder(),
-                        isDense: true,
-                        counterText: '',
-                      ),
-                      onSubmitted: (_) => _busy ? null : _saveName(),
-                    )
-                  : Text(info.name, style: theme.textTheme.titleLarge),
+              child: Text(
+                info.name,
+                style: theme.textTheme.titleLarge,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
             ),
-            if (_editingName) ...[
+            if (!_editingName)
+              IconButton(
+                key: kChatGroupNameEditKey,
+                tooltip: 'グループ名を変更',
+                icon: const Icon(Icons.edit_outlined),
+                onPressed: _busy ? null : _startEditName,
+              ),
+          ],
+        ),
+        if (_editingName) ...[
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  key: kChatGroupNameFieldKey,
+                  controller: _name,
+                  autofocus: true,
+                  maxLength: kMaxChatGroupNameLength,
+                  decoration: const InputDecoration(
+                    labelText: 'グループ名',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                    counterText: '',
+                  ),
+                  onSubmitted: (_) => _busy ? null : _saveName(),
+                ),
+              ),
+              const SizedBox(width: 4),
               IconButton(
                 key: kChatGroupNameSaveKey,
                 tooltip: '保存',
@@ -501,15 +524,9 @@ class _GroupDialogState extends State<_GroupDialog> {
                 icon: const Icon(Icons.close),
                 onPressed: _busy ? null : _cancelEditName,
               ),
-            ] else
-              IconButton(
-                key: kChatGroupNameEditKey,
-                tooltip: 'グループ名を変更',
-                icon: const Icon(Icons.edit_outlined),
-                onPressed: _busy ? null : _startEditName,
-              ),
-          ],
-        ),
+            ],
+          ),
+        ],
         const SizedBox(height: 4),
         Wrap(
           spacing: 8,
@@ -611,73 +628,80 @@ class _InviteDialogState extends State<_InviteDialog> {
           u,
     ];
     final full = _selected.length >= widget.maxSelectable;
-    return AlertDialog(
+    return ResponsiveMonoDialog(
       title: const Text('メンバーを招待'),
-      content: SizedBox(
-        width: 420,
-        height: 420,
-        child: Column(
-          children: [
-            TextField(
-              decoration: const InputDecoration(
-                hintText: '名前・番号・ロールで検索',
-                prefixIcon: Icon(Icons.search),
-                border: OutlineInputBorder(),
-                isDense: true,
-              ),
-              onChanged: (value) => setState(() => _query = value),
+      desktopWidth: 420,
+      desktopMaxHeight: 420,
+      body: Column(
+        children: [
+          TextField(
+            decoration: const InputDecoration(
+              hintText: '名前・番号・ロールで検索',
+              prefixIcon: Icon(Icons.search),
+              border: OutlineInputBorder(),
+              isDense: true,
             ),
-            const SizedBox(height: 6),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: Text(
-                '${_selected.length}人選択中',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
+            onChanged: (value) => setState(() => _query = value),
+          ),
+          const SizedBox(height: 6),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Text(
+              '${_selected.length}人選択中',
+              style: Theme.of(context).textTheme.bodySmall,
             ),
-            Expanded(
-              child: widget.candidates.isEmpty
-                  ? const Center(child: Text('招待できるユーザーがいません'))
-                  : shown.isEmpty
-                      ? const Center(child: Text('該当するユーザーがいません'))
-                      : ListView.builder(
-                          itemCount: shown.length,
-                          itemBuilder: (context, i) {
-                            final u = shown[i];
-                            final checked = _selected.contains(u.id);
-                            return CheckboxListTile(
-                              key: chatGroupInviteCandidateKey(u.id),
-                              controlAffinity:
-                                  ListTileControlAffinity.leading,
-                              secondary: UserAvatar(
-                                userId: u.id,
-                                name: u.displayName,
-                                cache: widget.icons,
-                                radius: 18,
-                              ),
-                              title: Text(u.displayName),
-                              subtitle: Text(
-                                u.number == null || u.number!.isEmpty
-                                    ? u.role.label
-                                    : '${u.role.label} ・ ${u.number}',
-                              ),
-                              value: checked,
-                              // 上限に達したら、新しく選べない（外すことはできる）
-                              onChanged: !checked && full
-                                  ? null
-                                  : (value) => setState(() {
-                                        if (value == true) {
-                                          _selected.add(u.id);
-                                        } else {
-                                          _selected.remove(u.id);
-                                        }
-                                      }),
-                            );
-                          },
-                        ),
-            ),
-          ],
-        ),
+          ),
+          Expanded(
+            child: widget.candidates.isEmpty
+                ? const Center(child: Text('招待できるユーザーがいません'))
+                : shown.isEmpty
+                    ? const Center(child: Text('該当するユーザーがいません'))
+                    : ListView.builder(
+                        keyboardDismissBehavior:
+                            ScrollViewKeyboardDismissBehavior.onDrag,
+                        itemCount: shown.length,
+                        itemBuilder: (context, i) {
+                          final u = shown[i];
+                          final checked = _selected.contains(u.id);
+                          return CheckboxListTile(
+                            key: chatGroupInviteCandidateKey(u.id),
+                            contentPadding:
+                                const EdgeInsets.symmetric(horizontal: 4),
+                            controlAffinity: ListTileControlAffinity.leading,
+                            secondary: UserAvatar(
+                              userId: u.id,
+                              name: u.displayName,
+                              cache: widget.icons,
+                              radius: 18,
+                            ),
+                            title: Text(
+                              u.displayName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            subtitle: Text(
+                              u.number == null || u.number!.isEmpty
+                                  ? u.role.label
+                                  : '${u.role.label} ・ ${u.number}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            value: checked,
+                            // 上限に達したら、新しく選べない（外すことはできる）
+                            onChanged: !checked && full
+                                ? null
+                                : (value) => setState(() {
+                                      if (value == true) {
+                                        _selected.add(u.id);
+                                      } else {
+                                        _selected.remove(u.id);
+                                      }
+                                    }),
+                          );
+                        },
+                      ),
+          ),
+        ],
       ),
       actions: [
         TextButton(

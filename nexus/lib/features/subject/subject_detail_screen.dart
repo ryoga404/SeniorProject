@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../auth/mono_form_theme.dart';
 import '../auth/user.dart';
 import 'subject.dart';
 import 'subject_form_screen.dart';
@@ -47,7 +48,17 @@ class _SubjectDetailScreenState extends State<SubjectDetailScreen> {
   }
 
   Future<void> _load() async {
-    final subject = await widget.repository.findById(widget.subjectId);
+    Subject? subject;
+    try {
+      subject = await widget.repository.findById(widget.subjectId);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _subject = null;
+        _loading = false;
+      });
+      return;
+    }
     var names = <String, String>{};
     final loader = widget.loadTeachers;
     if (loader != null && subject != null && subject.teacherNumbers.isNotEmpty) {
@@ -74,11 +85,14 @@ class _SubjectDetailScreenState extends State<SubjectDetailScreen> {
     if (subject == null) return;
     await Navigator.of(context).push<bool>(
       MaterialPageRoute(
-        builder: (_) => SubjectFormScreen(
-          repository: widget.repository,
-          initial: subject,
-          loadDepartments: widget.loadDepartments,
-          loadTeachers: widget.loadTeachers,
+        builder: (routeContext) => Theme(
+          data: monoFormTheme(Theme.of(routeContext)),
+          child: SubjectFormScreen(
+            repository: widget.repository,
+            initial: subject,
+            loadDepartments: widget.loadDepartments,
+            loadTeachers: widget.loadTeachers,
+          ),
         ),
       ),
     );
@@ -150,7 +164,12 @@ class _SubjectDetailScreenState extends State<SubjectDetailScreen> {
           : subject == null
               ? const Center(child: Text('この科目は存在しません'))
               : ListView(
-                  padding: const EdgeInsets.all(16),
+                  padding: EdgeInsets.fromLTRB(
+                    16,
+                    16,
+                    16,
+                    MediaQuery.paddingOf(context).bottom + 24,
+                  ),
                   children: [
                     _InfoRow(label: '科目ID', value: subject.id),
                     _InfoRow(label: '科目名', value: subject.name),
@@ -208,6 +227,7 @@ class _InfoRow extends StatelessWidget {
                   ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
             ),
           ),
+          const SizedBox(width: 12),
           Expanded(child: Text(value, style: theme.textTheme.bodyLarge)),
         ],
       ),

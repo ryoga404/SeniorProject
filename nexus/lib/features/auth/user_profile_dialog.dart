@@ -67,23 +67,30 @@ class UserAvatarButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return Tooltip(
       message: '$nameのプロフィール',
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: () => showUserProfileDialog(
-          context,
-          userId: userId,
-          fallbackName: name,
-          fallbackRole: role,
-          loadProfile: loadProfile,
-          icons: icons,
-        ),
-        child: MouseRegion(
-          cursor: SystemMouseCursors.click,
-          child: UserAvatar(
+      child: Material(
+        color: Colors.transparent,
+        child: InkResponse(
+          onTap: () => showUserProfileDialog(
+            context,
             userId: userId,
-            name: name,
-            cache: icons,
-            radius: radius,
+            fallbackName: name,
+            fallbackRole: role,
+            loadProfile: loadProfile,
+            icons: icons,
+          ),
+          radius: radius + 10,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+            child: Center(
+              widthFactor: 1,
+              heightFactor: 1,
+              child: UserAvatar(
+                userId: userId,
+                name: name,
+                cache: icons,
+                radius: radius,
+              ),
+            ),
           ),
         ),
       ),
@@ -152,60 +159,65 @@ class _UserProfileDialogState extends State<_UserProfileDialog> {
 
     return AlertDialog(
       key: kUserProfileDialogKey,
-      content: SizedBox(
-        width: 280,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            UserAvatar(
-              userId: widget.userId,
-              name: name,
-              cache: widget.icons,
-              radius: 40,
-            ),
-            const SizedBox(height: 16),
-            if (kana.isNotEmpty)
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 280),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              UserAvatar(
+                userId: widget.userId,
+                name: name,
+                cache: widget.icons,
+                radius: 40,
+              ),
+              const SizedBox(height: 16),
+              if (kana.isNotEmpty)
+                Text(
+                  kana,
+                  key: kUserProfileKanaKey,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
               Text(
-                kana,
-                key: kUserProfileKanaKey,
-                style: theme.textTheme.bodySmall
-                    ?.copyWith(color: theme.colorScheme.outline),
+                name,
+                key: kUserProfileNameKey,
+                style: theme.textTheme.titleLarge,
                 textAlign: TextAlign.center,
               ),
-            Text(
-              name,
-              key: kUserProfileNameKey,
-              style: theme.textTheme.titleLarge,
-              textAlign: TextAlign.center,
-            ),
-            if (role != null) ...[
-              const SizedBox(height: 8),
-              Chip(
-                key: kUserProfileRoleKey,
-                label: Text(role.label),
-                visualDensity: VisualDensity.compact,
-              ),
-            ],
-            if (onOpenChat != null)
-              IconButton.filledTonal(
-                key: kUserProfileChatButtonKey,
-                tooltip: 'チャット',
-                onPressed: () async {
-                  Navigator.of(context).pop();
-                  await onOpenChat();
-                },
-                icon: const Icon(Icons.chat_bubble_outline),
-              ),
-            if (_loading)
-              const Padding(
-                padding: EdgeInsets.only(top: 12),
-                child: SizedBox(
-                  width: 20,
-                  height: 20,
-                  child: CircularProgressIndicator(strokeWidth: 2),
+              if (role != null) ...[
+                const SizedBox(height: 8),
+                Chip(
+                  key: kUserProfileRoleKey,
+                  label: Text(role.label),
+                  visualDensity: VisualDensity.compact,
                 ),
-              ),
-          ],
+              ],
+              if (onOpenChat != null) ...[
+                const SizedBox(height: 12),
+                FilledButton.tonalIcon(
+                  key: kUserProfileChatButtonKey,
+                  onPressed: () async {
+                    Navigator.of(context).pop();
+                    await onOpenChat();
+                  },
+                  icon: const Icon(Icons.chat_bubble_outline, size: 18),
+                  label: const Text('チャットを開く'),
+                ),
+              ],
+              if (_loading)
+                const Padding(
+                  padding: EdgeInsets.only(top: 12),
+                  child: SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
       actions: [

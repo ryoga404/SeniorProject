@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../school_class/class_repository.dart';
 import '../school_class/course.dart';
+import '../shell/app_shell.dart';
+import '../shell/mono_list_widgets.dart';
 import 'auth_repository.dart';
 import 'icon_image.dart';
 import 'sensitive_info_value.dart';
@@ -180,20 +182,24 @@ class _UserListScreenState extends State<UserListScreen> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final shellEmbedded = MobileShellHost.isEmbedded(context);
+    final canCreate = widget.currentUser.role.creatableRoles.isNotEmpty;
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('ユーザー一覧'),
-        actions: [
-          if (widget.currentUser.role.creatableRoles.isNotEmpty)
-            IconButton(
-              key: kUserListCreateButtonKey,
-              icon: const Icon(Icons.person_add),
-              tooltip: 'ユーザー作成',
-              onPressed: _openCreateUser,
+      appBar: shellEmbedded
+          ? null
+          : AppBar(
+              title: const Text('ユーザー一覧'),
+              actions: [
+                if (canCreate)
+                  IconButton(
+                    key: kUserListCreateButtonKey,
+                    icon: const Icon(Icons.person_add),
+                    tooltip: 'ユーザー作成',
+                    onPressed: _openCreateUser,
+                  ),
+              ],
             ),
-        ],
-      ),
       body: Column(
         children: [
           // 検索バー
@@ -202,6 +208,7 @@ class _UserListScreenState extends State<UserListScreen> {
             child: TextField(
               key: kUserListSearchKey,
               controller: _searchController,
+              textInputAction: TextInputAction.search,
               decoration: InputDecoration(
                 hintText: '氏名、番号、メールアドレスで検索',
                 prefixIcon: const Icon(Icons.search),
@@ -262,20 +269,25 @@ class _UserListScreenState extends State<UserListScreen> {
                     return const Center(child: CircularProgressIndicator());
                   }
                   if (snapshot.hasError) {
-                    return Center(
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          const Icon(Icons.error_outline, size: 48, color: Colors.red),
-                          const SizedBox(height: 12),
-                          Text('ユーザー情報の取得に失敗しました: ${snapshot.error}'),
-                          const SizedBox(height: 12),
-                          FilledButton.tonal(
+                    return ListView(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      padding: const EdgeInsets.all(24),
+                      children: [
+                        const SizedBox(height: 48),
+                        const Icon(Icons.error_outline, size: 48, color: Colors.red),
+                        const SizedBox(height: 12),
+                        Text(
+                          'ユーザー情報の取得に失敗しました: ${snapshot.error}',
+                          textAlign: TextAlign.center,
+                        ),
+                        const SizedBox(height: 12),
+                        Center(
+                          child: FilledButton.tonal(
                             onPressed: _refresh,
                             child: const Text('再試行'),
                           ),
-                        ],
-                      ),
+                        ),
+                      ],
                     );
                   }
 
@@ -283,19 +295,33 @@ class _UserListScreenState extends State<UserListScreen> {
                   final filtered = _filterUsers(allUsers);
 
                   if (filtered.isEmpty) {
-                    return Center(
-                      child: Text(
-                        _searchController.text.isNotEmpty ||
-                                _selectedCategory != UserFilterCategory.all
-                            ? '条件に一致するユーザーは見つかりませんでした'
-                            : '登録されているユーザーはいません',
-                        style: TextStyle(color: scheme.outline),
-                      ),
+                    return ListView(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      padding: const EdgeInsets.all(24),
+                      children: [
+                        const SizedBox(height: 64),
+                        Text(
+                          _searchController.text.isNotEmpty ||
+                                  _selectedCategory != UserFilterCategory.all
+                              ? '条件に一致するユーザーは見つかりませんでした'
+                              : '登録されているユーザーはいません',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: scheme.onSurfaceVariant),
+                        ),
+                      ],
                     );
                   }
 
                   return ListView.separated(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                    keyboardDismissBehavior:
+                        ScrollViewKeyboardDismissBehavior.onDrag,
+                    padding: EdgeInsets.fromLTRB(
+                      16,
+                      8,
+                      16,
+                      MediaQuery.paddingOf(context).bottom +
+                          (canCreate ? 88 : 16),
+                    ),
                     itemCount: filtered.length,
                     separatorBuilder: (_, __) => const SizedBox(height: 8),
                     itemBuilder: (context, index) {
@@ -313,8 +339,9 @@ class _UserListScreenState extends State<UserListScreen> {
           ),
         ],
       ),
-      floatingActionButton: widget.currentUser.role.creatableRoles.isNotEmpty
+      floatingActionButton: canCreate
           ? FloatingActionButton.extended(
+              key: shellEmbedded ? kUserListCreateButtonKey : null,
               onPressed: _openCreateUser,
               icon: const Icon(Icons.person_add),
               label: const Text('ユーザー作成'),
@@ -426,7 +453,7 @@ class _UserListCard extends StatelessWidget {
                 value: user.email,
                 label: 'ログイン用メールアドレス',
                 style: theme.textTheme.bodySmall?.copyWith(
-                  color: scheme.outline,
+                  color: scheme.onSurfaceVariant,
                 ),
                 compact: true,
                 maxLines: 1,
@@ -489,7 +516,12 @@ class _UserDetailSheet extends StatelessWidget {
             return SelectionArea(
               child: ListView(
                 controller: scrollController,
-                padding: const EdgeInsets.fromLTRB(24, 16, 24, 32),
+                padding: EdgeInsets.fromLTRB(
+                  isCompactViewport(context) ? 16 : 24,
+                  16,
+                  isCompactViewport(context) ? 16 : 24,
+                  MediaQuery.paddingOf(context).bottom + 32,
+                ),
                 children: [
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -531,6 +563,7 @@ class _UserDetailSheet extends StatelessWidget {
                   Center(
                     child: Text(
                       profileName,
+                      textAlign: TextAlign.center,
                       style: theme.textTheme.headlineSmall?.copyWith(
                         fontWeight: FontWeight.bold,
                       ),
@@ -540,8 +573,9 @@ class _UserDetailSheet extends StatelessWidget {
                     Center(
                       child: Text(
                         profile.fullNameKana,
+                        textAlign: TextAlign.center,
                         style: theme.textTheme.bodyMedium?.copyWith(
-                          color: scheme.outline,
+                          color: scheme.onSurfaceVariant,
                         ),
                       ),
                     ),

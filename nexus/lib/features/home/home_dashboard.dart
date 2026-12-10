@@ -196,6 +196,8 @@ class _DashboardCard extends StatelessWidget {
                 Flexible(
                   child: Text(
                     title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.w700,
@@ -446,25 +448,28 @@ class _TodayTimetableCard extends StatelessWidget {
       icon: Icons.calendar_today_outlined,
       children: [
         for (final event in events)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-            child: Row(
-              children: [
-                const SizedBox(
-                  width: 56,
-                  child: Text(
-                    '行事',
-                    style: TextStyle(fontSize: 13, color: kMonoGrey),
+          InkWell(
+            onTap: onOpenTodayTimetable,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              child: Row(
+                children: [
+                  const SizedBox(
+                    width: 56,
+                    child: Text(
+                      '行事',
+                      style: TextStyle(fontSize: 13, color: kMonoGrey),
+                    ),
                   ),
-                ),
-                Expanded(
-                  child: Text(
-                    event.title,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 14, color: kMonoInk),
+                  Expanded(
+                    child: Text(
+                      event.title,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 14, color: kMonoInk),
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         if (entries == null)
@@ -476,34 +481,44 @@ class _TodayTimetableCard extends StatelessWidget {
           )
         else
           for (final entry in entries)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-              child: Row(
-                children: [
-                  SizedBox(
-                    width: 56,
-                    child: Text(
-                      '${entry.period}限',
-                      style: const TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        color: kMonoInk,
+            InkWell(
+              onTap: onOpenTodayTimetable,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 56,
+                      child: Text(
+                        '${entry.period}限',
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: kMonoInk,
+                        ),
                       ),
                     ),
-                  ),
-                  Expanded(
-                    child: Text(
-                      entry.subjectName,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 14, color: kMonoInk),
+                    Expanded(
+                      child: Text(
+                        entry.subjectName,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 14, color: kMonoInk),
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 12),
-                  Text(
-                    entry.room,
-                    style: const TextStyle(fontSize: 12, color: kMonoGrey),
-                  ),
-                ],
+                    if (entry.room.isNotEmpty) ...[
+                      const SizedBox(width: 12),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 110),
+                        child: Text(
+                          entry.room,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 12, color: kMonoGrey),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
               ),
             ),
       ],
@@ -636,22 +651,35 @@ class _UnreadChatCardState extends State<_UnreadChatCard> {
           const SizedBox.shrink()
         else if (_unread!.isEmpty)
           const _EmptyNote('未読のチャットはありません')
-        else
-          for (final room in _unread!) _buildRow(room),
+        else ...[
+          for (final room in _unread!.take(5)) _buildRow(room),
+          if (_unread!.length > 5)
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              child: Text(
+                'ほかにも未読のチャットがあります',
+                textAlign: TextAlign.right,
+                style: TextStyle(fontSize: 12, color: kMonoGrey),
+              ),
+            ),
+        ],
         if (_available && widget.onOpenChat != null)
           Align(
             alignment: Alignment.centerRight,
             child: InkWell(
               key: kHomeChatOpenKey,
               onTap: () => widget.onOpenChat!(roomId: null),
-              child: const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                child: Text(
-                  'チャットを開く ＞',
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: kMonoInk,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 44),
+                child: const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                  child: Text(
+                    'チャットを開く ＞',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: kMonoInk,
+                    ),
                   ),
                 ),
               ),
@@ -663,37 +691,58 @@ class _UnreadChatCardState extends State<_UnreadChatCard> {
 
   Widget _buildRow(ChatRoomSummary room) {
     final name = _users[room.partnerId]?.displayName ?? 'ユーザー';
+    final preview = chatMessagePreview(room.lastMessage);
     final onOpen = widget.onOpenChat;
     return InkWell(
       key: homeUnreadChatKey(room.roomId),
       onTap: onOpen == null ? null : () => onOpen(roomId: room.roomId),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-        child: Row(
-          children: [
-            Expanded(
-              child: Text(
-                '$name：${chatMessagePreview(room.lastMessage)}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 14, color: kMonoInk),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 48),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: kMonoInk,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      preview,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 13, color: kMonoGrey),
+                    ),
+                  ],
+                ),
               ),
-            ),
-            const SizedBox(width: 12),
-            Container(
-              constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
-              padding: const EdgeInsets.symmetric(horizontal: 6),
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: kMonoInk,
-                borderRadius: BorderRadius.circular(12),
+              const SizedBox(width: 12),
+              Container(
+                constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: kMonoInk,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  '${room.unreadCount}',
+                  style: const TextStyle(fontSize: 12, color: Colors.white),
+                ),
               ),
-              child: Text(
-                '${room.unreadCount}',
-                style: const TextStyle(fontSize: 12, color: Colors.white),
-              ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

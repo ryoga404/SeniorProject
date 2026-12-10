@@ -11,6 +11,8 @@ import '../auth/user_profile_dialog.dart';
 import '../application/application_mono.dart';
 import '../class_room/file_preview.dart';
 import '../class_room/local_file_service.dart';
+import '../shell/app_shell.dart';
+import '../shell/mono_list_widgets.dart';
 import 'chat.dart';
 import 'chat_center.dart';
 import 'chat_group_avatar.dart';
@@ -292,8 +294,10 @@ class _ChatScreenState extends State<ChatScreen> {
                 },
               );
 
-        // 狭い画面で会話を開いているときは、会話側のヘッダーを使う
-        final showHeader = wide || conversation == null;
+        final shellEmbedded = MobileShellHost.isEmbedded(context);
+        // 狭い画面で会話を開いているときや、外側単一シェル内の一覧時は重複するヘッダーを出さない
+        final showHeader = wide || (conversation == null && !shellEmbedded);
+        final showMobileNewFab = !wide && conversation == null && shellEmbedded;
         final content = wide
             ? Row(
                 children: [
@@ -305,19 +309,39 @@ class _ChatScreenState extends State<ChatScreen> {
                   ),
                 ],
               )
-            : (conversation ?? _buildRoomList());
-        return Scaffold(
-          backgroundColor: Colors.white,
-          body: showHeader
-              ? SafeArea(
-                  child: Column(
-                    children: [
-                      _buildHeader(),
-                      Expanded(child: content),
-                    ],
+            : (conversation ?? _buildRoomList(bottomInset: showMobileNewFab ? 80 : 0));
+        return PopScope(
+          canPop: wide || _selectedRoomId == null,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop && !wide && _selectedRoomId != null) {
+              setState(() => _selectedRoomId = null);
+            }
+          },
+          child: Scaffold(
+            backgroundColor: Colors.white,
+            floatingActionButton: showMobileNewFab
+                ? FloatingActionButton(
+                    key: kChatNewButtonKey,
+                    tooltip: '新しい会話',
+                    onPressed: _startNewChat,
+                    child: const Icon(Icons.edit_square),
+                  )
+                : null,
+            body: showHeader
+                ? SafeArea(
+                    child: Column(
+                      children: [
+                        _buildHeader(),
+                        Expanded(child: content),
+                      ],
+                    ),
+                  )
+                : SafeArea(
+                    top: !shellEmbedded,
+                    bottom: false,
+                    child: content,
                   ),
-                )
-              : content,
+          ),
         );
       },
     );
@@ -363,7 +387,7 @@ class _ChatScreenState extends State<ChatScreen> {
     return info;
   }
 
-  Widget _buildRoomList() {
+  Widget _buildRoomList({double bottomInset = 0}) {
     final rooms = _rooms;
     if (rooms == null) {
       return const Center(child: CircularProgressIndicator());
@@ -373,13 +397,14 @@ class _ChatScreenState extends State<ChatScreen> {
         child: Padding(
           padding: EdgeInsets.all(24),
           child: Text(
-            'まだ会話がありません\n右上の「新しい会話」から始められます',
+            'まだ会話がありません\n「新しい会話」から始められます',
             textAlign: TextAlign.center,
           ),
         ),
       );
     }
     return ListView.separated(
+      padding: EdgeInsets.only(bottom: bottomInset),
       itemCount: rooms.length,
       separatorBuilder: (_, __) => const Divider(height: 1),
       itemBuilder: (context, i) => _buildRoomTile(rooms[i]),
@@ -428,6 +453,7 @@ class _ChatScreenState extends State<ChatScreen> {
         overflow: TextOverflow.ellipsis,
       ),
       trailing: Column(
+        mainAxisSize: MainAxisSize.min,
         mainAxisAlignment: MainAxisAlignment.center,
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
@@ -535,120 +561,135 @@ class _NewChatDialogState extends State<_NewChatDialog> {
           u,
     ];
     final theme = Theme.of(context);
-    return AlertDialog(
+    final compact = isCompactViewport(context);
+    return ResponsiveMonoDialog(
       title: const Text('新しい会話'),
-      content: SizedBox(
-        width: 420,
-        height: 460,
-        child: Column(
-          children: [
-            SegmentedButton<bool>(
-              key: kChatGroupToggleKey,
-              showSelectedIcon: false,
-              segments: const [
-                ButtonSegment<bool>(
-                  value: false,
-                  label: Text('1対1'),
-                  icon: Icon(Icons.person_outline),
-                ),
-                ButtonSegment<bool>(
-                  value: true,
-                  label: Text('グループ'),
-                  icon: Icon(Icons.groups_outlined),
-                ),
-              ],
-              selected: {_group},
-              onSelectionChanged: (selection) =>
-                  setState(() => _group = selection.first),
-            ),
-            const SizedBox(height: 8),
-            if (_group) ...[
-              TextField(
-                key: kChatGroupNameKey,
-                controller: _name,
-                maxLength: kMaxChatGroupNameLength,
-                decoration: const InputDecoration(
-                  labelText: 'グループ名',
-                  border: OutlineInputBorder(),
-                  isDense: true,
-                  counterText: '',
-                ),
-                onChanged: (_) => setState(() {}),
+      desktopWidth: 420,
+      desktopMaxHeight: 460,
+      body: Column(
+        children: [
+          SegmentedButton<bool>(
+            key: kChatGroupToggleKey,
+            showSelectedIcon: false,
+            segments: const [
+              ButtonSegment<bool>(
+                value: false,
+                label: Text('1対1'),
+                icon: Icon(Icons.person_outline),
               ),
-              const SizedBox(height: 8),
+              ButtonSegment<bool>(
+                value: true,
+                label: Text('グループ'),
+                icon: Icon(Icons.groups_outlined),
+              ),
             ],
+            selected: {_group},
+            onSelectionChanged: (selection) =>
+                setState(() => _group = selection.first),
+          ),
+          const SizedBox(height: 8),
+          if (_group) ...[
             TextField(
-              key: kChatSearchKey,
-              autofocus: true,
+              key: kChatGroupNameKey,
+              controller: _name,
+              maxLength: kMaxChatGroupNameLength,
               decoration: const InputDecoration(
-                hintText: '名前・番号・ロールで検索',
-                prefixIcon: Icon(Icons.search),
+                labelText: 'グループ名',
                 border: OutlineInputBorder(),
                 isDense: true,
+                counterText: '',
               ),
-              onChanged: (value) => setState(() => _query = value),
+              onChanged: (_) => setState(() {}),
             ),
-            if (_group)
-              Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    '自分のほかに$kMinChatGroupOtherMembers人以上を選んでください'
-                    '（${_selected.length}人選択中）',
-                    style: theme.textTheme.bodySmall,
-                  ),
+            const SizedBox(height: 8),
+          ],
+          TextField(
+            key: kChatSearchKey,
+            autofocus: !compact,
+            decoration: const InputDecoration(
+              hintText: '名前・番号・ロールで検索',
+              prefixIcon: Icon(Icons.search),
+              border: OutlineInputBorder(),
+              isDense: true,
+            ),
+            onChanged: (value) => setState(() => _query = value),
+          ),
+          if (_group)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  '自分のほかに$kMinChatGroupOtherMembers人以上を選んでください'
+                  '（${_selected.length}人選択中）',
+                  style: theme.textTheme.bodySmall,
                 ),
               ),
-            const SizedBox(height: 4),
-            Expanded(
-              child: shown.isEmpty
-                  ? const Center(child: Text('該当するユーザーがいません'))
-                  : ListView.builder(
-                      itemCount: shown.length,
-                      itemBuilder: (context, i) {
-                        final u = shown[i];
-                        final avatar = UserAvatar(
-                          userId: u.id,
-                          name: u.displayName,
-                          cache: widget.icons,
-                          radius: 18,
-                        );
-                        final subtitle = Text(
-                          u.number == null || u.number!.isEmpty
-                              ? u.role.label
-                              : '${u.role.label} ・ ${u.number}',
-                        );
-                        if (_group) {
-                          return CheckboxListTile(
-                            key: chatUserTileKey(u.id),
-                            controlAffinity: ListTileControlAffinity.leading,
-                            secondary: avatar,
-                            title: Text(u.displayName),
-                            subtitle: subtitle,
-                            value: _selected.contains(u.id),
-                            onChanged: (checked) => setState(() {
-                              if (checked == true) {
-                                _selected.add(u.id);
-                              } else {
-                                _selected.remove(u.id);
-                              }
-                            }),
-                          );
-                        }
-                        return ListTile(
-                          key: chatUserTileKey(u.id),
-                          leading: avatar,
-                          title: Text(u.displayName),
-                          subtitle: subtitle,
-                          onTap: () => Navigator.of(context)
-                              .pop(_NewChatResult.direct(u)),
-                        );
-                      },
-                    ),
             ),
-          ],
-        ),
+          const SizedBox(height: 4),
+          Expanded(
+            child: shown.isEmpty
+                ? const Center(child: Text('該当するユーザーがいません'))
+                : ListView.builder(
+                    keyboardDismissBehavior:
+                        ScrollViewKeyboardDismissBehavior.onDrag,
+                    itemCount: shown.length,
+                    itemBuilder: (context, i) {
+                      final u = shown[i];
+                      final avatar = UserAvatar(
+                        userId: u.id,
+                        name: u.displayName,
+                        cache: widget.icons,
+                        radius: 18,
+                      );
+                      final subtitle = Text(
+                        u.number == null || u.number!.isEmpty
+                            ? u.role.label
+                            : '${u.role.label} ・ ${u.number}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      );
+                      if (_group) {
+                        return CheckboxListTile(
+                          key: chatUserTileKey(u.id),
+                          contentPadding:
+                              const EdgeInsets.symmetric(horizontal: 4),
+                          controlAffinity: ListTileControlAffinity.leading,
+                          secondary: avatar,
+                          title: Text(
+                            u.displayName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          subtitle: subtitle,
+                          value: _selected.contains(u.id),
+                          onChanged: (checked) => setState(() {
+                            if (checked == true) {
+                              _selected.add(u.id);
+                            } else {
+                              _selected.remove(u.id);
+                            }
+                          }),
+                        );
+                      }
+                      return ListTile(
+                        key: chatUserTileKey(u.id),
+                        contentPadding:
+                            const EdgeInsets.symmetric(horizontal: 8),
+                        leading: avatar,
+                        title: Text(
+                          u.displayName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        subtitle: subtitle,
+                        onTap: () => Navigator.of(context)
+                            .pop(_NewChatResult.direct(u)),
+                      );
+                    },
+                  ),
+          ),
+        ],
       ),
       actions: [
         TextButton(
@@ -1296,8 +1337,58 @@ class _ChatConversationState extends State<_ChatConversation> {
       name = partner?.displayName ?? 'ユーザー';
       subtitle = partner?.role.label;
     }
-    final header = Padding(
-      padding: const EdgeInsets.fromLTRB(8, 12, 16, 12),
+    final titleContent = Row(
+      children: [
+        if (isGroup)
+          ChatGroupAvatar(
+            repository: widget.chat.repository,
+            roomId: widget.roomId,
+            userId: widget.user.id,
+            iconUpdatedAt: info!.iconUpdatedAt,
+            radius: 18,
+          )
+        else if (partner != null)
+          UserAvatarButton(
+            userId: partner.id,
+            name: name,
+            role: partner.role,
+            loadProfile: widget.loadProfile,
+            icons: widget.icons,
+            radius: 18,
+          ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.titleMedium,
+              ),
+              if (subtitle != null)
+                Text(
+                  subtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall
+                      ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                ),
+            ],
+          ),
+        ),
+        if (isGroup)
+          Icon(
+            Icons.chevron_right,
+            size: 20,
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+      ],
+    );
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 6, 4, 6),
       child: Row(
         key: isGroup ? kChatGroupHeaderKey : null,
         children: [
@@ -1310,44 +1401,21 @@ class _ChatConversationState extends State<_ChatConversation> {
             )
           else
             const SizedBox(width: 8),
-          if (isGroup)
-            ChatGroupAvatar(
-              repository: widget.chat.repository,
-              roomId: widget.roomId,
-              userId: widget.user.id,
-              iconUpdatedAt: info!.iconUpdatedAt,
-              radius: 18,
-            )
-          else if (partner != null)
-            UserAvatarButton(
-              userId: partner.id,
-              name: name,
-              role: partner.role,
-              loadProfile: widget.loadProfile,
-              icons: widget.icons,
-              radius: 18,
-            ),
-          const SizedBox(width: 12),
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.titleMedium,
-                ),
-                if (subtitle != null)
-                  Text(
-                    subtitle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodySmall
-                        ?.copyWith(color: theme.colorScheme.outline),
-                  ),
-              ],
-            ),
+            child: isGroup
+                ? InkWell(
+                    key: kChatGroupInfoOpenKey,
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: _openGroupInfo,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 4,
+                        vertical: 4,
+                      ),
+                      child: titleContent,
+                    ),
+                  )
+                : titleContent,
           ),
           PopupMenuButton<String>(
             key: kChatRoomMenuKey,
@@ -1365,13 +1433,6 @@ class _ChatConversationState extends State<_ChatConversation> {
         ],
       ),
     );
-    // グループでは、ヘッダー（アイコンや名前）をタップするとグループの情報ポップアップを開く
-    if (!isGroup) return header;
-    return InkWell(
-      key: kChatGroupInfoOpenKey,
-      onTap: _openGroupInfo,
-      child: header,
-    );
   }
 
   Widget _buildMessages() {
@@ -1388,7 +1449,8 @@ class _ChatConversationState extends State<_ChatConversation> {
     final newestFirst = _messages.reversed.toList();
     return ListView.builder(
       reverse: true,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
       itemCount: newestFirst.length,
       itemBuilder: (context, i) {
         final message = newestFirst[i];
@@ -1436,7 +1498,7 @@ class _ChatConversationState extends State<_ChatConversation> {
     return SafeArea(
       top: false,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 4, 8, 8),
+        padding: EdgeInsets.fromLTRB(isPhone ? 4 : 16, 4, 8, 8),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1444,10 +1506,11 @@ class _ChatConversationState extends State<_ChatConversation> {
             if (editing) _buildEditBanner(),
             if (hasImage) _buildPendingImage(_pendingImage!),
             if (hasFile) _buildPendingFile(_pendingFile!),
-            _buildToolbar(),
+            if (!isPhone) _buildToolbar(),
             Row(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
+                if (isPhone) _buildToolbar(inline: true),
                 Expanded(
                   // 改行は Enter、送信は送信ボタンか Shift+Enter（日本語入力の確定の Enter で送信されないように）
                   child: CallbackShortcuts(
@@ -1511,13 +1574,14 @@ class _ChatConversationState extends State<_ChatConversation> {
     );
   }
 
-  Widget _buildToolbar() {
+  Widget _buildToolbar({bool inline = false}) {
     final canPick = _editing == null && !_sending;
     Widget imageButton = IconButton(
       key: kChatImageButtonKey,
       tooltip: '画像を添付',
-      iconSize: 20,
-      visualDensity: VisualDensity.compact,
+      iconSize: 22,
+      constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+      padding: EdgeInsets.zero,
       icon: const Icon(Icons.image_outlined),
       // 編集では画像を差し替えられない。
       // iOS の Web では下の WebFileSelector がタップを受けて選択を開くので、押せる見た目にするだけ
@@ -1544,13 +1608,15 @@ class _ChatConversationState extends State<_ChatConversation> {
       );
     }
     return Row(
+      mainAxisSize: inline ? MainAxisSize.min : MainAxisSize.max,
       children: [
         imageButton,
         IconButton(
           key: kChatFileButtonKey,
           tooltip: 'ファイルを添付',
-          iconSize: 20,
-          visualDensity: VisualDensity.compact,
+          iconSize: 22,
+          constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+          padding: EdgeInsets.zero,
           icon: const Icon(Icons.attach_file),
           // 編集ではファイルを差し替えられない
           onPressed: _editing != null || _sending ? null : _pickFile,
@@ -1639,33 +1705,36 @@ class _ChatConversationState extends State<_ChatConversation> {
     return Align(
       alignment: Alignment.centerLeft,
       child: Padding(
-        padding: const EdgeInsets.only(top: 4, bottom: 4),
+        padding: const EdgeInsets.only(top: 4, bottom: 4, left: 8),
         child: Stack(
-          clipBehavior: Clip.none,
           children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(8),
-              child: Image.memory(
-                image.bytes,
-                key: kChatPendingImageKey,
-                width: 72,
-                height: 72,
-                fit: BoxFit.cover,
-                errorBuilder: (_, __, ___) => const SizedBox(
+            Padding(
+              padding: const EdgeInsets.only(top: 10, right: 10),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: Image.memory(
+                  image.bytes,
+                  key: kChatPendingImageKey,
                   width: 72,
                   height: 72,
-                  child: Icon(Icons.broken_image_outlined),
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, __, ___) => const SizedBox(
+                    width: 72,
+                    height: 72,
+                    child: Icon(Icons.broken_image_outlined),
+                  ),
                 ),
               ),
             ),
             Positioned(
-              top: -8,
-              right: -8,
+              top: 0,
+              right: 0,
               child: IconButton.filledTonal(
                 key: kChatImageRemoveKey,
                 tooltip: '画像を取り消す',
-                iconSize: 14,
-                visualDensity: VisualDensity.compact,
+                iconSize: 16,
+                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                padding: EdgeInsets.zero,
                 icon: const Icon(Icons.close),
                 onPressed: _sending ? null : () => setState(() => _pendingImage = null),
               ),
@@ -1809,11 +1878,19 @@ class _MessageBubble extends StatelessWidget {
       ),
     );
 
+    final isPhone = isCompactViewport(context);
+    final interactiveBubble = (onEdit != null && onWithdraw != null)
+        ? GestureDetector(
+            onLongPress: () => _showMessageSheet(context),
+            child: bubble,
+          )
+        : bubble;
+
     return Align(
       alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
       child: ConstrainedBox(
         constraints: BoxConstraints(
-          maxWidth: MediaQuery.sizeOf(context).width * 0.7,
+          maxWidth: MediaQuery.sizeOf(context).width * (isPhone ? 0.84 : 0.7),
         ),
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 4),
@@ -1828,7 +1905,7 @@ class _MessageBubble extends StatelessWidget {
                     senderName!,
                     key: ValueKey('chat_sender_${message.id}'),
                     style: theme.textTheme.labelSmall
-                        ?.copyWith(color: scheme.outline),
+                        ?.copyWith(color: scheme.onSurfaceVariant),
                   ),
                 ),
               Row(
@@ -1837,14 +1914,17 @@ class _MessageBubble extends StatelessWidget {
                 children: [
                   if (onEdit != null && onWithdraw != null)
                     SizedBox(
-                      width: 28,
-                      height: 28,
+                      width: 40,
+                      height: 40,
                       child: PopupMenuButton<String>(
                         key: chatMessageMenuKey(message.id),
                         tooltip: 'メニュー',
                         padding: EdgeInsets.zero,
-                        iconSize: 18,
-                        icon: Icon(Icons.more_horiz, color: scheme.outline),
+                        iconSize: 20,
+                        icon: Icon(
+                          Icons.more_horiz,
+                          color: scheme.onSurfaceVariant,
+                        ),
                         onSelected: (value) {
                           if (value == 'edit') onEdit!();
                           if (value == 'withdraw') onWithdraw!();
@@ -1863,7 +1943,7 @@ class _MessageBubble extends StatelessWidget {
                         ],
                       ),
                     ),
-                  Flexible(child: bubble),
+                  Flexible(child: interactiveBubble),
                 ],
               ),
               const SizedBox(height: 2),
@@ -1873,10 +1953,46 @@ class _MessageBubble extends StatelessWidget {
                     : message.isEdited
                     ? '編集済み ・ ${_hhmm(message.sentAt)}'
                     : _hhmm(message.sentAt),
-                style: theme.textTheme.labelSmall?.copyWith(color: scheme.outline),
+                style: theme.textTheme.labelSmall
+                    ?.copyWith(color: scheme.onSurfaceVariant),
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+
+  void _showMessageSheet(BuildContext context) {
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.edit_outlined),
+              title: const Text('編集'),
+              onTap: () {
+                Navigator.of(sheetContext).pop();
+                onEdit?.call();
+              },
+            ),
+            ListTile(
+              leading: Icon(
+                Icons.delete_outline,
+                color: Theme.of(context).colorScheme.error,
+              ),
+              title: Text(
+                '送信を取り消す',
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+              onTap: () {
+                Navigator.of(sheetContext).pop();
+                onWithdraw?.call();
+              },
+            ),
+          ],
         ),
       ),
     );
@@ -1928,9 +2044,11 @@ class _BubbleImage extends StatelessWidget {
     showDialog<void>(
       context: context,
       builder: (dialogContext) => Dialog(
+        insetPadding: const EdgeInsets.all(12),
         child: Stack(
           children: [
             InteractiveViewer(
+              maxScale: 5.0,
               child: Image.memory(
                 image.bytes,
                 fit: BoxFit.contain,
@@ -1938,8 +2056,8 @@ class _BubbleImage extends StatelessWidget {
               ),
             ),
             Positioned(
-              top: 4,
-              right: 4,
+              top: 8,
+              right: 8,
               child: IconButton.filledTonal(
                 tooltip: '閉じる',
                 icon: const Icon(Icons.close),

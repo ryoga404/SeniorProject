@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../application/application_mono.dart';
+import '../shell/app_shell.dart';
+import '../shell/mono_list_widgets.dart';
 import 'app_notification.dart';
 import 'notification_center.dart';
 import 'system_notifier.dart';
@@ -96,7 +98,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       context: context,
       builder: (context) => AlertDialog(
         title: Text(notification.title),
-        content: Text(notification.body),
+        content: SingleChildScrollView(child: Text(notification.body)),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
@@ -139,12 +141,14 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   Widget build(BuildContext context) {
     final items = _items;
     final unreadCount = items?.where((n) => !n.isRead).length ?? 0;
+    final shellEmbedded = MobileShellHost.isEmbedded(context);
     return Scaffold(
       backgroundColor: kAppBg,
       body: SafeArea(
+        top: !shellEmbedded,
         child: Column(
           children: [
-            _buildHeader(),
+            if (!shellEmbedded) _buildHeader(),
             Expanded(
               child: items == null
                   ? const Center(
@@ -195,11 +199,14 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   }
 
   Widget _buildNotificationList(List<AppNotification> items, int unreadCount) {
+    final compact = isCompactViewport(context);
     return RefreshIndicator(
       color: kAppInk,
       onRefresh: () => _load(refreshFirst: true),
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+        padding: compact
+            ? const EdgeInsets.fromLTRB(12, 8, 12, 24)
+            : const EdgeInsets.fromLTRB(16, 8, 16, 24),
         physics: const AlwaysScrollableScrollPhysics(),
         children: [
           ListenableBuilder(
@@ -213,6 +220,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   }
 
   Widget _buildListPanel(List<AppNotification> items, int unreadCount) {
+    final compact = isCompactViewport(context);
     return Container(
       decoration: BoxDecoration(
         color: Colors.white,
@@ -223,18 +231,19 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.all(16),
+            padding: EdgeInsets.all(compact ? 12 : 16),
             child: Wrap(
               spacing: 12,
               runSpacing: 8,
               alignment: WrapAlignment.spaceBetween,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                Row(
-                  mainAxisSize: MainAxisSize.min,
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     const Icon(Icons.list_alt, color: kAppInk),
-                    const SizedBox(width: 8),
                     const Text(
                       '通知一覧',
                       style: TextStyle(
@@ -243,16 +252,15 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                         color: kAppInk,
                       ),
                     ),
-                    const SizedBox(width: 8),
                     _CountBadge(label: '${items.length}件'),
-                    if (unreadCount > 0) ...[
-                      const SizedBox(width: 6),
+                    if (unreadCount > 0)
                       _CountBadge(label: '未読 $unreadCount件'),
-                    ],
                   ],
                 ),
-                Row(
-                  mainAxisSize: MainAxisSize.min,
+                Wrap(
+                  spacing: 4,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     TextButton(
                       onPressed: unreadCount == 0 ? null : _markAllRead,
@@ -286,7 +294,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
             )
           else
             Padding(
-              padding: const EdgeInsets.all(12),
+              padding: EdgeInsets.all(compact ? 8 : 12),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 spacing: 8,
@@ -431,77 +439,90 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         side: const BorderSide(color: kAppLine),
       ),
       clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        key: ValueKey('notification_${n.id}'),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
-          child: Row(
-          children: [
-            Container(
-              width: 42,
-              height: 42,
-              decoration: BoxDecoration(
-                color: kAppSoft,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Icon(_iconFor(n.kind), color: kAppInk, size: 21),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    n.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontWeight: showUnread ? FontWeight.bold : FontWeight.w500,
-                      color: kAppInk,
+      child: Row(
+        children: [
+          Expanded(
+            child: InkWell(
+              key: ValueKey('notification_${n.id}'),
+              onTap: onTap,
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(
+                  12,
+                  14,
+                  onCollapse != null ? 4 : 12,
+                  14,
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        color: kAppSoft,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Icon(_iconFor(n.kind), color: kAppInk, size: 20),
                     ),
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    n.body,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 13, color: kAppGrey),
-                  ),
-                  const SizedBox(height: 5),
-                  Text(
-                    count > 1
-                        ? '${_formatTime(n.createdAt)} ・ $count件'
-                        : _formatTime(n.createdAt),
-                    style: const TextStyle(fontSize: 12, color: kAppGrey),
-                  ),
-                ],
-              ),
-            ),
-            if (showUnread) ...[
-              const SizedBox(width: 8),
-              Container(
-                width: 8,
-                height: 8,
-                decoration: const BoxDecoration(
-                  color: kAppInk,
-                  shape: BoxShape.circle,
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            n.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontWeight:
+                                  showUnread ? FontWeight.bold : FontWeight.w500,
+                              color: kAppInk,
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            n.body,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 13, color: kAppGrey),
+                          ),
+                          const SizedBox(height: 5),
+                          Text(
+                            count > 1
+                                ? '${_formatTime(n.createdAt)} ・ $count件'
+                                : _formatTime(n.createdAt),
+                            style: const TextStyle(fontSize: 12, color: kAppGrey),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (showUnread) ...[
+                      const SizedBox(width: 8),
+                      Container(
+                        width: 8,
+                        height: 8,
+                        decoration: const BoxDecoration(
+                          color: kAppInk,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ),
-            ],
-            if (onCollapse != null) ...[
-              const SizedBox(width: 4),
-              IconButton(
+            ),
+          ),
+          if (onCollapse != null)
+            Padding(
+              padding: const EdgeInsets.only(right: 4),
+              child: IconButton(
                 key: ValueKey('notification_collapse_${n.id}'),
                 tooltip: 'まとめる',
-                visualDensity: VisualDensity.compact,
+                constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
                 onPressed: onCollapse,
                 icon: const Icon(Icons.unfold_less, size: 20, color: kAppGrey),
               ),
-            ],
-          ],
-          ),
-        ),
+            ),
+        ],
       ),
     );
   }

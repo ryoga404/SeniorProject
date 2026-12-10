@@ -2,6 +2,31 @@ import 'package:flutter/material.dart';
 
 import 'app_sidebar.dart';
 
+/// 狭い画面で外側の単一シェル（[AppBar] / [Drawer] / ボトムナビ）に
+/// トップレベル画面が埋め込まれていることを子孫ウィジェットへ伝える。
+///
+/// [MobileShellHost.isEmbedded] が `true` の間は、トップレベル画面側の
+/// 重複する [AppBar] やカスタム上部タイトルバーを省略し、二重・三重ヘッダーを防ぐ。
+/// 一方で `Navigator.push` で開いた詳細・フォーム画面は外側のルートに積まれるため
+/// 自動的に `false` になり、通常の戻るボタン付き [AppBar] が表示される。
+class MobileShellHost extends InheritedWidget {
+  const MobileShellHost({
+    super.key,
+    required this.embedded,
+    required super.child,
+  });
+
+  final bool embedded;
+
+  static bool isEmbedded(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<MobileShellHost>()?.embedded ??
+      false;
+
+  @override
+  bool updateShouldNotify(MobileShellHost oldWidget) =>
+      embedded != oldWidget.embedded;
+}
+
 /// 画面の左に共通のサイドバーを常時表示する外枠。
 ///
 /// [child]（各機能の画面）は、右側の専用の Navigator の中で開く。そのため、機能の画面の中から

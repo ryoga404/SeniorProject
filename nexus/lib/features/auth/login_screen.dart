@@ -278,12 +278,16 @@ class _LoginScreenState extends State<LoginScreen> {
             builder: (context, constraints) {
               final compact = constraints.maxWidth < 480;
               return SingleChildScrollView(
+                keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
                 padding: EdgeInsets.symmetric(
                   horizontal: compact ? 16 : 24,
                   vertical: 28,
                 ),
                 child: ConstrainedBox(
-                  constraints: BoxConstraints(minHeight: constraints.maxHeight),
+                  constraints: BoxConstraints(
+                    minHeight: (constraints.maxHeight - 56)
+                        .clamp(0.0, double.infinity),
+                  ),
                   child: Center(
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 460),
@@ -405,7 +409,13 @@ class _LoginScreenState extends State<LoginScreen> {
                                         mainAxisAlignment:
                                             MainAxisAlignment.center,
                                         children: [
-                                          Text(_submitLabel),
+                                          Flexible(
+                                            child: Text(
+                                              _submitLabel,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ),
                                           const SizedBox(width: 8),
                                           const Icon(
                                             Icons.arrow_forward_rounded,
@@ -505,7 +515,8 @@ class _LoginScreenState extends State<LoginScreen> {
         controller: _adminBirthDate,
         keyboardType: TextInputType.number,
         decoration: const InputDecoration(
-          labelText: '生年月日（数字8桁、例: 20050401）',
+          labelText: '生年月日',
+          helperText: '数字8桁（例: 20050401）',
           border: OutlineInputBorder(
             borderRadius: BorderRadius.all(Radius.circular(12)),
           ),
@@ -602,7 +613,8 @@ class _LoginScreenState extends State<LoginScreen> {
         obscureText: _obscure,
         textInputAction: TextInputAction.next,
         decoration: InputDecoration(
-          labelText: 'パスワード（情報変更時の本人確認用）',
+          labelText: 'パスワード',
+          helperText: '情報変更時の本人確認用（8文字以上）',
           prefixIcon: const Icon(Icons.lock_outline),
           border: const OutlineInputBorder(
             borderRadius: BorderRadius.all(Radius.circular(12)),

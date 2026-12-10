@@ -158,26 +158,29 @@ class _Thumb extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Stack(
-      clipBehavior: Clip.none,
       children: [
-        DecoratedBox(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: kMonoLine),
-          ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(8),
-            child: SizedBox(width: 72, height: 72, child: child),
+        Padding(
+          padding: const EdgeInsets.only(top: 10, right: 10),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: kMonoLine),
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: SizedBox(width: 72, height: 72, child: child),
+            ),
           ),
         ),
         Positioned(
-          top: -8,
-          right: -8,
+          top: 0,
+          right: 0,
           child: IconButton.filledTonal(
             key: removeKey,
             tooltip: '画像を取り消す',
-            iconSize: 14,
-            visualDensity: VisualDensity.compact,
+            iconSize: 16,
+            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+            padding: EdgeInsets.zero,
             icon: const Icon(Icons.close),
             onPressed: onRemove,
           ),
@@ -310,10 +313,12 @@ class _ClassPostImageGalleryState extends State<ClassPostImageGallery> {
     showMonoDialog<void>(
       context: context,
       builder: (dialogContext) => Dialog(
+        insetPadding: const EdgeInsets.all(12),
         clipBehavior: Clip.antiAlias,
         child: Stack(
           children: [
             InteractiveViewer(
+              maxScale: 5.0,
               child: Image.memory(
                 image.bytes,
                 fit: BoxFit.contain,
@@ -321,8 +326,8 @@ class _ClassPostImageGalleryState extends State<ClassPostImageGallery> {
               ),
             ),
             Positioned(
-              top: 4,
-              right: 4,
+              top: 8,
+              right: 8,
               child: IconButton.filledTonal(
                 tooltip: '閉じる',
                 icon: const Icon(Icons.close),
@@ -454,14 +459,17 @@ class ClassReactionBar extends StatelessWidget {
                     key: classReactionKey(targetKey, entry.key),
                     customBorder: shape,
                     onTap: () => onToggle(entry.key),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 4,
-                      ),
-                      child: Text(
-                        '${entry.key} ${entry.value.length}',
-                        style: const TextStyle(fontSize: 13, color: kMonoInk),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 36),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
+                        child: Text(
+                          '${entry.key} ${entry.value.length}',
+                          style: const TextStyle(fontSize: 13, color: kMonoInk),
+                        ),
                       ),
                     ),
                   ),
@@ -539,6 +547,7 @@ class ClassCommentThread extends StatelessWidget {
       }
     }
 
+    final indentStep = isCompactViewport(context) ? 12.0 : 20.0;
     final tiles = <Widget>[];
     void add(ClassReply reply, int depth) {
       tiles.add(
@@ -548,7 +557,7 @@ class ClassCommentThread extends StatelessWidget {
           replyTo: reply.parentReplyId == null
               ? null
               : byId[reply.parentReplyId]?.author,
-          indent: (depth > _maxIndentDepth ? _maxIndentDepth : depth) * 20.0,
+          indent: (depth > _maxIndentDepth ? _maxIndentDepth : depth) * indentStep,
           currentUserId: currentUserId,
           iconCache: iconCache,
           onReply: () => onReply(reply),
@@ -615,12 +624,16 @@ class _CommentTile extends StatelessWidget {
                     radius: 10,
                   ),
                   const SizedBox(width: 6),
-                  Text(
-                    reply.author,
-                    style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: kMonoInk,
+                  Expanded(
+                    child: Text(
+                      reply.author,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: kMonoInk,
+                      ),
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -664,7 +677,7 @@ class _CommentTile extends StatelessWidget {
                     key: classReplyButtonKey(reply.id),
                     style: TextButton.styleFrom(
                       foregroundColor: kMonoGrey,
-                      visualDensity: VisualDensity.compact,
+                      minimumSize: const Size(48, 40),
                     ),
                     onPressed: onReply,
                     child: const Text('返信'),
@@ -826,9 +839,55 @@ class ClassPostCard extends StatelessWidget {
                     ],
                   ),
                 ),
-                if (canEdit) _action('編集', Icons.edit_outlined, onEdit),
-                if (canDelete) _action('削除', Icons.delete_outline, onDelete),
-                _action('既読者', Icons.visibility_outlined, onRead),
+                if (isCompactViewport(context) && (canEdit || canDelete))
+                  PopupMenuButton<String>(
+                    tooltip: '操作',
+                    icon: const Icon(Icons.more_vert, color: kMonoGrey),
+                    onSelected: (value) {
+                      if (value == 'edit') onEdit();
+                      if (value == 'delete') onDelete();
+                      if (value == 'read') onRead();
+                    },
+                    itemBuilder: (_) => [
+                      if (canEdit)
+                        const PopupMenuItem(
+                          value: 'edit',
+                          child: Row(
+                            children: [
+                              Icon(Icons.edit_outlined, size: 18),
+                              SizedBox(width: 8),
+                              Text('編集'),
+                            ],
+                          ),
+                        ),
+                      if (canDelete)
+                        const PopupMenuItem(
+                          value: 'delete',
+                          child: Row(
+                            children: [
+                              Icon(Icons.delete_outline, size: 18),
+                              SizedBox(width: 8),
+                              Text('削除'),
+                            ],
+                          ),
+                        ),
+                      const PopupMenuItem(
+                        value: 'read',
+                        child: Row(
+                          children: [
+                            Icon(Icons.visibility_outlined, size: 18),
+                            SizedBox(width: 8),
+                            Text('既読者'),
+                          ],
+                        ),
+                      ),
+                    ],
+                  )
+                else ...[
+                  if (canEdit) _action('編集', Icons.edit_outlined, onEdit),
+                  if (canDelete) _action('削除', Icons.delete_outline, onDelete),
+                  _action('既読者', Icons.visibility_outlined, onRead),
+                ],
               ],
             ),
             if (post.isRestricted) ...[
