@@ -189,6 +189,7 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
             SELECT r.room_id AS room_id,
                    r.kind AS kind,
                    r.name AS name,
+                   m.hidden_before_message_id AS hidden_before,
                    (SELECT updated_at FROM chat_room_icons WHERE room_id = r.room_id) AS icon_at,
                    (SELECT MAX(message_id) FROM chat_messages WHERE room_id = r.room_id) AS last_id,
                    (SELECT COUNT(*) FROM chat_messages c
@@ -203,7 +204,12 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
             """,
             {"uid": uid},
         )
-        with_msgs = [r for r in rows if r.get("last_id") is not None]
+        with_msgs = [
+            r
+            for r in rows
+            if r.get("last_id") is not None
+            and int(r["last_id"]) > int(r.get("hidden_before") or 0)
+        ]
         if not with_msgs:
             return 200, {"rooms": []}
 
@@ -580,6 +586,27 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
             )
             return 200, {"ok": True}
 
+        if len(parts) == 4 and parts[3] == "hide" and method == "POST":
+            with db.transaction() as tx:
+                _require_member(room_id, uid, tx_id=tx)
+                latest_row = db.query_one(
+                    "SELECT COALESCE(MAX(message_id), 0) AS latest FROM chat_messages WHERE room_id = :rid",
+                    {"rid": room_id},
+                    tx_id=tx,
+                )
+                latest = int((latest_row or {}).get("latest") or 0)
+                db.execute(
+                    """
+                    UPDATE chat_room_members
+                    SET hidden_before_message_id = GREATEST(hidden_before_message_id, :latest),
+                        last_read_message_id = GREATEST(last_read_message_id, :latest)
+                    WHERE room_id = :rid AND user_id = :uid AND left_at IS NULL
+                    """,
+                    {"latest": latest, "rid": room_id, "uid": uid},
+                    tx_id=tx,
+                )
+            return 200, {"ok": True}
+
         if len(parts) == 4 and parts[3] == "members" and method == "POST":
             new_ids = [str(m).strip() for m in (body.get("memberIds") or []) if str(m).strip()]
             now_ts = auth_jwt.now_iso()
@@ -603,13 +630,16 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
                 for mid in added:
                     db.execute(
                         """
-                        INSERT INTO chat_room_members (room_id, user_id, role, joined_at, left_at, last_read_message_id)
-                        VALUES (:rid, :uid, 'member', CAST(:now AS TIMESTAMPTZ), NULL, :latest)
+                        INSERT INTO chat_room_members (
+                          room_id, user_id, role, joined_at, left_at, last_read_message_id, hidden_before_message_id
+                        )
+                        VALUES (:rid, :uid, 'member', CAST(:now AS TIMESTAMPTZ), NULL, :latest, 0)
                         ON CONFLICT (room_id, user_id) DO UPDATE SET
                           role = 'member',
                           joined_at = EXCLUDED.joined_at,
                           left_at = NULL,
                           last_read_message_id = EXCLUDED.last_read_message_id,
+                          hidden_before_message_id = 0,
                           sort_order = DEFAULT
                         """,
                         {"rid": room_id, "uid": mid, "now": now_ts, "latest": latest},

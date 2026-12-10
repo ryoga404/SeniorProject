@@ -1026,6 +1026,159 @@ class ChatAndNotificationRoutesTest(unittest.TestCase):
         self.assertTrue(any("DELETE FROM chat_rooms" in s for s, _ in executed_calls))
         self.assertEqual(deleted_s3, ["icons/rooms/grp:1.png", "chat/grp:1/img-1.png"])
 
+    def test_chat_hide_room_updates_hidden_and_read_cursor_and_rejects_non_member(self) -> None:
+        caller = {"user_id": "u2", "role": "student"}
+        executed: list[tuple[str, dict[str, Any]]] = []
+
+        def fake_query_one(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
+            if "FROM chat_room_members" in sql:
+                return {"room_id": "D:u1:u2"}
+            if "MAX(message_id)" in sql:
+                return {"latest": 42}
+            return None
+
+        def fake_exec(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None) -> int:
+            executed.append((sql, params or {}))
+            return 1
+
+        with mock.patch.object(db, "transaction", _fake_tx), \
+             mock.patch.object(db, "query_one", side_effect=fake_query_one), \
+             mock.patch.object(db, "execute", side_effect=fake_exec):
+            status, payload = chat_routes.handle("POST", "/chat/rooms/D:u1:u2/hide", {}, {}, caller)  # type: ignore[misc]
+
+        self.assertEqual(status, 200)
+        self.assertEqual(payload, {"ok": True})
+        self.assertEqual(len(executed), 1)
+        sql, params = executed[0]
+        self.assertIn("hidden_before_message_id = GREATEST(hidden_before_message_id, :latest)", sql)
+        self.assertIn("last_read_message_id = GREATEST(last_read_message_id, :latest)", sql)
+        self.assertEqual(params, {"latest": 42, "rid": "D:u1:u2", "uid": "u2"})
+
+        # Non-member is rejected with 403 CHAT_ROOM_ACCESS
+        with mock.patch.object(db, "transaction", _fake_tx), \
+             mock.patch.object(db, "query_one", return_value=None), \
+             mock.patch.object(db, "execute") as mock_exec:
+            with self.assertRaises(ApiError) as ctx:
+                chat_routes.handle("POST", "/chat/rooms/D:u1:u2/hide", {}, {}, {"user_id": "outsider", "role": "student"})
+        self.assertEqual(ctx.exception.status_code, 403)
+        self.assertEqual(ctx.exception.code, "CHAT_ROOM_ACCESS")
+        mock_exec.assert_not_called()
+
+        # End-to-end dispatch via lambda_handler with URL-encoded direct roomId
+        token = auth_jwt.encode_jwt("u2", "student")
+
+        def fake_handler_query_one(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
+            if "FROM users" in sql:
+                return {"user_id": "u2", "role": "student"}
+            if "FROM chat_room_members" in sql:
+                assert params is not None
+                self.assertEqual(params["rid"], "D:u1:u2")
+                return {"room_id": "D:u1:u2"}
+            if "MAX(message_id)" in sql:
+                return {"latest": 42}
+            return None
+
+        with mock.patch.object(db, "transaction", _fake_tx), \
+             mock.patch.object(db, "query_one", side_effect=fake_handler_query_one), \
+             mock.patch.object(db, "execute", return_value=1):
+            res = handler.lambda_handler(
+                _make_event("POST", "/chat/rooms/D%3Au1%3Au2/hide", token=token),
+                None,
+            )
+        self.assertEqual(res["statusCode"], 200)
+        self.assertEqual(json.loads(res["body"]), {"ok": True})
+
+    def test_chat_rooms_list_excludes_hidden_rooms_until_new_message(self) -> None:
+        caller = {"user_id": "u2", "role": "student"}
+
+        def fake_query(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
+            if "FROM chat_room_members m" in sql:
+                return [
+                    {
+                        "room_id": "D:u1:u2",
+                        "kind": "direct",
+                        "name": "",
+                        "hidden_before": 10,
+                        "icon_at": None,
+                        "last_id": 10,
+                        "unread": 0,
+                    },
+                    {
+                        "room_id": "grp:1",
+                        "kind": "group",
+                        "name": "連絡",
+                        "hidden_before": 10,
+                        "icon_at": None,
+                        "last_id": 11,
+                        "unread": 1,
+                    },
+                ]
+            if "FROM chat_messages WHERE message_id IN" in sql:
+                return [
+                    {
+                        "message_id": 11,
+                        "room_id": "grp:1",
+                        "sender_id": "u1",
+                        "body": "新着メッセージ",
+                        "sent_at": "2026-12-10T01:00:00Z",
+                        "has_image": False,
+                        "file_name": None,
+                        "file_size": 0,
+                        "edited_at": None,
+                        "deleted_at": None,
+                    }
+                ]
+            if "SELECT room_id, user_id FROM chat_room_members" in sql:
+                return [
+                    {"room_id": "grp:1", "user_id": "u1"},
+                    {"room_id": "grp:1", "user_id": "u2"},
+                    {"room_id": "grp:1", "user_id": "u3"},
+                ]
+            return []
+
+        with mock.patch.object(db, "query", side_effect=fake_query):
+            status, payload = chat_routes.handle("GET", "/chat/rooms", {}, {}, caller)  # type: ignore[misc]
+
+        self.assertEqual(status, 200)
+        self.assertEqual([r["roomId"] for r in payload["rooms"]], ["grp:1"])
+        self.assertEqual(payload["rooms"][0]["unreadCount"], 1)
+
+    def test_chat_add_members_resets_hidden_before_message_id(self) -> None:
+        caller = {"user_id": "u1", "role": "student"}
+        executed: list[tuple[str, dict[str, Any]]] = []
+
+        def fake_query_one(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
+            if "FROM chat_room_members" in sql:
+                return {"room_id": "grp:1"}
+            if "FROM chat_rooms" in sql:
+                return {"room_id": "grp:1", "kind": "group", "created_by": "u1"}
+            if "FROM users" in sql:
+                return {"user_id": (params or {}).get("id")}
+            if "MAX(message_id)" in sql:
+                return {"latest": 15}
+            return None
+
+        def fake_exec(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None) -> int:
+            executed.append((sql, params or {}))
+            return 1
+
+        with mock.patch.object(db, "transaction", _fake_tx), \
+             mock.patch.object(db, "query_one", side_effect=fake_query_one), \
+             mock.patch.object(db, "query", return_value=[{"user_id": "u1"}, {"user_id": "u2"}]), \
+             mock.patch.object(db, "execute", side_effect=fake_exec):
+            status, payload = chat_routes.handle(
+                "POST",
+                "/chat/rooms/grp:1/members",
+                {"memberIds": ["u3"]},
+                {},
+                caller,
+            )  # type: ignore[misc]
+
+        self.assertEqual(status, 200)
+        self.assertEqual(payload, {"ok": True})
+        self.assertEqual(len(executed), 1)
+        self.assertIn("hidden_before_message_id = 0", executed[0][0])
+
     def test_notification_batch_handles_unknown_kind_without_fk_crash(self) -> None:
         caller = {"user_id": "u1", "role": "teacher"}
         captured: list[list[dict[str, Any]]] = []
