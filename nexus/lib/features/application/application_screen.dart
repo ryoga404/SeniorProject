@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../auth/auth_session.dart';
-import '../auth/user.dart';
 import '../shell/mono_list_widgets.dart';
 import 'application.dart';
 import 'application_detail_dialog.dart';
@@ -77,6 +76,7 @@ class _ApplicationScreenState extends State<ApplicationScreen> {
 
   /// 学生以外（申請を見て審査できる側）。実際に承認できる種類は [_canReview] で絞る
   bool get _isReviewer => widget.session.currentUser?.role.isStaff ?? false;
+  bool get _isAdmin => widget.session.currentUser?.role.isAdmin ?? false;
 
   /// ログイン中の人が、この申請をいま承認・却下できるか。
   /// 多段承認では「次の次数」を担当するロールの人だけで、すでに承認した人は除く
@@ -328,6 +328,7 @@ class _ApplicationScreenState extends State<ApplicationScreen> {
                             repository: widget.repository,
                             creatorUserId: widget.session.currentUser!.id,
                             canManage: _isReviewer,
+                            canManageBlockedSlots: _isAdmin,
                           )
                         : _buildDashboard(),
                   ),
@@ -905,6 +906,9 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
   late final TextEditingController _reason;
   late final Map<String, TextEditingController> _fields;
   List<ApplicationClassroom> _classrooms = const [];
+  ClassroomUsage _classroomUsage = const ClassroomUsage();
+  bool _classroomUsageLoading = true;
+  String? _classroomUsageError;
   String? _classroomId;
   bool _saving = false;
 
@@ -963,9 +967,23 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
   }
 
   Future<void> _loadClassrooms() async {
-    final classrooms = await widget.repository.classrooms();
-    if (!mounted) return;
-    setState(() => _classrooms = classrooms);
+    try {
+      final classrooms = await widget.repository.classrooms();
+      final usage = await widget.repository.classroomUsage();
+      if (!mounted) return;
+      setState(() {
+        _classrooms = classrooms;
+        _classroomUsage = usage;
+        _classroomUsageLoading = false;
+        _classroomUsageError = null;
+      });
+    } on ApplicationPermissionException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _classroomUsageLoading = false;
+        _classroomUsageError = error.message;
+      });
+    }
   }
 
   @override
@@ -1050,6 +1068,24 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
               endMinute == null ||
               endMinute <= startMinute) {
             throw const FormatException('開始・終了時刻を正しく入力してください');
+          }
+          if (_classroomUsageLoading) {
+            throw const FormatException('教室の使用状況を読み込んでいます');
+          }
+          if (_classroomUsageError != null) {
+            throw FormatException(_classroomUsageError!);
+          }
+          final requested = ClassroomTimeSlot(
+            classroomId: classroomId,
+            usageDate: payload['usageDate']!,
+            startMinute: startMinute,
+            endMinute: endMinute,
+          );
+          if (_classroomUsage.approvedSlots.any(requested.overlaps)) {
+            throw const FormatException('承認済みの利用時間です。別の時間帯を選択してください');
+          }
+          if (_classroomUsage.blockedSlots.any(requested.overlaps)) {
+            throw const FormatException('使用禁止の時間帯です。別の時間帯を選択してください');
           }
           payload['startMinute'] = '$startMinute';
           payload['endMinute'] = '$endMinute';
@@ -1175,8 +1211,9 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
       lastDate: DateTime(2100),
       initialDate: DateTime.tryParse(controller.text) ?? DateTime.now(),
     );
-    if (selected == null) return;
+    if (selected == null || !mounted) return;
     controller.text = _formatDate(selected);
+    setState(() {});
   }
 
   Future<void> _pickTime(TextEditingController controller) async {
@@ -1185,9 +1222,10 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
       initialTime:
           _parseTime(controller.text) ?? const TimeOfDay(hour: 9, minute: 0),
     );
-    if (selected == null) return;
+    if (selected == null || !mounted) return;
     controller.text =
         '${selected.hour.toString().padLeft(2, '0')}:${selected.minute.toString().padLeft(2, '0')}';
+    setState(() {});
   }
 
   int? _timeToMinutes(String value) {
@@ -1197,6 +1235,33 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
     final minute = int.tryParse(parts[1]);
     if (hour == null || minute == null || hour > 23 || minute > 59) return null;
     return hour * 60 + minute;
+  }
+
+  String? get _classroomSlotConflict {
+    final classroomId = _classroomId;
+    final date = _fields['implementationDate']!.text;
+    final start = _timeToMinutes(_fields['periodStart']!.text);
+    final end = _timeToMinutes(_fields['periodEnd']!.text);
+    if (classroomId == null ||
+        date.isEmpty ||
+        start == null ||
+        end == null ||
+        end <= start) {
+      return null;
+    }
+    final requested = ClassroomTimeSlot(
+      classroomId: classroomId,
+      usageDate: date,
+      startMinute: start,
+      endMinute: end,
+    );
+    if (_classroomUsage.approvedSlots.any(requested.overlaps)) {
+      return '承認済みの利用時間です。別の時間帯を選択してください';
+    }
+    if (_classroomUsage.blockedSlots.any(requested.overlaps)) {
+      return '使用禁止の時間帯です。別の時間帯を選択してください';
+    }
+    return null;
   }
 
   TimeOfDay? _parseTime(String value) {
@@ -1274,6 +1339,31 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
                 Expanded(child: _timeField(_fields['periodEnd']!, '終了時間')),
               ],
             ),
+            if (_classroomUsageLoading) ...[
+              const SizedBox(height: 8),
+              const Text(
+                '教室の使用状況を確認しています',
+                style: TextStyle(fontSize: 12, color: _grey),
+              ),
+            ] else if (_classroomUsageError != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                _classroomUsageError!,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: Theme.of(context).colorScheme.error,
+                ),
+              ),
+            ] else if (_classroomSlotConflict != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                _classroomSlotConflict!,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: Theme.of(context).colorScheme.error,
+                ),
+              ),
+            ],
             const SizedBox(height: 16),
             _field(_fields['purpose']!, '使用目的'),
           ],

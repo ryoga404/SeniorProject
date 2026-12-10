@@ -11,6 +11,7 @@ class ClassroomStatusScreen extends StatefulWidget {
     required this.repository,
     required this.creatorUserId,
     this.canManage = true,
+    this.canManageBlockedSlots = false,
   });
 
   final ApplicationRepository repository;
@@ -18,6 +19,7 @@ class ClassroomStatusScreen extends StatefulWidget {
 
   /// 教室の登録・無効化ができるか。学生は false（空き状況の閲覧のみ）
   final bool canManage;
+  final bool canManageBlockedSlots;
 
   @override
   State<ClassroomStatusScreen> createState() => _ClassroomStatusScreenState();
@@ -41,8 +43,10 @@ class _ClassroomStatusScreenState extends State<ClassroomStatusScreen> {
         _defaultFirstHour * _hourRowHeight - _timeLabelHeight / 2,
   );
   List<ApplicationClassroom> _classrooms = const [];
-  List<StudentApplication> _approved = const [];
+  ClassroomUsage _usage = const ClassroomUsage();
   bool _loading = true;
+  bool _savingBlockedSlots = false;
+  String? _loadError;
   int _weekPage = _weekRange;
   String? _selectedClassroomId;
 
@@ -63,20 +67,72 @@ class _ClassroomStatusScreenState extends State<ClassroomStatusScreen> {
   }
 
   Future<void> _load() async {
-    final classrooms = await widget.repository.classrooms();
-    final applications = await widget.repository.find();
-    if (!mounted) return;
-    setState(() {
-      _classrooms = classrooms;
-      _approved = [
-        for (final application in applications)
-          if (application.status == ApplicationStatus.approved &&
-              application.type == 'classroom')
-            application,
-      ];
-      _selectedClassroomId ??= classrooms.isEmpty ? null : classrooms.first.id;
-      _loading = false;
-    });
+    try {
+      final classrooms = await widget.repository.classrooms();
+      final usage = await widget.repository.classroomUsage();
+      if (!mounted) return;
+      setState(() {
+        _classrooms = classrooms;
+        _usage = usage;
+        _selectedClassroomId ??= classrooms.isEmpty ? null : classrooms.first.id;
+        _loadError = null;
+        _loading = false;
+      });
+    } on ApplicationPermissionException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _loadError = error.message;
+        _loading = false;
+      });
+    }
+  }
+
+  Future<void> _toggleBlockedHour(DateTime date, int hour) async {
+    final classroomId = _selectedClassroomId;
+    if (!widget.canManageBlockedSlots || classroomId == null) return;
+    final slot = ClassroomTimeSlot(
+      classroomId: classroomId,
+      usageDate: _dateKey(date),
+      startMinute: hour * 60,
+      endMinute: (hour + 1) * 60,
+    );
+    if (_usage.approvedSlots.any(slot.overlaps)) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('承認済みの利用時間には設定できません')));
+      return;
+    }
+
+    final existing = _usage.blockedSlots.any(
+      (blocked) =>
+          blocked.classroomId == slot.classroomId &&
+          blocked.usageDate == slot.usageDate &&
+          blocked.startMinute == slot.startMinute &&
+          blocked.endMinute == slot.endMinute,
+    );
+    final nextSlots = existing
+        ? _usage.blockedSlots.where((blocked) {
+            return blocked.classroomId != slot.classroomId ||
+                blocked.usageDate != slot.usageDate ||
+                blocked.startMinute != slot.startMinute ||
+                blocked.endMinute != slot.endMinute;
+          }).toList()
+        : [..._usage.blockedSlots, slot];
+
+    setState(() => _savingBlockedSlots = true);
+    try {
+      await widget.repository.saveClassroomBlockedSlots(
+        slots: nextSlots,
+        actorUserId: widget.creatorUserId,
+      );
+      await _load();
+    } on ApplicationPermissionException catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(error.message)));
+      }
+    } finally {
+      if (mounted) setState(() => _savingBlockedSlots = false);
+    }
   }
 
   Future<void> _reloadAndShowCurrentTime() async {
@@ -170,6 +226,9 @@ class _ClassroomStatusScreenState extends State<ClassroomStatusScreen> {
     if (_loading) {
       return const Center(child: CircularProgressIndicator(color: kAppInk));
     }
+    if (_loadError != null) {
+      return Center(child: Text(_loadError!));
+    }
     return Theme(
       data: monoDialogTheme(Theme.of(context)),
       child: Padding(
@@ -201,81 +260,111 @@ class _ClassroomStatusScreenState extends State<ClassroomStatusScreen> {
     // 狭い画面では、週の切り替えが下の段に折り返す
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      child: Wrap(
-        alignment: WrapAlignment.spaceBetween,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: 12,
-        runSpacing: 4,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            mainAxisSize: MainAxisSize.min,
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 12,
+            runSpacing: 4,
             children: [
-              const Icon(Icons.meeting_room_outlined, color: kAppInk),
-              const SizedBox(width: 8),
-              DropdownButtonHideUnderline(
-                child: DropdownButton<String>(
-                  value: _selectedClassroomId,
-                  hint: const Text('教室'),
-                  borderRadius: BorderRadius.circular(10),
-                  items: [
-                    for (final classroom in _classrooms)
-                      DropdownMenuItem(
-                        value: classroom.id,
-                        child: Text(classroom.name),
-                      ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.meeting_room_outlined, color: kAppInk),
+                  const SizedBox(width: 8),
+                  DropdownButtonHideUnderline(
+                    child: DropdownButton<String>(
+                      value: _selectedClassroomId,
+                      hint: const Text('教室'),
+                      borderRadius: BorderRadius.circular(10),
+                      items: [
+                        for (final classroom in _classrooms)
+                          DropdownMenuItem(
+                            value: classroom.id,
+                            child: Text(classroom.name),
+                          ),
+                      ],
+                      onChanged: (value) =>
+                          setState(() => _selectedClassroomId = value),
+                    ),
+                  ),
+                  if (widget.canManage) ...[
+                    IconButton(
+                      tooltip: '教室を登録',
+                      onPressed: _addClassroom,
+                      icon: const Icon(Icons.add_business_outlined),
+                    ),
+                    IconButton(
+                      tooltip: '選択中の教室を無効にする',
+                      onPressed: _selectedClassroomId == null
+                          ? null
+                          : _disableSelected,
+                      icon: const Icon(Icons.domain_disabled_outlined),
+                    ),
                   ],
-                  onChanged: (value) =>
-                      setState(() => _selectedClassroomId = value),
-                ),
+                  IconButton(
+                    key: const ValueKey('classroom_status_reload'),
+                    tooltip: '再読み込み',
+                    onPressed: _reloadAndShowCurrentTime,
+                    icon: const Icon(Icons.refresh),
+                  ),
+                ],
               ),
-              if (widget.canManage) ...[
-                IconButton(
-                  tooltip: '教室を登録',
-                  onPressed: _addClassroom,
-                  icon: const Icon(Icons.add_business_outlined),
-                ),
-                IconButton(
-                  tooltip: '選択中の教室を無効にする',
-                  onPressed: _selectedClassroomId == null
-                      ? null
-                      : _disableSelected,
-                  icon: const Icon(Icons.domain_disabled_outlined),
-                ),
-              ],
-              IconButton(
-                key: const ValueKey('classroom_status_reload'),
-                tooltip: '再読み込み',
-                onPressed: _reloadAndShowCurrentTime,
-                icon: const Icon(Icons.refresh),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconButton(
+                    tooltip: '前の週',
+                    onPressed: () => _weekController.previousPage(
+                      duration: const Duration(milliseconds: 200),
+                      curve: Curves.easeOut,
+                    ),
+                    icon: const Icon(Icons.chevron_left),
+                  ),
+                  Text(
+                    _weekLabel(_weekStart),
+                    style: const TextStyle(
+                      fontWeight: FontWeight.bold,
+                      color: kAppInk,
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: '次の週',
+                    onPressed: () => _weekController.nextPage(
+                      duration: const Duration(milliseconds: 200),
+                      curve: Curves.easeOut,
+                    ),
+                    icon: const Icon(Icons.chevron_right),
+                  ),
+                ],
               ),
             ],
           ),
-          Row(
-            mainAxisSize: MainAxisSize.min,
+          const SizedBox(height: 4),
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 6,
+            runSpacing: 2,
             children: [
-              IconButton(
-                tooltip: '前の週',
-                onPressed: () => _weekController.previousPage(
-                  duration: const Duration(milliseconds: 200),
-                  curve: Curves.easeOut,
-                ),
-                icon: const Icon(Icons.chevron_left),
-              ),
-              Text(
-                _weekLabel(_weekStart),
-                style: const TextStyle(
-                  fontWeight: FontWeight.bold,
-                  color: kAppInk,
+              Container(
+                width: 14,
+                height: 14,
+                decoration: BoxDecoration(
+                  color: kAppSoft,
+                  border: Border.all(color: kAppLine),
                 ),
               ),
-              IconButton(
-                tooltip: '次の週',
-                onPressed: () => _weekController.nextPage(
-                  duration: const Duration(milliseconds: 200),
-                  curve: Curves.easeOut,
-                ),
-                icon: const Icon(Icons.chevron_right),
+              const Text(
+                '承認済み・使用禁止（利用者名は非表示）',
+                style: TextStyle(fontSize: 12, color: kAppGrey),
               ),
+              if (widget.canManageBlockedSlots)
+                const Text(
+                  '空きマスをタップして禁止枠を設定・解除',
+                  style: TextStyle(fontSize: 12, color: kAppGrey),
+                ),
             ],
           ),
         ],
@@ -304,8 +393,10 @@ class _ClassroomStatusScreenState extends State<ClassroomStatusScreen> {
                       child: Stack(
                         children: [
                           _buildHourRows(),
+                          ..._buildGridActions(),
                           ..._buildTimeLabels(),
                           ..._buildReservationCells(),
+                          ..._buildBlockedCells(),
                         ],
                       ),
                     ),
@@ -398,6 +489,53 @@ class _ClassroomStatusScreenState extends State<ClassroomStatusScreen> {
       ),
   ];
 
+  List<Widget> _buildGridActions() {
+    final classroomId = _selectedClassroomId;
+    if (!widget.canManageBlockedSlots ||
+        classroomId == null ||
+        _savingBlockedSlots) {
+      return const [];
+    }
+
+    return [
+      for (var day = 0; day < 7; day++)
+        for (var hour = 0; hour < _lastHour; hour++)
+          if (!_usage.approvedSlots.any(
+                ClassroomTimeSlot(
+                  classroomId: classroomId,
+                  usageDate: _dateKey(_weekStart.add(Duration(days: day))),
+                  startMinute: hour * 60,
+                  endMinute: (hour + 1) * 60,
+                ).overlaps,
+              ) &&
+              !_usage.blockedSlots.any(
+                ClassroomTimeSlot(
+                  classroomId: classroomId,
+                  usageDate: _dateKey(_weekStart.add(Duration(days: day))),
+                  startMinute: hour * 60,
+                  endMinute: (hour + 1) * 60,
+                ).overlaps,
+              ))
+            Positioned(
+              left: _timeColumnWidth + day * _dayColumnWidth,
+              top: hour * _hourRowHeight,
+              width: _dayColumnWidth,
+              height: _hourRowHeight,
+              child: GestureDetector(
+                key: ValueKey(
+                  'classroom_block_candidate_${_dateKey(_weekStart.add(Duration(days: day)))}_$hour',
+                ),
+                behavior: HitTestBehavior.opaque,
+                onTap: () => _toggleBlockedHour(
+                  _weekStart.add(Duration(days: day)),
+                  hour,
+                ),
+                child: const SizedBox.expand(),
+              ),
+            ),
+    ];
+  }
+
   List<Widget> _buildReservationCells() {
     final classroomId = _selectedClassroomId;
     if (classroomId == null) return const [];
@@ -406,15 +544,12 @@ class _ClassroomStatusScreenState extends State<ClassroomStatusScreen> {
     for (var day = 0; day < 7; day++) {
       final date = _weekStart.add(Duration(days: day));
       final dateKey = _dateKey(date);
-      for (final application in _approved) {
-        final payload = application.payload;
-        if (payload['classroomId'] != classroomId ||
-            payload['usageDate'] != dateKey) {
+      for (final slot in _usage.approvedSlots) {
+        if (slot.classroomId != classroomId || slot.usageDate != dateKey) {
           continue;
         }
-        final start = _startMinute(payload);
-        final end = _endMinute(payload);
-        if (start == null || end == null || end <= start) continue;
+        final start = slot.startMinute;
+        final end = slot.endMinute;
 
         final firstHour = start ~/ 60;
         final lastHour = (end + 59) ~/ 60;
@@ -428,21 +563,15 @@ class _ClassroomStatusScreenState extends State<ClassroomStatusScreen> {
             top: clippedStart * _hourRowHeight,
             width: _dayColumnWidth,
             height: (clippedEnd - clippedStart) * _hourRowHeight,
-            child: Container(
-              key: ValueKey('classroom_reservation_${application.id}'),
-              margin: const EdgeInsets.all(2),
-              padding: const EdgeInsets.all(6),
-              decoration: BoxDecoration(
-                color: kAppInk,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Center(
-                child: Text(
-                  payload['applicantName'] ?? '使用中',
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(fontSize: 12, color: Colors.white),
+            child: Semantics(
+              label: '使用中',
+              child: Container(
+                key: ValueKey('classroom_approved_${_slotKey(slot)}'),
+                margin: const EdgeInsets.all(2),
+                decoration: BoxDecoration(
+                  color: kAppSoft,
+                  border: Border.all(color: kAppLine),
+                  borderRadius: BorderRadius.circular(8),
                 ),
               ),
             ),
@@ -452,6 +581,56 @@ class _ClassroomStatusScreenState extends State<ClassroomStatusScreen> {
     }
     return cells;
   }
+
+  List<Widget> _buildBlockedCells() {
+    final classroomId = _selectedClassroomId;
+    if (classroomId == null) return const [];
+
+    final cells = <Widget>[];
+    for (var day = 0; day < 7; day++) {
+      final date = _weekStart.add(Duration(days: day));
+      final dateKey = _dateKey(date);
+      for (final slot in _usage.blockedSlots) {
+        if (slot.classroomId != classroomId || slot.usageDate != dateKey) {
+          continue;
+        }
+        final firstHour = slot.startMinute ~/ 60;
+        final lastHour = (slot.endMinute + 59) ~/ 60;
+        final clippedStart = firstHour < 0 ? 0 : firstHour;
+        final clippedEnd = lastHour > _lastHour ? _lastHour : lastHour;
+        if (clippedStart >= clippedEnd) continue;
+        cells.add(
+          Positioned(
+            left: _timeColumnWidth + day * _dayColumnWidth,
+            top: clippedStart * _hourRowHeight,
+            width: _dayColumnWidth,
+            height: (clippedEnd - clippedStart) * _hourRowHeight,
+            child: GestureDetector(
+              key: ValueKey('classroom_blocked_${_slotKey(slot)}'),
+              onTap: widget.canManageBlockedSlots && !_savingBlockedSlots
+                  ? () => _toggleBlockedHour(date, firstHour)
+                  : null,
+              child: Semantics(
+                label: '使用禁止',
+                child: Container(
+                  margin: const EdgeInsets.all(2),
+                  decoration: BoxDecoration(
+                    color: kAppSoft,
+                    border: Border.all(color: kAppLine),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      }
+    }
+    return cells;
+  }
+
+  String _slotKey(ClassroomTimeSlot slot) =>
+      '${slot.classroomId}_${slot.usageDate}_${slot.startMinute}_${slot.endMinute}';
 
   DateTime _monday(DateTime date) =>
       DateTime(date.year, date.month, date.day - (date.weekday - 1));
@@ -464,18 +643,4 @@ class _ClassroomStatusScreenState extends State<ClassroomStatusScreen> {
 
   String _dayLabel(DateTime date) =>
       '${date.month}/${date.day}\n${const ['月', '火', '水', '木', '金', '土', '日'][0 + date.weekday - 1]}';
-
-  int? _startMinute(Map<String, String> payload) {
-    final minute = int.tryParse(payload['startMinute'] ?? '');
-    if (minute != null) return minute;
-    final hour = int.tryParse(payload['startHour'] ?? '');
-    return hour == null ? null : hour * 60;
-  }
-
-  int? _endMinute(Map<String, String> payload) {
-    final minute = int.tryParse(payload['endMinute'] ?? '');
-    if (minute != null) return minute;
-    final hour = int.tryParse(payload['endHour'] ?? '');
-    return hour == null ? null : hour * 60;
-  }
 }

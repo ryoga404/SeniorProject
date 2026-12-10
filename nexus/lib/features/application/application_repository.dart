@@ -103,6 +103,15 @@ void validateRejectionReason(String reason) {
 abstract interface class ApplicationRepository {
   Future<List<ApplicationClassroom>> classrooms({bool enabledOnly = true});
 
+  /// 申請者情報を除いた、承認済み枠と管理者設定の使用禁止枠
+  Future<ClassroomUsage> classroomUsage();
+
+  /// 管理者が設定する使用禁止枠をまとめて保存する
+  Future<void> saveClassroomBlockedSlots({
+    required List<ClassroomTimeSlot> slots,
+    required String actorUserId,
+  });
+
   Future<ApplicationClassroom> addClassroom({
     required String name,
     required String createdBy,

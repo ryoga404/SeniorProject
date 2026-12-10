@@ -10,6 +10,7 @@ import 'application_repository.dart';
 class InMemoryApplicationRepository implements ApplicationRepository {
   final List<StudentApplication> _items = [];
   final List<ApplicationClassroom> _classrooms = [];
+  final List<ClassroomTimeSlot> _blockedClassroomSlots = [];
 
   /// 種別ごとの承認ルート（次数ごとのロールID）。無い種別は既定のルート（1段階）
   final Map<String, List<List<String>>> _routes = {};
@@ -61,6 +62,71 @@ class InMemoryApplicationRepository implements ApplicationRepository {
     for (final classroom in _classrooms)
       if (!enabledOnly || classroom.enabled) classroom,
   ];
+
+  @override
+  Future<ClassroomUsage> classroomUsage() async {
+    final approvedSlots = <ClassroomTimeSlot>[];
+    for (final item in _items) {
+      if (item.type != 'classroom' ||
+          item.status != ApplicationStatus.approved) {
+        continue;
+      }
+      final classroomId = item.payload['classroomId'];
+      final usageDate = item.payload['usageDate'];
+      final start = _startMinute(item.payload);
+      final end = _endMinute(item.payload);
+      if (classroomId == null ||
+          usageDate == null ||
+          start == null ||
+          end == null ||
+          end <= start) {
+        continue;
+      }
+      approvedSlots.add(
+        ClassroomTimeSlot(
+          classroomId: classroomId,
+          usageDate: usageDate,
+          startMinute: start,
+          endMinute: end,
+        ),
+      );
+    }
+    return ClassroomUsage(
+      approvedSlots: approvedSlots,
+      blockedSlots: List.unmodifiable(_blockedClassroomSlots),
+    );
+  }
+
+  @override
+  Future<void> saveClassroomBlockedSlots({
+    required List<ClassroomTimeSlot> slots,
+    required String actorUserId,
+  }) async {
+    final approved = (await classroomUsage()).approvedSlots;
+    for (var index = 0; index < slots.length; index++) {
+      final slot = slots[index];
+      validateApplicationPayload({
+        'classroomId': slot.classroomId,
+        'usageDate': slot.usageDate,
+        'startMinute': '${slot.startMinute}',
+        'endMinute': '${slot.endMinute}',
+      });
+      if (!_classrooms.any((classroom) => classroom.id == slot.classroomId)) {
+        throw const ApplicationPermissionException('教室が見つかりません');
+      }
+      if (approved.any(slot.overlaps)) {
+        throw const ApplicationPermissionException('承認済みの利用時間には使用禁止枠を設定できません');
+      }
+      for (var other = index + 1; other < slots.length; other++) {
+        if (slot.overlaps(slots[other])) {
+          throw const ApplicationPermissionException('使用禁止枠の時間帯が重複しています');
+        }
+      }
+    }
+    _blockedClassroomSlots
+      ..clear()
+      ..addAll(slots);
+  }
 
   @override
   Future<ApplicationClassroom> addClassroom({
@@ -215,6 +281,15 @@ class InMemoryApplicationRepository implements ApplicationRepository {
     )) {
       throw const ApplicationPermissionException('利用できる教室を選択してください');
     }
+    final requested = ClassroomTimeSlot(
+      classroomId: classroomId,
+      usageDate: date,
+      startMinute: start,
+      endMinute: end,
+    );
+    if (_blockedClassroomSlots.any(requested.overlaps)) {
+      throw const ApplicationPermissionException('指定した教室の時間帯は使用禁止に設定されています');
+    }
     for (final item in _items) {
       if (item.id == applicationId ||
           item.type != 'classroom' ||
@@ -227,8 +302,14 @@ class InMemoryApplicationRepository implements ApplicationRepository {
       final otherEnd = _endMinute(item.payload);
       if (otherStart != null &&
           otherEnd != null &&
-          start < otherEnd &&
-          end > otherStart) {
+          requested.overlaps(
+            ClassroomTimeSlot(
+              classroomId: classroomId,
+              usageDate: date,
+              startMinute: otherStart,
+              endMinute: otherEnd,
+            ),
+          )) {
         throw const ApplicationPermissionException('指定した教室の時間帯は予約済みです');
       }
     }

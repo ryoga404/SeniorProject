@@ -15,6 +15,7 @@ import 'package:nexus/api/api_notification_repository.dart';
 import 'package:nexus/api/api_records_repository.dart';
 import 'package:nexus/api/api_subject_repository.dart';
 import 'package:nexus/api/api_timetable_repository.dart';
+import 'package:nexus/features/application/application.dart';
 import 'package:nexus/features/auth/auth_repository.dart';
 import 'package:nexus/features/auth/user.dart';
 import 'package:nexus/features/chat/chat.dart';
@@ -814,6 +815,60 @@ void main() {
   });
 
   group('ApiNotificationRepository, ApiApplicationRepository & ApiAcademicRecordsRepository', () {
+    test('loads anonymized classroom slots and saves admin block settings', () async {
+      Map<String, dynamic>? savedBody;
+      final mock = MockClient((request) async {
+        if (request.method == 'GET' &&
+            request.url.path == '/applications/classroom-slots') {
+          return _jsonResponse({
+            'approvedSlots': [
+              {
+                'classroomId': 'room-1',
+                'usageDate': '2026-10-10',
+                'startMinute': 600,
+                'endMinute': 660,
+              },
+            ],
+            'blockedSlots': [],
+          });
+        }
+        if (request.method == 'PUT' &&
+            request.url.path == '/applications/classroom-slots') {
+          savedBody = jsonDecode(request.body) as Map<String, dynamic>;
+          return _jsonResponse({'ok': true});
+        }
+        return _jsonResponse({}, 404);
+      });
+      final repository = ApiApplicationRepository(
+        ApiClient(baseUrl: 'https://api.example.test', httpClient: mock),
+      );
+
+      final usage = await repository.classroomUsage();
+      expect(usage.approvedSlots.single.classroomId, 'room-1');
+      expect(usage.approvedSlots.single.startMinute, 600);
+      expect(usage.blockedSlots, isEmpty);
+
+      await repository.saveClassroomBlockedSlots(
+        slots: const [
+          ClassroomTimeSlot(
+            classroomId: 'room-1',
+            usageDate: '2026-10-10',
+            startMinute: 720,
+            endMinute: 780,
+          ),
+        ],
+        actorUserId: 'admin',
+      );
+      expect(savedBody?['blockedSlots'], [
+        {
+          'classroomId': 'room-1',
+          'usageDate': '2026-10-10',
+          'startMinute': 720,
+          'endMinute': 780,
+        },
+      ]);
+    });
+
     test(
       'deletes read notifications through the authenticated endpoint',
       () async {

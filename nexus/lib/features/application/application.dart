@@ -189,3 +189,35 @@ class ApplicationClassroom {
   final String name;
   final bool enabled;
 }
+
+/// 教室の承認済み利用または管理者が設定した使用禁止枠。
+/// APIでは申請者の情報を含めず、この日時情報だけを共有する。
+class ClassroomTimeSlot {
+  const ClassroomTimeSlot({
+    required this.classroomId,
+    required this.usageDate,
+    required this.startMinute,
+    required this.endMinute,
+  });
+
+  final String classroomId;
+  final String usageDate;
+  final int startMinute;
+  final int endMinute;
+
+  bool overlaps(ClassroomTimeSlot other) =>
+      classroomId == other.classroomId &&
+      usageDate == other.usageDate &&
+      startMinute < other.endMinute &&
+      endMinute > other.startMinute;
+}
+
+class ClassroomUsage {
+  const ClassroomUsage({
+    this.approvedSlots = const [],
+    this.blockedSlots = const [],
+  });
+
+  final List<ClassroomTimeSlot> approvedSlots;
+  final List<ClassroomTimeSlot> blockedSlots;
+}

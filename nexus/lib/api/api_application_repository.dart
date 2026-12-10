@@ -36,6 +36,62 @@ class ApiApplicationRepository implements ApplicationRepository {
   }
 
   @override
+  Future<ClassroomUsage> classroomUsage() async {
+    try {
+      final data = await _client.getJson('/applications/classroom-slots');
+      return ClassroomUsage(
+        approvedSlots: [
+          for (final item
+              in (data['approvedSlots'] as List<dynamic>? ?? const [])
+                  .cast<Map<String, dynamic>>())
+            _parseClassroomSlot(item),
+        ],
+        blockedSlots: [
+          for (final item
+              in (data['blockedSlots'] as List<dynamic>? ?? const [])
+                  .cast<Map<String, dynamic>>())
+            _parseClassroomSlot(item),
+        ],
+      );
+    } on ApiException catch (e) {
+      _rethrowApplication(e);
+    }
+  }
+
+  @override
+  Future<void> saveClassroomBlockedSlots({
+    required List<ClassroomTimeSlot> slots,
+    required String actorUserId,
+  }) async {
+    try {
+      await _client.putJson(
+        '/applications/classroom-slots',
+        body: {
+          'blockedSlots': [
+            for (final slot in slots)
+              {
+                'classroomId': slot.classroomId,
+                'usageDate': slot.usageDate,
+                'startMinute': slot.startMinute,
+                'endMinute': slot.endMinute,
+              },
+          ],
+        },
+      );
+    } on ApiException catch (e) {
+      _rethrowApplication(e);
+    }
+  }
+
+  ClassroomTimeSlot _parseClassroomSlot(Map<String, dynamic> item) =>
+      ClassroomTimeSlot(
+        classroomId: item['classroomId'] as String,
+        usageDate: item['usageDate'] as String,
+        startMinute: (item['startMinute'] as num).toInt(),
+        endMinute: (item['endMinute'] as num).toInt(),
+      );
+
+  @override
   Future<ApplicationClassroom> addClassroom({
     required String name,
     required String createdBy,
