@@ -255,18 +255,38 @@ void main() {
     );
     expect(find.byType(ListTile), findsNWidgets(3));
 
+    Future<void> openFilter() async {
+      await tester.tap(find.byKey(const ValueKey('class_filter_button')));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> apply() async {
+      await tester.tap(find.text('適用'));
+      await tester.pumpAndSettle();
+    }
+
+    await openFilter();
     await tester.tap(find.widgetWithText(ChoiceChip, '2026年度'));
-    await tester.pumpAndSettle();
+    await apply();
     expect(find.text('旧1年A組'), findsNothing);
     expect(find.byType(ListTile), findsNWidgets(2));
 
-    await tester.tap(find.widgetWithText(ChoiceChip, '情報処理科'));
+    await openFilter();
+    await tester.tap(find.byType(DropdownButtonFormField<String?>));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('情報処理科').last);
+    await tester.pumpAndSettle();
+    await apply();
     expect(find.text('情報処理2年'), findsOneWidget);
     expect(find.byType(ListTile), findsOneWidget);
 
+    await openFilter();
     await tester.tap(find.widgetWithText(ChoiceChip, '1年'));
-    await tester.pumpAndSettle();
+    await apply();
     expect(find.text('該当するクラスがありません'), findsOneWidget);
+
+    await tester.tap(find.text('解除'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ListTile), findsNWidgets(3));
   });
 }

@@ -12,9 +12,10 @@ import 'school_class.dart';
 
 /// テスト用のキー
 const Key kClassCreateButtonKey = ValueKey('class_create_button');
+const Key kClassFilterButtonKey = ValueKey('class_filter_button');
 Key classTileKey(String classId) => ValueKey('class_tile_$classId');
 
-/// クラスの一覧画面。年度・学科・学年で絞り込め、作成画面への入口を持つ。
+/// クラスの一覧画面。年度・学科・学年の抽出（ポップアップ）と、作成画面への入口を持つ。
 ///
 /// [roomBuilder] を渡すと、クラスをタップしてそのクラスのクラスルームを開ける。
 class ClassListScreen extends StatefulWidget {
@@ -33,7 +34,7 @@ class ClassListScreen extends StatefulWidget {
   final Future<List<SchoolClass>> Function(ClassQuery query)? searchOverride;
   final bool canCreate;
 
-  /// 上部の絞り込み（年度・学科・学年）を出すか。学生には出さない
+  /// 抽出（年度・学科・学年）のボタンを出すか。学生には出さない
   final bool showFilters;
   final String? createdBy;
   final UserRole? creatorRole;
@@ -109,7 +110,28 @@ class _ClassListScreenState extends State<ClassListScreen> {
     _reload();
   }
 
-  bool get _hasFilterRows => _years.isNotEmpty || _courses.isNotEmpty;
+  /// 抽出できる条件があるか（年度か学科が1つも無ければ、ボタンを出さない）
+  bool get _canFilter =>
+      widget.showFilters && (_years.isNotEmpty || _courses.isNotEmpty);
+
+  int get _filterCount =>
+      (_query.year != null ? 1 : 0) +
+      (_query.courseId != null ? 1 : 0) +
+      (_query.grade != null ? 1 : 0);
+
+  /// 抽出のポップアップを開き、適用された条件で一覧を絞り込む
+  Future<void> _openFilter() async {
+    final result = await showMonoDialog<ClassQuery>(
+      context: context,
+      builder: (context) => _ClassFilterDialog(
+        years: _years,
+        courses: _courses,
+        initial: _query,
+      ),
+    );
+    if (result == null || !mounted) return;
+    _updateQuery(result);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -125,10 +147,8 @@ class _ClassListScreenState extends State<ClassListScreen> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 _buildToolbar(),
-                if (widget.showFilters && _hasFilterRows) ...[
-                  const Divider(height: 1),
-                  _buildFilters(),
-                ],
+                if (widget.showFilters && _filterCount > 0)
+                  _buildActiveFilters(),
                 const Divider(height: 1),
                 Expanded(child: _buildList()),
               ],
@@ -142,136 +162,99 @@ class _ClassListScreenState extends State<ClassListScreen> {
   Widget _buildToolbar() {
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-      child: Row(
+      // 狭い画面では、ボタンを次の行に折り返す
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 8,
+        runSpacing: 8,
         children: [
-          const Text(
-            'クラス一覧',
-            style: TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w700,
-              color: kMonoInk,
-            ),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                'クラス一覧',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  color: kMonoInk,
+                ),
+              ),
+              const SizedBox(width: 10),
+              if (!_loading)
+                Text(
+                  '${_classes.length}件',
+                  style: const TextStyle(fontSize: 13, color: kMonoGrey),
+                ),
+            ],
           ),
-          const SizedBox(width: 10),
-          if (!_loading)
-            Text(
-              '${_classes.length}件',
-              style: const TextStyle(fontSize: 13, color: kMonoGrey),
-            ),
-          const Spacer(),
-          if (widget.canCreate)
-            FilledButton.icon(
-              key: kClassCreateButtonKey,
-              style: kMonoCompactFilled,
-              onPressed: _create,
-              icon: const Icon(Icons.add, size: 18),
-              label: const Text('クラスを作成'),
-            ),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              if (_canFilter)
+                OutlinedButton.icon(
+                  key: kClassFilterButtonKey,
+                  style: kMonoCompactOutlined,
+                  onPressed: _openFilter,
+                  icon: const Icon(Icons.tune, size: 18),
+                  label: Text(
+                    _filterCount > 0 ? '抽出（$_filterCount）' : '抽出',
+                  ),
+                ),
+              if (widget.canCreate)
+                FilledButton.icon(
+                  key: kClassCreateButtonKey,
+                  style: kMonoCompactFilled,
+                  onPressed: _create,
+                  icon: const Icon(Icons.add, size: 18),
+                  label: const Text('クラスを作成'),
+                ),
+            ],
+          ),
         ],
       ),
     );
   }
 
-  /// 絞り込みの選択肢。選んでいるものは黒地に白文字
-  Widget _choice({
-    required String label,
-    required bool selected,
-    required VoidCallback onTap,
-  }) {
-    return ChoiceChip(
-      label: Text(label),
-      selected: selected,
-      showCheckmark: false,
-      visualDensity: VisualDensity.compact,
-      onSelected: (_) => onTap(),
-      backgroundColor: Colors.white,
-      selectedColor: kMonoInk,
-      side: BorderSide(color: selected ? kMonoInk : kMonoLine),
-      labelStyle: TextStyle(
-        fontSize: 13,
-        color: selected ? Colors.white : kMonoInk,
-      ),
-    );
-  }
+  /// 抽出中の条件。×で1つずつ外せる
+  Widget _buildActiveFilters() {
+    Widget chip(String label, VoidCallback onDeleted) => InputChip(
+          label: Text(label),
+          onDeleted: onDeleted,
+          visualDensity: VisualDensity.compact,
+          backgroundColor: kMonoSoft,
+          side: const BorderSide(color: kMonoLine),
+          labelStyle: const TextStyle(fontSize: 12, color: kMonoInk),
+          deleteIconColor: kMonoGrey,
+        );
 
-  Widget _filterRow(String label, List<Widget> chips) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        SizedBox(
-          width: 44,
-          child: Padding(
-            padding: const EdgeInsets.only(top: 7),
-            child: Text(label, style: kMonoColumnStyle),
-          ),
-        ),
-        Expanded(child: Wrap(spacing: 8, runSpacing: 8, children: chips)),
-      ],
-    );
-  }
-
-  Widget _buildFilters() {
-    final maxGrade = _courses.fold<int>(0, (m, c) => math.max(m, c.years));
-
-    final rows = <Widget>[
-      if (_years.isNotEmpty)
-        _filterRow('年度', [
-          _choice(
-            label: '全年度',
-            selected: _query.year == null,
-            onTap: () => _updateQuery(_query.withYear(null)),
-          ),
-          for (final year in _years)
-            _choice(
-              label: '$year年度',
-              selected: _query.year == year,
-              onTap: () => _updateQuery(_query.withYear(year)),
+    final courseNames = {for (final c in _courses) c.id: c.name};
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 4,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          if (_query.year != null)
+            chip('年度: ${_query.year}年度',
+                () => _updateQuery(_query.withYear(null))),
+          if (_query.courseId != null)
+            chip('学科: ${courseNames[_query.courseId] ?? _query.courseId}',
+                () => _updateQuery(_query.withCourseId(null))),
+          if (_query.grade != null)
+            chip('学年: ${_query.grade}年',
+                () => _updateQuery(_query.withGrade(null))),
+          TextButton(
+            onPressed: () => _updateQuery(const ClassQuery()),
+            style: TextButton.styleFrom(
+              foregroundColor: kMonoGrey,
+              visualDensity: VisualDensity.compact,
             ),
-        ]),
-      if (_courses.isNotEmpty) ...[
-        _filterRow('学科', [
-          _choice(
-            label: '全学科',
-            selected: _query.courseId == null,
-            onTap: () => _updateQuery(_query.withCourseId(null)),
+            child: const Text('解除'),
           ),
-          for (final course in _courses)
-            _choice(
-              label: course.name,
-              selected: _query.courseId == course.id,
-              onTap: () => _updateQuery(_query.withCourseId(course.id)),
-            ),
-        ]),
-        _filterRow('学年', [
-          _choice(
-            label: '全学年',
-            selected: _query.grade == null,
-            onTap: () => _updateQuery(_query.withGrade(null)),
-          ),
-          for (var g = 1; g <= maxGrade; g++)
-            _choice(
-              label: '$g年',
-              selected: _query.grade == g,
-              onTap: () => _updateQuery(_query.withGrade(g)),
-            ),
-        ]),
-      ],
-    ];
-
-    // 小さな画面で条件が多くても、一覧を押しつぶさないよう高さに上限をつける
-    return ConstrainedBox(
-      constraints: const BoxConstraints(maxHeight: 220),
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            for (var i = 0; i < rows.length; i++) ...[
-              if (i > 0) const SizedBox(height: 10),
-              rows[i],
-            ],
-          ],
-        ),
+        ],
       ),
     );
   }
@@ -340,6 +323,172 @@ class _ClassListScreenState extends State<ClassListScreen> {
                   ),
         );
       },
+    );
+  }
+}
+
+/// 抽出のポップアップ。年度・学科・学年を選んで「適用」で一覧に反映する
+class _ClassFilterDialog extends StatefulWidget {
+  const _ClassFilterDialog({
+    required this.years,
+    required this.courses,
+    required this.initial,
+  });
+
+  final List<int> years;
+  final List<Course> courses;
+  final ClassQuery initial;
+
+  @override
+  State<_ClassFilterDialog> createState() => _ClassFilterDialogState();
+}
+
+class _ClassFilterDialogState extends State<_ClassFilterDialog> {
+  late int? _year = widget.initial.year;
+  late String? _courseId = widget.initial.courseId;
+  late int? _grade = widget.initial.grade;
+
+  Widget _choice({
+    required String label,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    return ChoiceChip(
+      label: Text(label),
+      selected: selected,
+      showCheckmark: false,
+      onSelected: (_) => onTap(),
+      backgroundColor: Colors.white,
+      selectedColor: kMonoInk,
+      side: BorderSide(color: selected ? kMonoInk : kMonoLine),
+      labelStyle: TextStyle(
+        fontSize: 13,
+        color: selected ? Colors.white : kMonoInk,
+      ),
+    );
+  }
+
+  Widget _section(String title, List<Widget> chips) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title,
+            style: const TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: kMonoGrey,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Wrap(spacing: 8, runSpacing: 8, children: chips),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final courses = widget.courses;
+    final maxGrade = courses.fold<int>(0, (m, c) => math.max(m, c.years));
+    return AlertDialog(
+      title: const Text('抽出'),
+      content: SizedBox(
+        width: 420,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (widget.years.isNotEmpty)
+                _section('年度', [
+                  _choice(
+                    label: 'すべて',
+                    selected: _year == null,
+                    onTap: () => setState(() => _year = null),
+                  ),
+                  for (final year in widget.years)
+                    _choice(
+                      label: '$year年度',
+                      selected: _year == year,
+                      onTap: () => setState(() => _year = year),
+                    ),
+                ]),
+              if (maxGrade > 0)
+                _section('学年', [
+                  _choice(
+                    label: 'すべて',
+                    selected: _grade == null,
+                    onTap: () => setState(() => _grade = null),
+                  ),
+                  for (var g = 1; g <= maxGrade; g++)
+                    _choice(
+                      label: '$g年',
+                      selected: _grade == g,
+                      onTap: () => setState(() => _grade = g),
+                    ),
+                ]),
+              if (courses.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 4),
+                  child: DropdownButtonFormField<String?>(
+                    // 「リセット」で表示も「すべて」に戻るよう、値ごとに作り直す
+                    key: ValueKey('class_filter_course_$_courseId'),
+                    initialValue: _courseId,
+                    isExpanded: true,
+                    dropdownColor: Colors.white,
+                    borderRadius: BorderRadius.circular(10),
+                    focusColor: Colors.transparent,
+                    icon: const Icon(Icons.expand_more, color: kMonoGrey),
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w400,
+                      color: kMonoInk,
+                    ),
+                    decoration: const InputDecoration(
+                      labelText: '学科',
+                      isDense: true,
+                    ),
+                    items: [
+                      const DropdownMenuItem<String?>(
+                        value: null,
+                        child: Text('すべて'),
+                      ),
+                      for (final course in courses)
+                        DropdownMenuItem<String?>(
+                          value: course.id,
+                          child: Text(course.name),
+                        ),
+                    ],
+                    onChanged: (value) => setState(() => _courseId = value),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => setState(() {
+            _year = null;
+            _courseId = null;
+            _grade = null;
+          }),
+          child: const Text('リセット'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('キャンセル'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(
+            ClassQuery(year: _year, courseId: _courseId, grade: _grade),
+          ),
+          child: const Text('適用'),
+        ),
+      ],
     );
   }
 }
