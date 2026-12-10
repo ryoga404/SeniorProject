@@ -613,9 +613,6 @@ class _UnreadChatCardState extends State<_UnreadChatCard> {
     return _DashboardCard(
       title: '未読チャット',
       icon: Icons.chat_bubble_outline,
-      countLabel: _unread == null || _unread!.isEmpty
-          ? null
-          : '${_unread!.length}件',
       children: [
         if (!_available)
           const _EmptyNote('ログインするとチャットの未読が表示されます')
