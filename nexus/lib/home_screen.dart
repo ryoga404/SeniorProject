@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'features/auth/auth_session.dart';
 import 'features/auth/image_picker_service.dart';
+import 'features/auth/mono_form_theme.dart';
 import 'features/auth/user.dart';
 import 'features/auth/user_avatar.dart';
 import 'features/auth/user_create_screen.dart';
@@ -69,9 +70,9 @@ const double _kWideBreakpoint = kSidebarWideBreakpoint;
 /// アプリのホーム画面。
 ///
 /// 左のサイドバーから、有効な機能・設定・ユーザー関連の画面を開く。
-/// 本体には、お知らせ・重要系・今日の時間割・未読チャットのカードを並べる。
+/// 本体には、重要・お知らせ・今日の時間割・未読チャットのカードを並べる。
 /// このうち「今日の時間割」は時間割のデータから、「未読チャット」はチャットの会話一覧から、
-/// 「お知らせ」は各クラスの掲示板の未読の投稿から、「重要系」は掲示板でタグ（重要・締切）を付けた
+/// 「お知らせ」は各クラスの掲示板の未読の投稿から、「重要」は掲示板でタグ（重要・締切）を付けた
 /// 投稿から、それぞれ動的に作る。機能の有効／無効は設定画面で切り替える。
 class HomeScreen extends StatefulWidget {
   const HomeScreen({
@@ -221,7 +222,7 @@ class _HomeScreenState extends State<HomeScreen> {
   /// 今日の行事（今日の授業があるクラス、学生なら所属クラスのもの）
   final ValueNotifier<List<TimetableEvent>> _todayEvents = ValueNotifier(const []);
 
-  /// ホームに戻ってきたときに増やす。お知らせ（未読の投稿）・重要系（タグ付きの投稿）のカードが、
+  /// ホームに戻ってきたときに増やす。重要（タグ付きの投稿）・お知らせ（未読の投稿）のカードが、
   /// これを受けて読み直す（掲示板で読んだ・タグを付け外しした結果をホームに反映する）
   final ValueNotifier<int> _boardRefresh = ValueNotifier(0);
 
@@ -402,7 +403,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   /// クラスのクラスルーム（掲示板・ファイル・メンバー・時間割）。クラス一覧と、ホームの
-  /// お知らせ・重要系の投稿から開く
+  /// 重要・お知らせの投稿から開く
   Widget _classRoomScreen(SchoolClass schoolClass, String? courseName) {
     return ClassRoomScreen(
       schoolClass: schoolClass,
@@ -423,7 +424,7 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  /// ホームのお知らせ・重要系の投稿から、そのクラスのクラスルームを開く。
+  /// ホームの重要・お知らせの投稿から、そのクラスのクラスルームを開く。
   /// クラスが見つからないとき（削除されたなど）は何もしない
   Future<void> _openClassRoom(String classId) async {
     final SchoolClass? schoolClass;
@@ -957,13 +958,25 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  /// ホームの中身（お知らせ・今日の時間割などのカード）。
+  /// ホームの中身（重要・今日の時間割などのカード）。ほかの画面と同じモノトーンのテーマで出す。
   /// 機能の有効・無効と今日の授業の変更を自分で購読する。
-  Widget _buildHomeContent() {
+  /// [showTitle] なら上部バー「ホーム」を出す（狭い画面は外側の上部バーがあるので出さない）
+  Widget _buildHomeContent({required bool showTitle}) {
+    return Theme(
+      data: monoScreenTheme(Theme.of(context)),
+      child: Scaffold(
+        backgroundColor: kMonoBackground,
+        appBar: showTitle ? AppBar(title: const Text('ホーム')) : null,
+        body: _buildDashboard(),
+      ),
+    );
+  }
+
+  Widget _buildDashboard() {
     return ListenableBuilder(
       listenable: Listenable.merge([_settings, _today, _todayEvents]),
       builder: (context, _) => SingleChildScrollView(
-        padding: const EdgeInsets.all(24),
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
         child: HomeDashboard(
           todayEntries: _today.value,
           todayEvents: _todayEvents.value,
@@ -976,7 +989,7 @@ class _HomeScreenState extends State<HomeScreen> {
           onOpenChat: _canChat
               ? ({String? roomId}) => _openChat(roomId: roomId)
               : null,
-          // お知らせ（未読の投稿）・重要系（タグ付きの投稿）は、クラスの掲示板から作る。
+          // 重要（タグ付きの投稿）・お知らせ（未読の投稿）は、クラスの掲示板から作る。
           // 押すとそのクラスのクラスルームを開く
           classRoom: widget.classRoomRepository,
           onOpenClassRoom: _openClassRoom,
@@ -1026,14 +1039,10 @@ class _HomeScreenState extends State<HomeScreen> {
                     ? Navigator(
                         key: _contentKey,
                         observers: [_observer],
-                        onGenerateRoute: (_) => _plainRoute(
-                          Scaffold(
-                            backgroundColor: Colors.white,
-                            body: _buildHomeContent(),
-                          ),
-                        ),
+                        onGenerateRoute: (_) =>
+                            _plainRoute(_buildHomeContent(showTitle: true)),
                       )
-                    : _buildHomeContent(),
+                    : _buildHomeContent(showTitle: false),
               ),
             ],
           ),

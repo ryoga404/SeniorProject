@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../auth/mono_form_theme.dart';
 import '../auth/user.dart';
 import '../chat/chat.dart';
 import '../chat/chat_center.dart';
@@ -16,11 +17,13 @@ Key homeUnreadChatKey(String roomId) => ValueKey('home_unread_chat_$roomId');
 Key homeUnreadPostKey(int postId) => ValueKey('home_unread_post_$postId');
 Key homeTaggedPostKey(int postId) => ValueKey('home_tagged_post_$postId');
 
-/// ホーム画面の本体（お知らせ・重要系・今日の時間割・未読チャットのカード）。
+/// ホーム画面の本体（重要・お知らせ・今日の時間割・未読チャットのカード）。
+///
+/// 「重要」は見落とさないよう、いちばん上に幅いっぱいで出す。
 ///
 /// 今日の時間割は [todayEntries]（時間割のデータ）と [todayEvents]（今日の行事）から、
 /// 未読チャットは [chatCenter] と [user]（チャットの会話一覧）から動的に作る。
-/// お知らせ（左）は、各クラスの掲示板の未読の投稿を、重要系（右上）は、タグ（重要・締切）の付いた
+/// お知らせは、各クラスの掲示板の未読の投稿を、重要は、タグ（重要・締切）の付いた
 /// 投稿を、既読・未読にかかわらず [classRoom]（クラスルームの保存先）から動的に作る。
 class HomeDashboard extends StatelessWidget {
   const HomeDashboard({
@@ -38,13 +41,13 @@ class HomeDashboard extends StatelessWidget {
   });
 
   /// クラスルームの保存先。省略するか [user] がいない（未ログイン）ときは、
-  /// お知らせ・重要系の代わりに案内を出す
+  /// 重要・お知らせの代わりに案内を出す
   final ClassRoomRepository? classRoom;
 
-  /// お知らせ・重要系の投稿を押したとき（引数はそのクラスのID）。省略すると押せない
+  /// 重要・お知らせの投稿を押したとき（引数はそのクラスのID）。省略すると押せない
   final void Function(String classId)? onOpenClassRoom;
 
-  /// 通知されたら、お知らせ・重要系を読み直す（ホームに戻ってきたときなど）
+  /// 通知されたら、重要・お知らせを読み直す（ホームに戻ってきたときなど）
   final Listenable? refresh;
 
   /// チャット。省略するか [user] がいない（未ログイン）ときは、未読チャットの代わりに案内を出す
@@ -84,21 +87,20 @@ class HomeDashboard extends StatelessWidget {
           refresh: refresh,
           onOpenClassRoom: onOpenClassRoom,
         );
+        final important = _BoardDigestCard(
+          kind: _BoardDigestKind.tagged,
+          repository: classRoom,
+          user: user,
+          refresh: refresh,
+          onOpenClassRoom: onOpenClassRoom,
+        );
         final side = Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _BoardDigestCard(
-              kind: _BoardDigestKind.tagged,
-              repository: classRoom,
-              user: user,
-              refresh: refresh,
-              onOpenClassRoom: onOpenClassRoom,
-            ),
             if (showTimetable) ...[
-              const SizedBox(height: 16),
               _TodayTimetableCard(entries: todayEntries, events: todayEvents),
+              const SizedBox(height: 16),
             ],
-            const SizedBox(height: 16),
             _UnreadChatCard(
               chat: chatCenter,
               user: user,
@@ -108,53 +110,102 @@ class HomeDashboard extends StatelessWidget {
           ],
         );
 
-        if (twoColumns) {
-          return IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(child: notices),
-                const SizedBox(width: 24),
-                Expanded(child: side),
-              ],
-            ),
-          );
-        }
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [notices, const SizedBox(height: 16), side],
+          children: [
+            important,
+            const SizedBox(height: 16),
+            if (twoColumns)
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: notices),
+                  const SizedBox(width: 16),
+                  Expanded(child: side),
+                ],
+              )
+            else ...[
+              notices,
+              const SizedBox(height: 16),
+              side,
+            ],
+          ],
         );
       },
     );
   }
 }
 
-/// 角丸の枠で囲んだカード。上にタイトルを中央寄せで出す
+/// 一覧画面の `MonoPanel` と同じ見た目のカード。上に見出しを出し、中の行は区切り線で分ける。
+///
+/// [emphasized] のカードは、見出しを黒地に白文字にし、枠も黒くして目立たせる
 class _DashboardCard extends StatelessWidget {
-  const _DashboardCard({required this.title, required this.children});
+  const _DashboardCard({
+    required this.title,
+    required this.icon,
+    required this.children,
+    this.countLabel,
+    this.emphasized = false,
+  });
 
   final String title;
+  final IconData icon;
   final List<Widget> children;
+
+  /// 見出しの横に出す件数。null なら出さない
+  final String? countLabel;
+  final bool emphasized;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.fromLTRB(24, 20, 24, 20),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(28),
-        border: Border.all(color: Colors.black),
+    final foreground = emphasized ? Colors.white : kMonoInk;
+    return Material(
+      color: Colors.white,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(
+          color: emphasized ? kMonoInk : kMonoLine,
+          width: emphasized ? 1.5 : 1,
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            title,
-            textAlign: TextAlign.center,
-            style: const TextStyle(fontSize: 22),
+          Container(
+            color: emphasized ? kMonoInk : null,
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            child: Row(
+              children: [
+                Icon(icon, size: 18, color: foreground),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    title,
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                      color: foreground,
+                    ),
+                  ),
+                ),
+                if (countLabel != null) ...[
+                  const SizedBox(width: 10),
+                  Text(
+                    countLabel!,
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: emphasized ? Colors.white70 : kMonoGrey,
+                    ),
+                  ),
+                ],
+              ],
+            ),
           ),
-          const SizedBox(height: 12),
-          ...children,
+          for (var i = 0; i < children.length; i++) ...[
+            if (i > 0 || !emphasized) const Divider(height: 1, color: kMonoLine),
+            children[i],
+          ],
         ],
       ),
     );
@@ -166,7 +217,7 @@ enum _BoardDigestKind {
   /// お知らせ: 入れるクラスの、まだ読んでいない投稿
   unread,
 
-  /// 重要系: タグ（重要・締切）の付いた投稿（既読・未読を問わない）
+  /// 重要: タグ（重要・締切）の付いた投稿（既読・未読を問わない）
   tagged,
 }
 
@@ -174,7 +225,7 @@ enum _BoardDigestKind {
 ///
 /// 行を押すと、その投稿のあるクラスのクラスルームを開く。
 /// [refresh] が通知されたとき（ホームに戻ってきたとき）に読み直すので、掲示板で読んだ投稿は
-/// 「お知らせ」から消え、タグを付け外しした投稿は「重要系」に反映される。
+/// 「お知らせ」から消え、タグを付け外しした投稿は「重要」に反映される。
 class _BoardDigestCard extends StatefulWidget {
   const _BoardDigestCard({
     required this.kind,
@@ -278,7 +329,14 @@ class _BoardDigestCardState extends State<_BoardDigestCard> {
   Widget build(BuildContext context) {
     final items = _items;
     return _DashboardCard(
-      title: _isUnread ? 'お知らせ' : '重要系',
+      title: _isUnread ? 'お知らせ' : '重要',
+      icon: _isUnread ? Icons.campaign_outlined : Icons.priority_high,
+      emphasized: !_isUnread,
+      countLabel: items == null || items.isEmpty
+          ? null
+          : items.length > _shownCount
+              ? '$_shownCount件以上'
+              : '${items.length}件',
       children: [
         if (!_available)
           const _EmptyNote('ログインすると各クラスの掲示板の投稿が表示されます')
@@ -290,11 +348,11 @@ class _BoardDigestCardState extends State<_BoardDigestCard> {
           for (final item in items.take(_shownCount)) _buildRow(item),
           if (items.length > _shownCount)
             Padding(
-              padding: const EdgeInsets.only(top: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
               child: Text(
                 _isUnread ? 'ほかにも未読の投稿があります' : 'ほかにもタグ付きの投稿があります',
                 textAlign: TextAlign.right,
-                style: const TextStyle(fontSize: 12, color: Colors.black54),
+                style: const TextStyle(fontSize: 12, color: kMonoGrey),
               ),
             ),
         ],
@@ -310,31 +368,40 @@ class _BoardDigestCardState extends State<_BoardDigestCard> {
     return InkWell(
       key: _isUnread ? homeUnreadPostKey(post.id) : homeTaggedPostKey(post.id),
       onTap: onOpen == null ? null : () => onOpen(post.classId),
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 10),
-        decoration: const BoxDecoration(
-          border: Border(bottom: BorderSide(color: Colors.black26)),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        child: Row(
           children: [
-            Text(
-              '${created.month}/${created.day} ・ ${item.className}',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 12, color: Colors.black45),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (post.tags.isNotEmpty) ...[
+                    ClassPostTagChips(tags: post.tags),
+                    const SizedBox(height: 4),
+                  ],
+                  Text(
+                    title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: kMonoInk,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    '${created.month}/${created.day} ・ ${item.className}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 12, color: kMonoGrey),
+                  ),
+                ],
+              ),
             ),
-            if (post.tags.isNotEmpty) ...[
-              const SizedBox(height: 4),
-              ClassPostTagChips(tags: post.tags),
-            ],
-            const SizedBox(height: 2),
-            Text(
-              title,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 16),
-            ),
+            if (onOpen != null)
+              const Icon(Icons.chevron_right, color: kMonoGrey),
           ],
         ),
       ),
@@ -354,29 +421,28 @@ class _TodayTimetableCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final weekday = TimetableDay.values[DateTime.now().weekday - 1].label;
     final entries = this.entries;
-    final primary = Theme.of(context).colorScheme.primary;
-    final tertiary = Theme.of(context).colorScheme.tertiary;
 
     return _DashboardCard(
       title: '今日の時間割（$weekday）',
+      icon: Icons.calendar_today_outlined,
       children: [
         for (final event in events)
           Padding(
-            padding: const EdgeInsets.symmetric(vertical: 5),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
             child: Row(
               children: [
-                SizedBox(
+                const SizedBox(
                   width: 56,
                   child: Text(
                     '行事',
-                    style: TextStyle(fontSize: 15, color: tertiary),
+                    style: TextStyle(fontSize: 13, color: kMonoGrey),
                   ),
                 ),
                 Expanded(
                   child: Text(
                     event.title,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 15),
+                    style: const TextStyle(fontSize: 14, color: kMonoInk),
                   ),
                 ),
               ],
@@ -385,38 +451,35 @@ class _TodayTimetableCard extends StatelessWidget {
         if (entries == null)
           const SizedBox.shrink()
         else if (entries.isEmpty)
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 8),
-            child: Text(
-              '今日の授業はありません',
-              textAlign: TextAlign.center,
-              style: TextStyle(color: Colors.black54),
-            ),
-          )
+          const _EmptyNote('今日の授業はありません')
         else
           for (final entry in entries)
             Padding(
-              padding: const EdgeInsets.symmetric(vertical: 5),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
               child: Row(
                 children: [
                   SizedBox(
                     width: 56,
                     child: Text(
                       '${entry.period}限',
-                      style: TextStyle(fontSize: 15, color: primary),
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: kMonoInk,
+                      ),
                     ),
                   ),
                   Expanded(
                     child: Text(
                       entry.subjectName,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 15),
+                      style: const TextStyle(fontSize: 14, color: kMonoInk),
                     ),
                   ),
                   const SizedBox(width: 12),
                   Text(
                     entry.room,
-                    style: const TextStyle(fontSize: 15, color: Colors.black45),
+                    style: const TextStyle(fontSize: 12, color: kMonoGrey),
                   ),
                 ],
               ),
@@ -543,6 +606,10 @@ class _UnreadChatCardState extends State<_UnreadChatCard> {
   Widget build(BuildContext context) {
     return _DashboardCard(
       title: '未読チャット',
+      icon: Icons.chat_bubble_outline,
+      countLabel: _unread == null || _unread!.isEmpty
+          ? null
+          : '${_unread!.length}件',
       children: [
         if (!_available)
           const _EmptyNote('ログインするとチャットの未読が表示されます')
@@ -559,10 +626,14 @@ class _UnreadChatCardState extends State<_UnreadChatCard> {
               key: kHomeChatOpenKey,
               onTap: () => widget.onOpenChat!(roomId: null),
               child: const Padding(
-                padding: EdgeInsets.only(top: 12),
+                padding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                 child: Text(
                   'チャットを開く ＞',
-                  style: TextStyle(decoration: TextDecoration.underline),
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: kMonoInk,
+                  ),
                 ),
               ),
             ),
@@ -578,7 +649,7 @@ class _UnreadChatCardState extends State<_UnreadChatCard> {
       key: homeUnreadChatKey(room.roomId),
       onTap: onOpen == null ? null : () => onOpen(roomId: room.roomId),
       child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
         child: Row(
           children: [
             Expanded(
@@ -586,7 +657,7 @@ class _UnreadChatCardState extends State<_UnreadChatCard> {
                 '$name：${chatMessagePreview(room.lastMessage)}',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 15),
+                style: const TextStyle(fontSize: 14, color: kMonoInk),
               ),
             ),
             const SizedBox(width: 12),
@@ -595,13 +666,12 @@ class _UnreadChatCardState extends State<_UnreadChatCard> {
               padding: const EdgeInsets.symmetric(horizontal: 6),
               alignment: Alignment.center,
               decoration: BoxDecoration(
-                shape: BoxShape.rectangle,
+                color: kMonoInk,
                 borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: Colors.black),
               ),
               child: Text(
                 '${room.unreadCount}',
-                style: const TextStyle(fontSize: 12),
+                style: const TextStyle(fontSize: 12, color: Colors.white),
               ),
             ),
           ],
@@ -620,11 +690,11 @@ class _EmptyNote extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
       child: Text(
         text,
         textAlign: TextAlign.center,
-        style: const TextStyle(color: Colors.black54),
+        style: const TextStyle(fontSize: 13, color: kMonoGrey),
       ),
     );
   }

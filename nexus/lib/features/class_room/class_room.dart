@@ -80,7 +80,7 @@ class ClassReadSummary {
 
 /// 掲示板の投稿に付けられるタグ。1つの投稿に、どちらも付けなくても、両方付けてもよい。
 ///
-/// タグの付いた投稿は、既読・未読にかかわらずホーム画面の「重要系」に出る
+/// タグの付いた投稿は、既読・未読にかかわらずホーム画面の「重要」に出る
 enum ClassPostTag {
   important('important', '重要'),
   deadline('deadline', '締切');

@@ -281,7 +281,7 @@ abstract class ClassRoomRepository {
     int limit = 20,
   });
 
-  /// タグ（重要・締切）の付いた投稿を新しい順で返す（ホーム画面の「重要系」用）。
+  /// タグ（重要・締切）の付いた投稿を新しい順で返す（ホーム画面の「重要」用）。
   ///
   /// 読んだかどうか・自分の投稿かどうかにかかわらず、入れるクラスの投稿が対象。最大 [limit] 件
   Future<List<ClassPostDigest>> taggedPosts({

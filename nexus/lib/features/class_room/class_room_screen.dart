@@ -1151,7 +1151,7 @@ class _PostComposeDialogState extends State<_PostComposeDialog> {
                       (value ?? '').trim().isEmpty ? 'タイトルを入力してください' : null,
                 ),
                 const SizedBox(height: 8),
-                // タグ。付けた投稿は、既読・未読にかかわらずホーム画面の「重要系」に出る
+                // タグ。付けた投稿は、既読・未読にかかわらずホーム画面の「重要」に出る
                 Wrap(
                   spacing: 8,
                   crossAxisAlignment: WrapCrossAlignment.center,
