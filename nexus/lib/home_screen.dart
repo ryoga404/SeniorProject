@@ -682,14 +682,27 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  /// 通知一覧を開く。チャットの通知をタップすると、その会話を開く
+  /// 通知一覧を開く。通知をタップすると、その会話・クラスルーム・時間割を開く
   void _openNotifications() {
     final center = widget.notificationCenter;
     if (center == null) return;
+    final user = widget.session?.currentUser;
+    // 使えない機能（無効、またはそのロールに見せない機能）へは移動しない
+    bool canOpen(AppFeature feature) =>
+        _settings.enabledFeatures.contains(feature) &&
+        _featureVisibleTo(feature, user);
     _push(
       NotificationsScreen(
         center: center,
         onOpenChatRoom: _canChat ? (roomId) => _openChat(roomId: roomId) : null,
+        onOpenClassRoom:
+            canOpen(AppFeature.schoolClass) ? _openClassRoom : null,
+        onOpenTimetable: canOpen(AppFeature.timetable)
+            ? (classId) => _push(
+                  _timetableScreen(initialClassId: classId),
+                  current: AppFeature.timetable,
+                )
+            : null,
       ),
       notifications: true,
     );

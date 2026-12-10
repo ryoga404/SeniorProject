@@ -7,6 +7,10 @@ import 'system_notifier.dart';
 
 /// 通知の一覧。新しい順に並べ、未読には印を付ける。タップすると既読になる。
 ///
+/// 同じ会話・同じクラスのクラスルーム・同じクラスの時間割の通知は、1つにまとめて重ねて出す。
+/// 一番上のカードをタップすると展開し、展開中にもう一度タップすると移動先を開く。
+/// 展開中は、各カードの右側のボタンでまとめ直せる。
+///
 /// OSの通知（Android / Linux）が許可されていないときは、上に案内を出す。
 /// 許可されていなくても、通知はこの一覧で確認できる。
 class NotificationsScreen extends StatefulWidget {
@@ -15,6 +19,7 @@ class NotificationsScreen extends StatefulWidget {
     required this.center,
     this.onOpenChatRoom,
     this.onOpenClassRoom,
+    this.onOpenTimetable,
   });
 
   final NotificationCenter center;
@@ -27,12 +32,19 @@ class NotificationsScreen extends StatefulWidget {
   /// そのクラス（クラスID）のクラスルームを開く動作。省略すると内容をポップアップで表示する
   final void Function(String classId)? onOpenClassRoom;
 
+  /// 時間割の通知をタップしたときに、そのクラス（クラスID）の時間割を開く動作。
+  /// 省略すると内容をポップアップで表示する
+  final void Function(String classId)? onOpenTimetable;
+
   @override
   State<NotificationsScreen> createState() => _NotificationsScreenState();
 }
 
 class _NotificationsScreenState extends State<NotificationsScreen> {
   List<AppNotification>? _items;
+
+  /// 展開しているまとまり（[_groupKey]）
+  final Set<String> _expanded = {};
 
   @override
   void initState() {
@@ -70,6 +82,14 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         classId != null &&
         openClassRoom != null) {
       openClassRoom(classId);
+      return;
+    }
+    // 時間割の通知は、そのクラスの時間割を開く
+    final openTimetable = widget.onOpenTimetable;
+    if (notification.kind.isTimetable &&
+        classId != null &&
+        openTimetable != null) {
+      openTimetable(classId);
       return;
     }
     await showDialog<void>(
@@ -265,10 +285,14 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
               ),
             )
           else
-            for (var i = 0; i < items.length; i++) ...[
-              if (i > 0) const Divider(height: 1, color: kAppLine),
-              _buildTile(context, items[i]),
-            ],
+            Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: 8,
+                children: _buildGroups(items),
+              ),
+            ),
         ],
       ),
     );
@@ -327,14 +351,92 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     );
   }
 
-  Widget _buildTile(BuildContext context, AppNotification n) {
-    final unread = !n.isRead;
-    return InkWell(
-      key: ValueKey('notification_${n.id}'),
-      onTap: () => _open(n),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-        child: Row(
+  /// まとめる単位。チャットは会話ごと、クラスルームと時間割はそれぞれクラスごと
+  static String _groupKey(AppNotification n) {
+    if (n.kind == NotificationKind.chatMessage) return 'chat:${n.refId}';
+    if (n.kind.isClassRoom) return 'classroom:${n.classId}';
+    return 'timetable:${n.classId}';
+  }
+
+  /// [items]（新しい順）をまとまりごとのカードにする。まとまりは、中の最新の通知の順に並ぶ
+  List<Widget> _buildGroups(List<AppNotification> items) {
+    final groups = <String, List<AppNotification>>{};
+    for (final n in items) {
+      (groups[_groupKey(n)] ??= []).add(n);
+    }
+    final cards = <Widget>[];
+    for (final MapEntry(:key, value: group) in groups.entries) {
+      if (group.length == 1) {
+        cards.add(_buildCard(group.first, onTap: () => _open(group.first)));
+      } else if (_expanded.contains(key)) {
+        // 展開中は、ずらさずに通常のカードと同じ幅で並べる
+        for (final n in group) {
+          cards.add(
+            _buildCard(
+              n,
+              onTap: () => _open(n),
+              onCollapse: () => setState(() => _expanded.remove(key)),
+            ),
+          );
+        }
+      } else {
+        cards.add(_buildStack(key, group));
+      }
+    }
+    return cards;
+  }
+
+  /// まとめた状態。一番上（最新）のカードと、下に重なったカードの端を出す
+  Widget _buildStack(String key, List<AppNotification> group) {
+    return Column(
+      key: ValueKey('notification_group_$key'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _buildCard(
+          group.first,
+          onTap: () => setState(() => _expanded.add(key)),
+          count: group.length,
+          unread: group.any((n) => !n.isRead),
+        ),
+        _stackEdge(10),
+        if (group.length > 2) _stackEdge(20),
+      ],
+    );
+  }
+
+  Widget _stackEdge(double inset) {
+    return Container(
+      height: 6,
+      margin: EdgeInsets.symmetric(horizontal: inset),
+      decoration: BoxDecoration(
+        color: kAppSoft,
+        borderRadius: const BorderRadius.vertical(bottom: Radius.circular(12)),
+        border: Border.all(color: kAppLine),
+      ),
+    );
+  }
+
+  Widget _buildCard(
+    AppNotification n, {
+    required VoidCallback onTap,
+    VoidCallback? onCollapse,
+    int count = 1,
+    bool? unread,
+  }) {
+    final showUnread = unread ?? !n.isRead;
+    return Material(
+      color: Colors.white,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: const BorderSide(color: kAppLine),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        key: ValueKey('notification_${n.id}'),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+          child: Row(
           children: [
             Container(
               width: 42,
@@ -355,7 +457,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontWeight: unread ? FontWeight.bold : FontWeight.w500,
+                      fontWeight: showUnread ? FontWeight.bold : FontWeight.w500,
                       color: kAppInk,
                     ),
                   ),
@@ -368,13 +470,15 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                   ),
                   const SizedBox(height: 5),
                   Text(
-                    _formatTime(n.createdAt),
+                    count > 1
+                        ? '${_formatTime(n.createdAt)} ・ $count件'
+                        : _formatTime(n.createdAt),
                     style: const TextStyle(fontSize: 12, color: kAppGrey),
                   ),
                 ],
               ),
             ),
-            if (unread) ...[
+            if (showUnread) ...[
               const SizedBox(width: 8),
               Container(
                 width: 8,
@@ -385,7 +489,18 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                 ),
               ),
             ],
+            if (onCollapse != null) ...[
+              const SizedBox(width: 4),
+              IconButton(
+                key: ValueKey('notification_collapse_${n.id}'),
+                tooltip: 'まとめる',
+                visualDensity: VisualDensity.compact,
+                onPressed: onCollapse,
+                icon: const Icon(Icons.unfold_less, size: 20, color: kAppGrey),
+              ),
+            ],
           ],
+          ),
         ),
       ),
     );

@@ -59,9 +59,14 @@ TimetableEntry _entry({
   isExam: isExam,
 );
 
-NewNotification _newFor(String userId, {String title = 'お知らせ'}) =>
+NewNotification _newFor(
+  String userId, {
+  String title = 'お知らせ',
+  String? classId,
+}) =>
     NewNotification(
       userId: userId,
+      classId: classId,
       kind: NotificationKind.timetableUpdated,
       title: title,
       body: '本文',
@@ -490,8 +495,9 @@ void main() {
     });
 
     testWidgets('通知が新しい順に並び、タップすると既読になって内容を表示する', (tester) async {
-      await repository.addAll([_newFor(userId, title: '古い通知')]);
-      await repository.addAll([_newFor(userId, title: '新しい通知')]);
+      // クラスを分けて、まとめられないようにする
+      await repository.addAll([_newFor(userId, title: '古い通知', classId: 'A')]);
+      await repository.addAll([_newFor(userId, title: '新しい通知', classId: 'B')]);
       await open(tester);
 
       expect(find.text('新しい通知'), findsOneWidget);
@@ -509,6 +515,33 @@ void main() {
       expect(find.text('未読 1件'), findsOneWidget);
       // 内容を表示するポップアップ
       expect(find.text('閉じる'), findsOneWidget);
+    });
+
+    testWidgets('同じまとまりはタップで展開し、右側のボタンでまとめる', (tester) async {
+      await repository.addAll([_newFor(userId, title: '古い通知', classId: 'A')]);
+      await repository.addAll([_newFor(userId, title: '新しい通知', classId: 'A')]);
+      await open(tester);
+
+      expect(find.text('新しい通知'), findsOneWidget);
+      expect(find.text('古い通知'), findsNothing);
+
+      // 1回目のタップは展開だけ（既読にしない）
+      await tester.tap(find.text('新しい通知'));
+      await tester.pumpAndSettle();
+      expect(find.text('古い通知'), findsOneWidget);
+      expect(center.unreadCount, 2);
+
+      // 2回目のタップで開く
+      await tester.tap(find.text('新しい通知'));
+      await tester.pumpAndSettle();
+      expect(find.text('閉じる'), findsOneWidget);
+      expect(center.unreadCount, 1);
+      await tester.tap(find.text('閉じる'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('まとめる').first);
+      await tester.pumpAndSettle();
+      expect(find.text('古い通知'), findsNothing);
     });
 
     testWidgets('「すべて既読」で未読がなくなる', (tester) async {

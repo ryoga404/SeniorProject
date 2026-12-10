@@ -38,6 +38,9 @@ enum NotificationKind {
     _ => false,
   };
 
+  /// 時間割に関する通知か（タップしたときにそのクラスの時間割を開く）
+  bool get isTimetable => this == timetableAdded || this == timetableUpdated;
+
   /// DBの値から種類を求める。未知の値（新しい版で足された種類など）は更新扱いにする
   static NotificationKind fromDb(String value) => values.firstWhere(
         (k) => k.dbValue == value,
