@@ -86,6 +86,50 @@ void main() {
     expect([for (final r in rows) r.credits], [2, 2, null, 1]);
   });
 
+  test('成績表の評価は 5・4・3・2・1 や 5段階以外の設定にも対応する', () {
+    const fiveNumbers = GradeScale(
+      bands: [
+        GradeBand(label: '5', minScore: 90),
+        GradeBand(label: '4', minScore: 80),
+        GradeBand(label: '3', minScore: 70),
+        GradeBand(label: '2', minScore: 60),
+        GradeBand(label: '1', minScore: 0),
+      ],
+    );
+    final numericRows = buildGradeReportRows(
+      grades: [
+        _grade('PE', '前期', 95),
+        _grade('ENG', '後期', 85),
+        _grade('MATH', '後期', 50),
+        _grade('MATH', '前期', 75),
+      ],
+      subjectNames: {for (final s in subjects.values) s.id: s.name},
+      scale: fiveNumbers,
+      subjects: subjects,
+    );
+    expect([for (final r in numericRows) r.evaluation], ['3', '1', '4', '5']);
+
+    const passFail = GradeScale(
+      bands: [
+        GradeBand(label: '合格', minScore: 60),
+        GradeBand(label: '不合格', minScore: 0),
+      ],
+    );
+    final passFailRows = buildGradeReportRows(
+      grades: [
+        _grade('MATH', '前期', 60),
+        _grade('MATH', '後期', 59),
+      ],
+      subjectNames: {for (final s in subjects.values) s.id: s.name},
+      scale: passFail,
+      subjects: subjects,
+    );
+    expect(
+      [for (final r in passFailRows) r.evaluation],
+      ['合格', '不合格'],
+    );
+  });
+
   test('出欠は学年ごとに、欠課合計・遅早合計・換算欠席日数を数える', () {
     final result = buildGradeReportAttendance(
       records: [

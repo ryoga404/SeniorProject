@@ -285,10 +285,11 @@ class _LoginScreenState extends State<LoginScreen> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Icon(
-                      Icons.hub_outlined,
-                      size: 56,
-                      color: theme.colorScheme.primary,
+                    Image.asset(
+                      'assets/icon/icon_toka.png',
+                      height: 96,
+                      fit: BoxFit.contain,
+                      semanticLabel: 'NEXUS',
                     ),
                     const SizedBox(height: 8),
                     Text(

@@ -50,7 +50,7 @@ class GradeReportRow {
   final String term;
   final String subjectName;
 
-  /// 評価（秀・優・良・可・不可）
+  /// 評価（成績設定の換算表による表示。例: 秀・優・良・可・不可、5・4・3・2・1 など）
   final String evaluation;
 
   /// 科目の学年（1〜[kMaxGrade]、共通は [kCommonGrade]）
@@ -86,7 +86,7 @@ class GradeReportAttendance {
 int _gradeOrder(int grade) => grade == kCommonGrade ? 1 << 30 : grade;
 
 /// [grades] から成績表の行を作る。学年 → 学期の順（[kGradeTerms]）→ 科目名の順に並べ、
-/// 点数は成績設定の換算表 [scale] で評価（秀〜不可）にする。点数そのものは載せない。
+/// 点数は成績設定の換算表 [scale] で評価する。点数そのものは載せない。
 ///
 /// [subjectNames] は科目ID→科目名。見つからない科目はIDをそのまま出す。
 /// [subjects]（科目ID→科目）があれば、学年と単位数も科目から引く（見つからなければ共通・単位なし）

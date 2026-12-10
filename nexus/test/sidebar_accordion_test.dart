@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nexus/features/records/grade_scale.dart';
 import 'package:nexus/features/settings/academic_config.dart';
 import 'package:nexus/features/settings/attendance_settings.dart';
 import 'package:nexus/features/settings/feature_settings.dart';
@@ -132,7 +131,7 @@ void main() {
         MaterialApp(home: screen(section: SettingsSection.grade)),
       );
       expect(find.text('設定 ・ 成績設定'), findsOneWidget);
-      expect(find.byKey(gradeValueKey(GradeLevel.shu)), findsOneWidget);
+      expect(find.byKey(gradeValueKey(0)), findsOneWidget);
       expect(find.byKey(kAttendanceLateEarlyValueKey), findsNothing);
 
       await tester.pumpWidget(

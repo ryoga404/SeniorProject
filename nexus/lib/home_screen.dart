@@ -125,7 +125,7 @@ class HomeScreen extends StatefulWidget {
   /// 出席管理・出席・成績の集計と評価不可の判定に使う。省略するとメモリ上の既定値で始める
   final AttendanceSettings? attendanceSettings;
 
-  /// 成績設定（秀・優・良・可の基準点）。管理者の設定画面の「成績設定」タブで変え、
+  /// 成績設定（評価段階・評価名・基準点）。管理者の設定画面の「成績設定」タブで変え、
   /// 成績表（PDF）の評価に使う。省略するとメモリ上の既定値で始める
   final GradeSettings? gradeSettings;
 

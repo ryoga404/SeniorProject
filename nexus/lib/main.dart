@@ -138,7 +138,7 @@ Future<void> main() async {
   final featureSettingsFuture = FeatureSettings.load();
   // 出席設定（遅刻・早退→欠課、欠課→欠席の換算）も端末に保存されているものを復元する
   final attendanceSettingsFuture = AttendanceSettings.load();
-  // 成績設定（秀・優・良・可の基準点）も端末に保存されているものを復元する
+  // 成績設定（評価段階・評価名・基準点）も端末に保存されているものを復元する
   final gradeSettingsFuture = GradeSettings.load();
 
   const sessionStore = SharedPreferencesSessionStore();
@@ -450,7 +450,7 @@ class NexusApp extends StatelessWidget {
   /// 出席設定（換算ルール）。省略するとメモリ上の既定値で動く。管理者の設定画面で変えられる。
   final AttendanceSettings? attendanceSettings;
 
-  /// 成績設定（評価の基準点）。省略するとメモリ上の既定値（90/80/70/60）で動く。
+  /// 成績設定（評価段階・評価名・基準点）。省略するとメモリ上の既定値（秀・優・良・可・不可）で動く。
   final GradeSettings? gradeSettings;
 
   /// ログイン状態。渡すとログイン画面から始まる。省略するとログインなしでホームを開く。

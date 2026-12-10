@@ -41,7 +41,7 @@ class AcademicRecordsScreen extends StatefulWidget {
   /// 学科の一覧を返す。所属学科の名前を出すために使う。省略すると学科名は「-」
   final Future<List<Course>> Function()? loadCourses;
 
-  /// 成績設定の換算表（◯点以上が秀・優・良・可）。評価の表示と成績表に使う
+  /// 成績設定の換算表（段階・評価名・基準点）。評価の表示と成績表に使う
   final GradeScale gradeScale;
 
   /// 出席設定の換算ルール（遅刻・早退→欠課、欠課→欠席）。出席の集計と、評価不可の判定に使う

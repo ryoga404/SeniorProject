@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'package:flutter/services.dart';
+
 import '../records/attendance_rules.dart';
 import '../records/grade_scale.dart';
 import '../application/application_repository.dart';
@@ -20,10 +22,15 @@ const Key kAttendanceShortageDownKey = ValueKey('attendance_shortage_down');
 const Key kAttendanceShortageUpKey = ValueKey('attendance_shortage_up');
 const Key kAttendanceShortageValueKey = ValueKey('attendance_shortage_value');
 
-/// 成績設定の各行のキー（`grade_value_shu` / `grade_down_shu` / `grade_up_shu` など）
-Key gradeValueKey(GradeLevel level) => ValueKey('grade_value_${level.name}');
-Key gradeDownKey(GradeLevel level) => ValueKey('grade_down_${level.name}');
-Key gradeUpKey(GradeLevel level) => ValueKey('grade_up_${level.name}');
+/// 成績設定の各行・段階数のキー
+const Key kGradeCountDownKey = ValueKey('grade_count_down');
+const Key kGradeCountUpKey = ValueKey('grade_count_up');
+const Key kGradeCountValueKey = ValueKey('grade_count_value');
+Key gradeValueKey(int index) => ValueKey('grade_value_$index');
+Key gradeDownKey(int index) => ValueKey('grade_down_$index');
+Key gradeUpKey(int index) => ValueKey('grade_up_$index');
+Key gradeLabelFieldKey(int index) => ValueKey('grade_label_$index');
+Key gradeDeleteKey(int index) => ValueKey('grade_delete_$index');
 
 /// 設定の項目。サイドバーの「設定」アコーディオンの中に並べ、選んだ項目だけを表示する
 enum SettingsSection {
@@ -88,7 +95,7 @@ class SettingsScreen extends StatelessWidget {
   /// 出席設定。渡したとき（管理者のとき）だけ「出席設定」タブを出す
   final AttendanceSettings? attendanceSettings;
 
-  /// 成績設定（秀・優・良・可の点数）。渡したとき（管理者のとき）だけ「成績設定」タブを出す
+  /// 成績設定（段階数・評価名・基準点）。渡したとき（管理者のとき）だけ「成績設定」タブを出す
   final GradeSettings? gradeSettings;
 
   /// 学期・学年の設定。渡したとき（管理者のとき）だけ「学期・学年」タブを出す
@@ -319,77 +326,252 @@ class _AttendanceSettingsView extends StatelessWidget {
   }
 }
 
-/// 「成績設定」: ◯点以上が 秀・優・良・可。可に届かない点数は不可
-class _GradeSettingsView extends StatelessWidget {
+class _GradeBandDraft {
+  _GradeBandDraft({required String label, required this.minScore})
+      : controller = TextEditingController(text: label);
+
+  final TextEditingController controller;
+  int minScore;
+}
+
+/// 「成績設定」: 段階数・評価名（秀優良可不可 / 54321 など）・基準点を自由に設定する
+class _GradeSettingsView extends StatefulWidget {
   const _GradeSettingsView({required this.settings});
 
   final GradeSettings settings;
 
-  static const _levels = [
-    GradeLevel.shu,
-    GradeLevel.yu,
-    GradeLevel.ryo,
-    GradeLevel.ka,
-  ];
+  @override
+  State<_GradeSettingsView> createState() => _GradeSettingsViewState();
+}
+
+class _GradeSettingsViewState extends State<_GradeSettingsView> {
+  late List<_GradeBandDraft> _drafts;
+  bool _updating = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _drafts = [];
+    _loadFrom(widget.settings.scale);
+    widget.settings.addListener(_onSettingsChanged);
+  }
+
+  @override
+  void dispose() {
+    widget.settings.removeListener(_onSettingsChanged);
+    _disposeDrafts();
+    super.dispose();
+  }
+
+  void _disposeDrafts() {
+    for (final draft in _drafts) {
+      draft.controller.dispose();
+    }
+  }
+
+  void _loadFrom(GradeScale scale) {
+    _disposeDrafts();
+    _drafts = [
+      for (final band in scale.bands)
+        _GradeBandDraft(label: band.label, minScore: band.minScore),
+    ];
+  }
+
+  void _onSettingsChanged() {
+    if (!mounted || _updating) return;
+    if (_draftScale().normalized() == widget.settings.scale) return;
+    setState(() => _loadFrom(widget.settings.scale));
+  }
+
+  GradeScale _draftScale() => GradeScale(
+        bands: [
+          for (var i = 0; i < _drafts.length; i++)
+            GradeBand(
+              label: _drafts[i].controller.text,
+              minScore: i == _drafts.length - 1 ? 0 : _drafts[i].minScore,
+            ),
+        ],
+      );
+
+  void _commitIfValid() {
+    final candidate = _draftScale().normalized();
+    if (candidate.validate() != null) return;
+    _updating = true;
+    try {
+      widget.settings.setScale(candidate);
+    } finally {
+      _updating = false;
+    }
+  }
+
+  void _applyScale(GradeScale next) {
+    setState(() => _loadFrom(next));
+    _commitIfValid();
+  }
+
+  void _setLevelCount(int nextCount) {
+    _applyScale(_draftScale().withLevelCount(nextCount));
+  }
+
+  void _removeAt(int index) {
+    _applyScale(_draftScale().removeBandAt(index));
+  }
+
+  void _setThreshold(int index, int value) {
+    final updated = _draftScale().withThreshold(index, value);
+    setState(() {
+      _drafts[index].minScore = updated.bands[index].minScore;
+    });
+    _commitIfValid();
+  }
+
+  Future<void> _editThresholdDialog(int index, int min, int max) async {
+    final label = _drafts[index].controller.text.trim();
+    final title = label.isEmpty ? '基準点の入力' : '「$label」の基準点';
+    final result = await showDialog<int>(
+      context: context,
+      builder: (_) => _ThresholdEditDialog(
+        title: title,
+        initialValue: _drafts[index].minScore,
+        min: min,
+        max: max,
+      ),
+    );
+    if (!mounted || result == null) return;
+    _setThreshold(index, result);
+  }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final draft = _draftScale();
+    final problem = draft.validate();
+    final canDelete = _drafts.length > kMinGradeLevelCount;
+    final sectionStyle =
+        theme.textTheme.titleSmall?.copyWith(color: theme.colorScheme.primary);
+    final noteStyle = theme.textTheme.bodySmall
+        ?.copyWith(color: theme.colorScheme.onSurfaceVariant);
+
     return ListenableBuilder(
-      listenable: settings,
+      listenable: widget.settings,
       builder: (context, _) {
-        final scale = settings.scale;
+        final activeScale = widget.settings.scale;
+        final summaryParts = [
+          for (var i = 0; i < activeScale.bands.length - 1; i++)
+            '${activeScale.bands[i].label} ${activeScale.bands[i].minScore}点以上',
+          '${activeScale.bands.last.label} ${activeScale.lowestThreshold}点未満',
+        ];
+
         return ListView(
           padding: const EdgeInsets.symmetric(vertical: 8),
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-              child: Text(
-                '評価の基準点',
-                style: theme.textTheme.titleSmall
-                    ?.copyWith(color: theme.colorScheme.primary),
-              ),
+              child: Text('評価段階数', style: sectionStyle),
             ),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: Text(
-                '点数が◯点以上のとき、その評価になります。'
-                '上の評価ほど高い点数になるよう、前後の評価の点数の間で変えられます',
-                style: theme.textTheme.bodySmall
-                    ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                '段階数（$kMinGradeLevelCount〜$kMaxGradeLevelCount段階）や'
+                '評価名（秀・優・良・可・不可、5・4・3・2・1、合格・不合格など）を自由に変えられます',
+                style: noteStyle,
               ),
             ),
             const SizedBox(height: 8),
-            for (var i = 0; i < _levels.length; i++)
-              _GradeRow(
-                level: _levels[i],
-                value: scale.thresholdOf(_levels[i]),
-                // 上の評価の基準点より小さく、下の評価の基準点より大きい範囲で動かす
-                min: i == _levels.length - 1
-                    ? kMinGradeThreshold
-                    : scale.thresholdOf(_levels[i + 1]) + 1,
-                max: i == 0
-                    ? kMaxGradeThreshold
-                    : scale.thresholdOf(_levels[i - 1]) - 1,
-                onChanged: (v) => settings.setThreshold(_levels[i], v),
-              ),
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-              child: Text(
-                '${scale.ka}点未満は 不可',
-                style: theme.textTheme.bodyLarge,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+              child: Row(
+                children: [
+                  IconButton.outlined(
+                    key: kGradeCountDownKey,
+                    tooltip: '段階を減らす',
+                    icon: const Icon(Icons.remove),
+                    onPressed: _drafts.length > kMinGradeLevelCount
+                        ? () => _setLevelCount(_drafts.length - 1)
+                        : null,
+                  ),
+                  SizedBox(
+                    width: 48,
+                    child: Text(
+                      '${_drafts.length}',
+                      key: kGradeCountValueKey,
+                      textAlign: TextAlign.center,
+                      style: theme.textTheme.headlineSmall,
+                    ),
+                  ),
+                  IconButton.outlined(
+                    key: kGradeCountUpKey,
+                    tooltip: '段階を増やす',
+                    icon: const Icon(Icons.add),
+                    onPressed: _drafts.length < kMaxGradeLevelCount
+                        ? () => _setLevelCount(_drafts.length + 1)
+                        : null,
+                  ),
+                  const SizedBox(width: 12),
+                  Text('段階評価', style: theme.textTheme.bodyLarge),
+                ],
               ),
+            ),
+            const Divider(height: 28),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+              child: Text('評価の基準点と評価名', style: sectionStyle),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Text(
+                '点数が◯点以上のとき、その評価になります（数値をタップして直接入力もできます）。'
+                '上の評価ほど高い点数になるよう、前後の評価の点数の間で変えられます',
+                style: noteStyle,
+              ),
+            ),
+            const SizedBox(height: 8),
+            if (problem != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: Text(
+                  '$problem（修正するまで前回の有効な設定が使われます）',
+                  style: theme.textTheme.bodyMedium
+                      ?.copyWith(color: theme.colorScheme.error),
+                ),
+              ),
+            for (var i = 0; i < _drafts.length - 1; i++)
+              _GradeUpperRow(
+                index: i,
+                controller: _drafts[i].controller,
+                value: _drafts[i].minScore,
+                min: draft.minAllowedFor(i),
+                max: draft.maxAllowedFor(i),
+                onThresholdChanged: (v) => _setThreshold(i, v),
+                onThresholdTap: () => _editThresholdDialog(
+                  i,
+                  draft.minAllowedFor(i),
+                  draft.maxAllowedFor(i),
+                ),
+                onLabelChanged: (_) {
+                  setState(() {});
+                  _commitIfValid();
+                },
+                onDelete: canDelete ? () => _removeAt(i) : null,
+              ),
+            _GradeLowestRow(
+              index: _drafts.length - 1,
+              threshold: draft.lowestThreshold,
+              controller: _drafts.last.controller,
+              onLabelChanged: (_) {
+                setState(() {});
+                _commitIfValid();
+              },
+              onDelete:
+                  canDelete ? () => _removeAt(_drafts.length - 1) : null,
             ),
             const Divider(height: 32),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: Text(
-                '現在の設定: 秀 ${scale.shu}点以上 / 優 ${scale.yu}点以上 / '
-                '良 ${scale.ryo}点以上 / 可 ${scale.ka}点以上 / '
-                '不可 ${scale.ka}点未満。\n'
-                '個人の成績表（PDF）の「評価」にこの基準が使われます。',
-                style: theme.textTheme.bodySmall
-                    ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                '現在の設定: ${summaryParts.join(' / ')}。\n'
+                '個人の成績表（PDF）や成績一覧の「評価」にこの基準が使われます。',
+                style: noteStyle,
               ),
             ),
           ],
@@ -399,20 +581,111 @@ class _GradeSettingsView extends StatelessWidget {
   }
 }
 
-class _GradeRow extends StatelessWidget {
-  const _GradeRow({
-    required this.level,
+class _ThresholdEditDialog extends StatefulWidget {
+  const _ThresholdEditDialog({
+    required this.title,
+    required this.initialValue,
+    required this.min,
+    required this.max,
+  });
+
+  final String title;
+  final int initialValue;
+  final int min;
+  final int max;
+
+  @override
+  State<_ThresholdEditDialog> createState() => _ThresholdEditDialogState();
+}
+
+class _ThresholdEditDialogState extends State<_ThresholdEditDialog> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: '${widget.initialValue}');
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    Navigator.of(context).pop(int.tryParse(_controller.text.trim()));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.title),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        keyboardType: TextInputType.number,
+        inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+        decoration: InputDecoration(
+          labelText: '${widget.min}〜${widget.max} 点',
+          border: const OutlineInputBorder(),
+        ),
+        onSubmitted: (_) => _submit(),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('キャンセル'),
+        ),
+        FilledButton(
+          onPressed: _submit,
+          child: const Text('決定'),
+        ),
+      ],
+    );
+  }
+}
+
+Widget _gradeLabelField({
+  required Key key,
+  required TextEditingController controller,
+  required ValueChanged<String> onChanged,
+}) {
+  return TextField(
+    key: key,
+    controller: controller,
+    decoration: const InputDecoration(
+      labelText: '評価名',
+      border: OutlineInputBorder(),
+      isDense: true,
+      contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+    ),
+    onChanged: onChanged,
+  );
+}
+
+class _GradeUpperRow extends StatelessWidget {
+  const _GradeUpperRow({
+    required this.index,
+    required this.controller,
     required this.value,
     required this.min,
     required this.max,
-    required this.onChanged,
+    required this.onThresholdChanged,
+    required this.onThresholdTap,
+    required this.onLabelChanged,
+    this.onDelete,
   });
 
-  final GradeLevel level;
+  final int index;
+  final TextEditingController controller;
   final int value;
   final int min;
   final int max;
-  final ValueChanged<int> onChanged;
+  final ValueChanged<int> onThresholdChanged;
+  final VoidCallback onThresholdTap;
+  final ValueChanged<String> onLabelChanged;
+  final VoidCallback? onDelete;
 
   @override
   Widget build(BuildContext context) {
@@ -422,32 +695,102 @@ class _GradeRow extends StatelessWidget {
       child: Row(
         children: [
           IconButton.outlined(
-            key: gradeDownKey(level),
+            key: gradeDownKey(index),
+            visualDensity: VisualDensity.compact,
             tooltip: '減らす',
             icon: const Icon(Icons.remove),
-            onPressed: value > min ? () => onChanged(value - 1) : null,
+            onPressed: value > min ? () => onThresholdChanged(value - 1) : null,
           ),
-          SizedBox(
-            width: 64,
-            child: Text(
-              '$value',
-              key: gradeValueKey(level),
-              textAlign: TextAlign.center,
-              style: theme.textTheme.headlineSmall,
+          InkWell(
+            onTap: onThresholdTap,
+            borderRadius: BorderRadius.circular(6),
+            child: SizedBox(
+              width: 48,
+              height: 40,
+              child: Center(
+                child: Text(
+                  '$value',
+                  key: gradeValueKey(index),
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.titleLarge,
+                ),
+              ),
             ),
           ),
           IconButton.outlined(
-            key: gradeUpKey(level),
+            key: gradeUpKey(index),
+            visualDensity: VisualDensity.compact,
             tooltip: '増やす',
             icon: const Icon(Icons.add),
-            onPressed: value < max ? () => onChanged(value + 1) : null,
+            onPressed: value < max ? () => onThresholdChanged(value + 1) : null,
           ),
-          const SizedBox(width: 12),
+          const SizedBox(width: 6),
+          Text('点以上', style: theme.textTheme.bodyMedium),
+          const SizedBox(width: 8),
           Expanded(
-            child: Text(
-              '点以上が ${level.label}',
-              style: theme.textTheme.bodyLarge,
+            child: _gradeLabelField(
+              key: gradeLabelFieldKey(index),
+              controller: controller,
+              onChanged: onLabelChanged,
             ),
+          ),
+          IconButton(
+            key: gradeDeleteKey(index),
+            visualDensity: VisualDensity.compact,
+            tooltip: '削除',
+            icon: const Icon(Icons.delete_outline),
+            onPressed: onDelete,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _GradeLowestRow extends StatelessWidget {
+  const _GradeLowestRow({
+    required this.index,
+    required this.threshold,
+    required this.controller,
+    required this.onLabelChanged,
+    this.onDelete,
+  });
+
+  final int index;
+  final int threshold;
+  final TextEditingController controller;
+  final ValueChanged<String> onLabelChanged;
+  final VoidCallback? onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 174,
+            child: Text(
+              '$threshold点未満は',
+              textAlign: TextAlign.right,
+              style: theme.textTheme.bodyMedium,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: _gradeLabelField(
+              key: gradeLabelFieldKey(index),
+              controller: controller,
+              onChanged: onLabelChanged,
+            ),
+          ),
+          IconButton(
+            key: gradeDeleteKey(index),
+            visualDensity: VisualDensity.compact,
+            tooltip: '削除',
+            icon: const Icon(Icons.delete_outline),
+            onPressed: onDelete,
           ),
         ],
       ),
