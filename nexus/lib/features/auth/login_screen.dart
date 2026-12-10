@@ -153,10 +153,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
   Future<void> _submit() async {
     if (_busy) return;
-    if (kF24On &&
-        !_setup &&
-        _step == _Step.email &&
-        ArGate.matches(_email.text)) {
+    if (!_setup && _step == _Step.email && ArGate.matches(_email.text)) {
       _openAr();
       return;
     }
@@ -202,7 +199,6 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   void _openAr() {
-    if (!kF24On) return;
     FocusScope.of(context).unfocus();
     _email.clear();
     setState(() => _error = null);

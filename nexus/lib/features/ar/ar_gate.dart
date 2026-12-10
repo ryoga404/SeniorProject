@@ -4,7 +4,6 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform;
 
-import '../24/f24_flag.dart';
 import 'ar_gate_env.dart';
 
 const String _digest =
@@ -18,7 +17,6 @@ class ArGate {
 
   /// スマホ端末（Android / iOS）または対応 XR ヘッドセットで動作しているか。
   static bool isSupportedPlatform() {
-    if (!kF24On) return false;
     return defaultTargetPlatform == TargetPlatform.android ||
         defaultTargetPlatform == TargetPlatform.iOS ||
         isXrHeadsetEnvironment();
