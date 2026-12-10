@@ -35,6 +35,7 @@ class HomeDashboard extends StatelessWidget {
     this.user,
     this.loadUsers,
     this.onOpenChat,
+    this.onOpenTodayTimetable,
     this.classRoom,
     this.onOpenClassRoom,
     this.refresh,
@@ -62,6 +63,9 @@ class HomeDashboard extends StatelessWidget {
   /// 未読チャットの行を押したとき（[roomId] はその会話）、または「チャットを開く」を押したとき（null）。
   /// 省略すると押せない
   final void Function({String? roomId})? onOpenChat;
+
+  /// 「今日の授業はありません」を押したときに今日の日別時間割を開く。省略すると押せない
+  final VoidCallback? onOpenTodayTimetable;
 
   /// 今日の授業（時限順）。読み込み中は null
   final List<TimetableEntry>? todayEntries;
@@ -104,7 +108,11 @@ class HomeDashboard extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (showTimetable) ...[
-              _TodayTimetableCard(entries: todayEntries, events: todayEvents),
+              _TodayTimetableCard(
+                entries: todayEntries,
+                events: todayEvents,
+                onOpenTodayTimetable: onOpenTodayTimetable,
+              ),
               const SizedBox(height: 16),
             ],
             // 2列のときは未読チャットを下まで伸ばし、お知らせの下端とそろえる
@@ -418,10 +426,15 @@ class _BoardDigestCardState extends State<_BoardDigestCard> {
 /// 今日の時間割。行事（何限かは決まっていない予定）を上に、
 /// 授業の入っているコマだけを時限順に並べる
 class _TodayTimetableCard extends StatelessWidget {
-  const _TodayTimetableCard({required this.entries, required this.events});
+  const _TodayTimetableCard({
+    required this.entries,
+    required this.events,
+    required this.onOpenTodayTimetable,
+  });
 
   final List<TimetableEntry>? entries;
   final List<TimetableEvent> events;
+  final VoidCallback? onOpenTodayTimetable;
 
   @override
   Widget build(BuildContext context) {
@@ -457,7 +470,10 @@ class _TodayTimetableCard extends StatelessWidget {
         if (entries == null)
           const SizedBox.shrink()
         else if (entries.isEmpty)
-          const _EmptyNote('今日の授業はありません')
+          InkWell(
+            onTap: onOpenTodayTimetable,
+            child: const _EmptyNote('今日の授業はありません'),
+          )
         else
           for (final entry in entries)
             Padding(

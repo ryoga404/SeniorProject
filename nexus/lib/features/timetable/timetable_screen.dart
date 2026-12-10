@@ -70,6 +70,8 @@ class TimetableScreen extends StatefulWidget {
     this.canEdit = true,
     this.viewer = const TimetableViewer.everyone(),
     this.initialClassId,
+    this.initialDate,
+    this.initialDayView = false,
     this.accountName = 'アカウント名',
     this.notificationCount = 0,
     this.onEntrySaved,
@@ -96,6 +98,12 @@ class TimetableScreen extends StatefulWidget {
   /// 最初に開くクラスのタブ（クラスルームから開くときに指定する）。
   /// 今週の年度に無いクラスや、絞り込みで非表示のクラスのときは先頭のタブを開く。
   final String? initialClassId;
+
+  /// 最初に表示する日付。省略すると今日
+  final DateTime? initialDate;
+
+  /// 最初から日別表示にするか
+  final bool initialDayView;
 
   /// サイドバー下部に表示するアカウント名
   final String accountName;
@@ -199,6 +207,8 @@ class _TimetableScreenState extends State<TimetableScreen>
   void initState() {
     super.initState();
     _selectedClassId = widget.initialClassId;
+    _dayView = widget.initialDayView;
+    _pageAnchorDate = timetableDateOnly(widget.initialDate ?? DateTime.now());
     _load();
   }
 

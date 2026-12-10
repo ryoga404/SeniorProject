@@ -187,7 +187,11 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   /// 時間割画面。viewer が決まるまで（学生の所属クラスの取得中）は読み込み表示
-  Widget _timetableScreen({String? initialClassId}) {
+  Widget _timetableScreen({
+    String? initialClassId,
+    DateTime? initialDate,
+    bool initialDayView = false,
+  }) {
     return FutureBuilder<TimetableViewer>(
       future: _viewerFuture,
       builder: (context, snapshot) {
@@ -205,6 +209,8 @@ class _HomeScreenState extends State<HomeScreen> {
           canEdit: _canEditTimetable,
           viewer: viewer,
           initialClassId: initialClassId,
+          initialDate: initialDate,
+          initialDayView: initialDayView,
           accountName: _accountLabel,
           notificationCount: widget.notificationCenter?.unreadCount ?? 0,
           onEntrySaved: _onTimetableSaved,
@@ -622,6 +628,21 @@ class _HomeScreenState extends State<HomeScreen> {
   void _openFeature(AppFeature feature) =>
       _push(_screenFor(feature), current: feature);
 
+  void _openTodayTimetable() {
+    final user = widget.session?.currentUser;
+    if (!_settings.enabledFeatures.contains(AppFeature.timetable) ||
+        !_featureVisibleTo(AppFeature.timetable, user)) {
+      return;
+    }
+    _push(
+      _timetableScreen(
+        initialDate: DateTime.now(),
+        initialDayView: true,
+      ),
+      current: AppFeature.timetable,
+    );
+  }
+
   /// 科目で使われている学期の値（学期を削除するときの確認用）
   Future<Set<String>> _loadUsedTermIds() async {
     final subjects = await widget.subjectRepository.search(const SubjectQuery());
@@ -1032,6 +1053,14 @@ class _HomeScreenState extends State<HomeScreen> {
           todayEvents: _todayEvents.value,
           showTimetable:
               _settings.enabledFeatures.contains(AppFeature.timetable),
+          onOpenTodayTimetable:
+              _settings.enabledFeatures.contains(AppFeature.timetable) &&
+                  _featureVisibleTo(
+                    AppFeature.timetable,
+                    widget.session?.currentUser,
+                  )
+              ? _openTodayTimetable
+              : null,
           // 未読チャットは、チャットの会話一覧から作る。押すとその会話を開く
           chatCenter: widget.chatCenter,
           user: widget.session?.currentUser,

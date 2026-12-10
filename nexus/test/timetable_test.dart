@@ -1027,6 +1027,20 @@ void main() {
 
       expect(find.text(todayTitle), findsOneWidget);
       expect(find.text('今日の授業はありません'), findsOneWidget);
+
+      await tester.tap(find.text(todayTitle));
+      await tester.pumpAndSettle();
+      expect(find.text('今日の授業はありません'), findsOneWidget);
+
+      await tester.tap(find.text('今日の授業はありません'));
+      await tester.pumpAndSettle();
+      final todayWeekday = TimetableDay.values[today.weekday - 1];
+      expect(
+        find.text('${today.month}/${today.day}（${todayWeekday.label}）'),
+        findsOneWidget,
+      );
+      expect(find.byTooltip('次の日'), findsOneWidget);
+      expect(find.textContaining('〜'), findsNothing);
     });
 
     testWidgets('学生は所属クラスの授業だけが出る', (tester) async {
