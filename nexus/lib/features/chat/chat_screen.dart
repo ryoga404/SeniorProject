@@ -8,6 +8,7 @@ import '../auth/image_picker_service.dart';
 import '../auth/user.dart';
 import '../auth/user_avatar.dart';
 import '../auth/user_profile_dialog.dart';
+import '../application/application_mono.dart';
 import '../class_room/file_preview.dart';
 import '../class_room/local_file_service.dart';
 import 'chat.dart';
@@ -291,37 +292,62 @@ class _ChatScreenState extends State<ChatScreen> {
                 },
               );
 
-        // 狭い画面で会話を開いているときは、会話側のヘッダーを使うので AppBar は出さない
-        final showAppBar = wide || conversation == null;
+        // 狭い画面で会話を開いているときは、会話側のヘッダーを使う
+        final showHeader = wide || conversation == null;
+        final content = wide
+            ? Row(
+                children: [
+                  SizedBox(width: _kRoomListWidth, child: _buildRoomList()),
+                  const VerticalDivider(width: 1),
+                  Expanded(
+                    child: conversation ??
+                        const Center(child: Text('会話を選んでください')),
+                  ),
+                ],
+              )
+            : (conversation ?? _buildRoomList());
         return Scaffold(
           backgroundColor: Colors.white,
-          appBar: showAppBar
-              ? AppBar(
-                  title: const Text('チャット'),
-                  actions: [
-                    IconButton(
-                      key: kChatNewButtonKey,
-                      tooltip: '新しい会話',
-                      icon: const Icon(Icons.edit_square),
-                      onPressed: _startNewChat,
-                    ),
-                  ],
+          body: showHeader
+              ? SafeArea(
+                  child: Column(
+                    children: [
+                      _buildHeader(),
+                      Expanded(child: content),
+                    ],
+                  ),
                 )
-              : null,
-          body: wide
-              ? Row(
-                  children: [
-                    SizedBox(width: _kRoomListWidth, child: _buildRoomList()),
-                    const VerticalDivider(width: 1),
-                    Expanded(
-                      child: conversation ??
-                          const Center(child: Text('会話を選んでください')),
-                    ),
-                  ],
-                )
-              : (conversation ?? _buildRoomList()),
+              : content,
         );
       },
+    );
+  }
+
+  Widget _buildHeader() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+      child: Row(
+        children: [
+          const Icon(Icons.chat_bubble_outline, color: kAppInk),
+          const SizedBox(width: 8),
+          const Expanded(
+            child: Text(
+              'チャット',
+              style: TextStyle(
+                fontSize: 22,
+                fontWeight: FontWeight.bold,
+                color: kAppInk,
+              ),
+            ),
+          ),
+          IconButton(
+            key: kChatNewButtonKey,
+            tooltip: '新しい会話',
+            icon: const Icon(Icons.edit_square, color: kAppInk),
+            onPressed: _startNewChat,
+          ),
+        ],
+      ),
     );
   }
 

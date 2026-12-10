@@ -422,6 +422,35 @@ void main() {
 
     tearDown(() => chat.dispose());
 
+    testWidgets('チャット一覧はアイコン付き見出しで表示し、戻るボタンを出さない', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: TextButton(
+                onPressed: () => Navigator.of(context).push<void>(
+                  MaterialPageRoute(
+                    builder: (_) => ChatScreen(
+                      chat: chat,
+                      user: _me,
+                      loadUsers: () async => [_me, _partner],
+                    ),
+                  ),
+                ),
+                child: const Text('チャットを開く'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('チャットを開く'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('チャット'), findsOneWidget);
+      expect(find.byIcon(Icons.chat_bubble_outline), findsOneWidget);
+      expect(find.byIcon(Icons.arrow_back), findsNothing);
+    });
+
     testWidgets('会話がなければ、その旨を表示する', (tester) async {
       await open(tester);
 
