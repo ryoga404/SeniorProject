@@ -94,6 +94,12 @@ class HomeDashboard extends StatelessWidget {
           refresh: refresh,
           onOpenClassRoom: onOpenClassRoom,
         );
+        final unreadChat = _UnreadChatCard(
+          chat: chatCenter,
+          user: user,
+          loadUsers: loadUsers,
+          onOpenChat: onOpenChat,
+        );
         final side = Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -101,12 +107,9 @@ class HomeDashboard extends StatelessWidget {
               _TodayTimetableCard(entries: todayEntries, events: todayEvents),
               const SizedBox(height: 16),
             ],
-            _UnreadChatCard(
-              chat: chatCenter,
-              user: user,
-              loadUsers: loadUsers,
-              onOpenChat: onOpenChat,
-            ),
+            // 2列のときは未読チャットを下まで伸ばし、お知らせの下端とそろえる
+            // （縦に積むときは高さが決まらないので伸ばさない）
+            if (twoColumns) Expanded(child: unreadChat) else unreadChat,
           ],
         );
 
@@ -116,13 +119,16 @@ class HomeDashboard extends StatelessWidget {
             important,
             const SizedBox(height: 16),
             if (twoColumns)
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(child: notices),
-                  const SizedBox(width: 16),
-                  Expanded(child: side),
-                ],
+              // 左右の高い方に合わせて両方を伸ばし、下端をそろえる
+              IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(child: notices),
+                    const SizedBox(width: 16),
+                    Expanded(child: side),
+                  ],
+                ),
               )
             else ...[
               notices,
