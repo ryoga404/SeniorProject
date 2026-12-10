@@ -55,7 +55,7 @@ jobs:
         env:
           API_BASE_URL: ${{ vars.API_BASE_URL }}
         run: |
-          ARGS=(--release)
+          ARGS=(--release --no-tree-shake-icons)
           if [ -n "$API_BASE_URL" ]; then
             ARGS+=("--dart-define=API_BASE_URL=$API_BASE_URL")
           fi
