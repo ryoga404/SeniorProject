@@ -451,23 +451,49 @@ class _TimetableScreenState extends State<TimetableScreen>
     final compact = isCompactViewport(context);
     return Padding(
       padding: compact
-          ? const EdgeInsets.fromLTRB(12, 8, 12, 0)
+          ? const EdgeInsets.fromLTRB(12, 6, 12, 0)
           : const EdgeInsets.fromLTRB(24, 24, 24, 0),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _buildWeekBar(),
-          _buildControls(),
+          if (compact)
+            _buildCompactToolbar()
+          else ...[
+            _buildWeekBar(),
+            _buildControls(),
+          ],
+          if (compact && _editMode && widget.canEdit)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                decoration: BoxDecoration(
+                  color: kMonoSoft,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  widget.personalEditing
+                      ? '編集モード：空きのマスをタップして自分の授業を登録'
+                      : '編集モード：マスをタップして授業・行事を登録・編集',
+                  style: const TextStyle(fontSize: 11.5, color: kMonoInk),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ),
           if (controller != null) ...[
-            SizedBox(height: compact ? 4 : 8),
+            SizedBox(height: compact ? 2 : 8),
             TabBar(
               controller: controller,
               isScrollable: true,
               tabAlignment: TabAlignment.start,
+              labelPadding: compact
+                  ? const EdgeInsets.symmetric(horizontal: 12)
+                  : null,
               tabs: [for (final c in _tabClasses) _buildTab(c)],
             ),
           ],
-          SizedBox(height: compact ? 8 : 12),
+          SizedBox(height: compact ? 6 : 12),
           Expanded(child: _buildWeekPager()),
           SafeArea(
             top: false,
@@ -478,6 +504,182 @@ class _TimetableScreenState extends State<TimetableScreen>
                     ? '※ 赤:休講・教室変更 / 青:科目試験（横スクロール・セルタップで詳細）'
                     : '※ 休講は赤いマス・赤文字、教室変更は赤文字、科目試験は青いマス・青文字です。セルをタップすると詳細を表示します。',
                 style: const TextStyle(fontSize: 11.5, color: Colors.black54),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// スマホ向けの1行コンパクトツールバー。
+  /// 日付移動（< 日付 >）・週間／日別切替・編集切替・その他メニュー（再読み込み・自分に関連のみ）を1段に収める。
+  Widget _buildCompactToolbar() {
+    final reference = _weekReference(_weekPage);
+    final monday = timetableDateOf(reference, TimetableDay.monday);
+    final sunday = timetableDateOf(reference, TimetableDay.sunday);
+    final day = TimetableDay.values[reference.weekday - 1];
+    final label = _dayView
+        ? '${reference.month}/${reference.day}(${day.label})'
+        : '${monday.month}/${monday.day}〜${sunday.month}/${sunday.day}';
+    final showFilter = !widget.viewer.isEveryone && !widget.viewer.isStudent;
+
+    Widget compactNavIcon({
+      required String tooltip,
+      required IconData icon,
+      required VoidCallback onTap,
+    }) =>
+        Tooltip(
+          message: tooltip,
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(8),
+            child: SizedBox(
+              width: 34,
+              height: 40,
+              child: Icon(icon, size: 20, color: kMonoInk),
+            ),
+          ),
+        );
+
+    return SizedBox(
+      height: 40,
+      child: Row(
+        children: [
+          compactNavIcon(
+            tooltip: _dayView ? '前の日' : '前の週',
+            icon: Icons.chevron_left,
+            onTap: () => _goToPage(_weekPage - 1),
+          ),
+          Expanded(
+            child: Text(
+              label,
+              textAlign: TextAlign.center,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: kMonoInk,
+              ),
+            ),
+          ),
+          compactNavIcon(
+            tooltip: _dayView ? '次の日' : '次の週',
+            icon: Icons.chevron_right,
+            onTap: () => _goToPage(_weekPage + 1),
+          ),
+          const SizedBox(width: 4),
+          Tooltip(
+            message: _dayView ? '週間表示に切替' : '日別表示に切替',
+            child: Material(
+              color: Colors.white,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(8),
+                side: const BorderSide(color: _kLine),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: () => _setDayView(!_dayView),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 8,
+                  ),
+                  child: Text(
+                    _dayView ? '日別' : '週間',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: kMonoInk,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          if (widget.canEdit) ...[
+            const SizedBox(width: 4),
+            Material(
+              color: _editMode ? kMonoInk : Colors.white,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(8),
+                side: BorderSide(color: _editMode ? kMonoInk : _kLine),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: () => setState(() => _editMode = !_editMode),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 8,
+                  ),
+                  child: Text(
+                    _editMode ? '完了' : '編集',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: _editMode ? Colors.white : kMonoInk,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+          PopupMenuButton<String>(
+            tooltip: '表示メニュー',
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 168),
+            onSelected: (value) {
+              if (value == 'refresh') {
+                _refreshWeek();
+              } else if (value == 'filter') {
+                setState(() {
+                  _onlyMine = !_onlyMine;
+                  _syncTabs();
+                });
+              }
+            },
+            itemBuilder: (_) => [
+              const PopupMenuItem<String>(
+                value: 'refresh',
+                child: Row(
+                  children: [
+                    Icon(Icons.refresh, size: 18, color: kMonoInk),
+                    SizedBox(width: 10),
+                    Text('再読み込み'),
+                  ],
+                ),
+              ),
+              if (showFilter)
+                PopupMenuItem<String>(
+                  value: 'filter',
+                  child: Row(
+                    children: [
+                      Icon(
+                        _onlyMine
+                            ? Icons.check_box
+                            : Icons.check_box_outline_blank,
+                        size: 18,
+                        color: kMonoInk,
+                      ),
+                      const SizedBox(width: 10),
+                      const Text('自分に関連のみ'),
+                    ],
+                  ),
+                ),
+            ],
+            child: SizedBox(
+              width: 34,
+              height: 40,
+              child: Center(
+                child: _refreshing
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.more_vert, size: 20, color: kMonoInk),
               ),
             ),
           ),
