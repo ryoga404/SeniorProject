@@ -119,6 +119,12 @@ abstract class ChatRepository {
   /// [userId] の未読メッセージ（他の人が送ったもの）の合計
   Future<int> unreadTotal(String userId);
 
+  /// [roomId] を [userId] の会話一覧から消す。他の参加者には影響しない。
+  ///
+  /// メッセージは残り、新しいメッセージが送られると一覧に再び出る。消した時点までは既読になる。
+  /// 参加者でなければ [ChatRoomAccessException]
+  Future<void> hideRoom({required String roomId, required String userId});
+
   // ---- グループの管理 ----
   // いずれもグループの参加者だけができる。参加者でない・1対1の会話なら [ChatRoomAccessException]。
   // 変更したら [changes] で通知される。
@@ -193,6 +199,9 @@ class InMemoryChatRepository implements ChatRepository {
 
   /// '会話ID|ユーザーID' → 最後に読んだメッセージID
   final Map<String, int> _lastRead = {};
+
+  /// '会話ID|ユーザーID' → 一覧から消した時点の最新メッセージID
+  final Map<String, int> _hidden = {};
   final List<ChatMessage> _messages = [];
 
   /// メッセージID → 添付画像
@@ -286,6 +295,9 @@ class InMemoryChatRepository implements ChatRepository {
       if (!info.memberIds.contains(userId)) continue;
       final roomMessages = _messages.where((m) => m.roomId == info.roomId);
       if (roomMessages.isEmpty) continue;
+      if (roomMessages.last.id <= (_hidden[_key(info.roomId, userId)] ?? 0)) {
+        continue;
+      }
       final lastRead = _lastRead[_key(info.roomId, userId)] ?? 0;
       result.add(
         ChatRoomSummary(
@@ -469,6 +481,18 @@ class InMemoryChatRepository implements ChatRepository {
     return total;
   }
 
+  @override
+  Future<void> hideRoom({
+    required String roomId,
+    required String userId,
+  }) async {
+    _requireMember(roomId, userId);
+    final latest = _latestMessageId(roomId);
+    _hidden[_key(roomId, userId)] = latest;
+    _lastRead[_key(roomId, userId)] = latest;
+    _signal.changed();
+  }
+
   ChatRoomInfo _requireGroupMember(String roomId, String userId) {
     final info = _requireMember(roomId, userId);
     if (!info.isGroup) throw const ChatRoomAccessException();
@@ -500,6 +524,7 @@ class InMemoryChatRepository implements ChatRepository {
     _rooms[roomId] = info.copyWith(memberIds: [...info.memberIds, ...added]);
     for (final id in added) {
       _lastRead[_key(roomId, id)] = latest;
+      _hidden.remove(_key(roomId, id));
     }
     _signal.changed();
   }

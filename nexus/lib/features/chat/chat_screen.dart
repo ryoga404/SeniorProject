@@ -24,6 +24,9 @@ const Key kChatInputKey = ValueKey('chat_input');
 const Key kChatSendKey = ValueKey('chat_send');
 const Key kChatSearchKey = ValueKey('chat_search');
 const Key kChatBackKey = ValueKey('chat_back');
+const Key kChatRoomMenuKey = ValueKey('chat_room_menu');
+const Key kChatHideMenuItemKey = ValueKey('chat_hide_menu_item');
+const Key kChatHideConfirmKey = ValueKey('chat_hide_confirm');
 const Key kChatImageButtonKey = ValueKey('chat_image_button');
 const Key kChatImageRemoveKey = ValueKey('chat_image_remove');
 const Key kChatPendingImageKey = ValueKey('chat_pending_image');
@@ -180,6 +183,46 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
+  /// 確認のうえで、会話を自分の一覧から消す
+  Future<void> _hideRoom(String roomId) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('チャットを削除'),
+        content: const Text(
+          '自分の一覧からこのチャットを削除しますか？\n'
+          '相手の画面には残ります。新しいメッセージが届くと、再び表示されます。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('キャンセル'),
+          ),
+          FilledButton(
+            key: kChatHideConfirmKey,
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('削除する'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    try {
+      await widget.chat.hideRoom(roomId, userId: widget.user.id);
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('削除できませんでした。もう一度お試しください')),
+      );
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      if (_selectedRoomId == roomId) _selectedRoomId = null;
+      _rooms = _rooms?.where((r) => r.roomId != roomId).toList();
+    });
+  }
+
   /// ユーザーの表示名（まだ一覧に無いときは「ユーザー」）
   String _userName(String userId) => _users[userId]?.displayName ?? 'ユーザー';
 
@@ -240,6 +283,7 @@ class _ChatScreenState extends State<ChatScreen> {
                 loadUsers: widget.loadUsers,
                 onBack:
                     wide ? null : () => setState(() => _selectedRoomId = null),
+                onHide: () => _hideRoom(selected),
                 // グループから退出したら、会話を閉じて一覧に戻る（広い画面でも選択を解除する）
                 onLeft: () {
                   setState(() => _selectedRoomId = null);
@@ -383,6 +427,7 @@ class _ChatScreenState extends State<ChatScreen> {
         ],
       ),
       onTap: () => setState(() => _selectedRoomId = room.roomId),
+      onLongPress: () => _hideRoom(room.roomId),
     );
   }
 }
@@ -620,6 +665,7 @@ class _ChatConversation extends StatefulWidget {
     required this.imagePicker,
     required this.fileService,
     required this.loadUsers,
+    required this.onHide,
     this.loadProfile,
     this.icons,
     this.pollInterval,
@@ -648,6 +694,9 @@ class _ChatConversation extends StatefulWidget {
 
   /// 戻るボタンを押したとき。null なら戻るボタンを出さない（横に並べているとき）
   final VoidCallback? onBack;
+
+  /// メニューで「チャットを削除」を選んだとき
+  final VoidCallback onHide;
 
   /// グループから退出したとき。呼び出し側はこの会話を閉じて一覧に戻る
   final VoidCallback? onLeft;
@@ -1273,6 +1322,19 @@ class _ChatConversationState extends State<_ChatConversation> {
                   ),
               ],
             ),
+          ),
+          PopupMenuButton<String>(
+            key: kChatRoomMenuKey,
+            tooltip: 'チャットのメニュー',
+            icon: const Icon(Icons.more_vert),
+            onSelected: (_) => widget.onHide(),
+            itemBuilder: (_) => const [
+              PopupMenuItem(
+                key: kChatHideMenuItemKey,
+                value: 'hide',
+                child: Text('チャットを削除'),
+              ),
+            ],
           ),
         ],
       ),

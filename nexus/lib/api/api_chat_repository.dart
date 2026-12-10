@@ -309,6 +309,21 @@ class ApiChatRepository implements ChatRepository {
   }
 
   @override
+  Future<void> hideRoom({
+    required String roomId,
+    required String userId,
+  }) async {
+    try {
+      await _client.postJson(
+        '/chat/rooms/${Uri.encodeComponent(roomId)}/hide',
+      );
+      _signal.changed();
+    } on ApiException catch (e) {
+      _rethrowChat(e);
+    }
+  }
+
+  @override
   Future<void> addGroupMembers({
     required String roomId,
     required String userId,

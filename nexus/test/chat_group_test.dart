@@ -108,6 +108,22 @@ void main() {
         expect(info.iconUpdatedAt, isNull);
       });
 
+      test('一覧から消した会話は自分にだけ出なくなり、新着で再び出る', () async {
+        await repository.send(roomId: roomId, senderId: 'u1', body: '1件目');
+
+        await repository.hideRoom(roomId: roomId, userId: 'u2');
+
+        expect(await repository.rooms('u2'), isEmpty);
+        expect(await repository.unreadTotal('u2'), 0);
+        expect(await repository.rooms('u1'), hasLength(1));
+
+        await repository.send(roomId: roomId, senderId: 'u1', body: '2件目');
+
+        expect((await repository.rooms('u2')).single.unreadCount, 1);
+        // 履歴は残る
+        expect(await repository.messages(roomId, userId: 'u2'), hasLength(2));
+      });
+
       test('参加者はグループから退出でき、会話一覧・メッセージに出なくなる', () async {
         await repository.send(roomId: roomId, senderId: 'u1', body: 'こんにちは');
 

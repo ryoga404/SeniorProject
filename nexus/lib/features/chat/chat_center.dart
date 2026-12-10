@@ -192,6 +192,18 @@ class ChatCenter extends ChangeNotifier {
     await refresh();
   }
 
+  /// 会話を自分の一覧から消して、その会話の通知も既読にする
+  Future<void> hideRoom(String roomId, {required String userId}) async {
+    await repository.hideRoom(roomId: roomId, userId: userId);
+    try {
+      await notificationCenter?.markChatRoomRead(roomId);
+    } catch (e, stack) {
+      // 一覧からは消せているので、通知の既読の失敗はログに残すだけ
+      debugPrint('[チャット] 通知の既読に失敗: $e\n$stack');
+    }
+    await refresh();
+  }
+
   @override
   void dispose() {
     _disposed = true;
