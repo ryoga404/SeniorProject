@@ -3,6 +3,8 @@ import 'package:flutter/services.dart';
 
 import '../class_room/local_file_service.dart';
 import '../school_class/class_repository.dart';
+import '../shell/app_shell.dart';
+import '../shell/mono_list_widgets.dart';
 import 'address_parts.dart';
 import 'auth_repository.dart';
 import 'birth_date_input_formatter.dart';
@@ -340,13 +342,20 @@ class _UserCreateScreenState extends State<UserCreateScreen> {
   }
 
   Widget _buildScaffold(ThemeData theme) {
+    final shellEmbedded = MobileShellHost.isEmbedded(context);
+    final standalonePushed = !shellEmbedded && Navigator.of(context).canPop();
+    final appBar =
+        standalonePushed ? AppBar(title: const Text('ユーザーの作成')) : null;
     if (_roles.isEmpty) {
       return Scaffold(
+        appBar: appBar,
         body: SafeArea(
+          top: !shellEmbedded && !standalonePushed,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _buildHeader(showSwitch: false),
+              if (!shellEmbedded && !standalonePushed)
+                _buildHeader(showSwitch: false),
               const Expanded(
                 child: Center(child: Text('この役割ではユーザーを作成できません')),
               ),
@@ -358,11 +367,16 @@ class _UserCreateScreenState extends State<UserCreateScreen> {
     // 一括登録（CSV）は学生だけ。学生を作れない役割には、切り替えを出さず1人ずつの画面だけを出す
     final canImport = _roles.contains(UserRole.student);
     return Scaffold(
+      appBar: appBar,
       body: SafeArea(
+        top: !shellEmbedded && !standalonePushed,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _buildHeader(showSwitch: canImport),
+            _buildHeader(
+              showSwitch: canImport,
+              showTitle: !shellEmbedded && !standalonePushed,
+            ),
             Expanded(
               child: Align(
                 alignment: Alignment.topCenter,
@@ -391,44 +405,51 @@ class _UserCreateScreenState extends State<UserCreateScreen> {
     );
   }
 
-  Widget _buildHeader({required bool showSwitch}) {
+  Widget _buildHeader({required bool showSwitch, bool showTitle = true}) {
+    if (!showTitle && !showSwitch) return const SizedBox.shrink();
+    final compact = isCompactViewport(context);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+      padding: EdgeInsets.fromLTRB(16, showTitle ? 12 : 8, 16, 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Row(
-            children: [
-              Icon(Icons.person_add_alt_1_outlined, color: kMonoInk),
-              SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  'ユーザーの作成',
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 22,
-                    fontWeight: FontWeight.bold,
-                    color: kMonoInk,
+          if (showTitle)
+            const Row(
+              children: [
+                Icon(Icons.person_add_alt_1_outlined, color: kMonoInk),
+                SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'ユーザーの作成',
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.bold,
+                      color: kMonoInk,
+                    ),
                   ),
                 ),
-              ),
-            ],
-          ),
+              ],
+            ),
           if (showSwitch) ...[
-            const SizedBox(height: 8),
+            if (showTitle) const SizedBox(height: 8),
             SegmentedButton<bool>(
               key: kNewUserTabsKey,
               showSelectedIcon: false,
-              segments: const [
+              segments: [
                 ButtonSegment(
                   value: false,
-                  icon: Icon(Icons.person_outline, size: 18),
-                  label: Text('単一ユーザー'),
+                  icon: compact
+                      ? null
+                      : const Icon(Icons.person_outline, size: 18),
+                  label: const Text('単一ユーザー', maxLines: 1),
                 ),
                 ButtonSegment(
                   value: true,
-                  icon: Icon(Icons.upload_file_outlined, size: 18),
-                  label: Text('CSV一括登録'),
+                  icon: compact
+                      ? null
+                      : const Icon(Icons.upload_file_outlined, size: 18),
+                  label: const Text('CSV一括登録', maxLines: 1),
                 ),
               ],
               selected: {_csvMode},
@@ -485,12 +506,19 @@ class _UserCreateScreenState extends State<UserCreateScreen> {
 
   Widget _buildForm(ThemeData theme) {
     final muted = theme.textTheme.bodySmall?.copyWith(color: kMonoGrey);
+    final stackNarrow = MediaQuery.sizeOf(context).width < 460;
 
     return Form(
       key: _formKey,
       // 項目が多いので、すべて確実に構築されるよう ListView ではなく Column をスクロールさせる
       child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        padding: EdgeInsets.fromLTRB(
+          16,
+          4,
+          16,
+          MediaQuery.paddingOf(context).bottom + 24,
+        ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -556,38 +584,62 @@ class _UserCreateScreenState extends State<UserCreateScreen> {
                     ),
                   ],
                 ),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      child: TextFormField(
-                        key: kNewUserLastKanaKey,
-                        controller: _lastKana,
-                        textInputAction: TextInputAction.next,
-                        decoration: const InputDecoration(
-                          labelText: 'せい（ふりがな）',
-                        ),
-                        validator: (v) => _check(
-                          () => validateKana(v ?? '', 'せい（ふりがな）'),
+                if (stackNarrow) ...[
+                  TextFormField(
+                    key: kNewUserLastKanaKey,
+                    controller: _lastKana,
+                    textInputAction: TextInputAction.next,
+                    decoration: const InputDecoration(
+                      labelText: 'せい（ふりがな）',
+                    ),
+                    validator: (v) => _check(
+                      () => validateKana(v ?? '', 'せい（ふりがな）'),
+                    ),
+                  ),
+                  TextFormField(
+                    key: kNewUserFirstKanaKey,
+                    controller: _firstKana,
+                    textInputAction: TextInputAction.next,
+                    decoration: const InputDecoration(
+                      labelText: 'めい（ふりがな）',
+                    ),
+                    validator: (v) => _check(
+                      () => validateKana(v ?? '', 'めい（ふりがな）'),
+                    ),
+                  ),
+                ] else
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: TextFormField(
+                          key: kNewUserLastKanaKey,
+                          controller: _lastKana,
+                          textInputAction: TextInputAction.next,
+                          decoration: const InputDecoration(
+                            labelText: 'せい（ふりがな）',
+                          ),
+                          validator: (v) => _check(
+                            () => validateKana(v ?? '', 'せい（ふりがな）'),
+                          ),
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: TextFormField(
-                        key: kNewUserFirstKanaKey,
-                        controller: _firstKana,
-                        textInputAction: TextInputAction.next,
-                        decoration: const InputDecoration(
-                          labelText: 'めい（ふりがな）',
-                        ),
-                        validator: (v) => _check(
-                          () => validateKana(v ?? '', 'めい（ふりがな）'),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: TextFormField(
+                          key: kNewUserFirstKanaKey,
+                          controller: _firstKana,
+                          textInputAction: TextInputAction.next,
+                          decoration: const InputDecoration(
+                            labelText: 'めい（ふりがな）',
+                          ),
+                          validator: (v) => _check(
+                            () => validateKana(v ?? '', 'めい（ふりがな）'),
+                          ),
                         ),
                       ),
-                    ),
-                  ],
-                ),
+                    ],
+                  ),
                 TextFormField(
                   key: kNewUserNumberKey,
                   controller: _number,
@@ -661,68 +713,119 @@ class _UserCreateScreenState extends State<UserCreateScreen> {
                 ),
               ]),
               _section('住所', [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    SizedBox(
-                      width: 168,
-                      child: TextFormField(
-                        key: kNewUserPostalCodeKey,
-                        controller: _postalCode,
-                        keyboardType: TextInputType.number,
-                        textInputAction: TextInputAction.next,
-                        inputFormatters: [
-                          FilteringTextInputFormatter.digitsOnly,
-                          LengthLimitingTextInputFormatter(7),
-                        ],
-                        onChanged: _onPostalCodeChanged,
-                        decoration: InputDecoration(
-                          labelText: '郵便番号',
-                          hintText: '3730000',
-                          prefixText: '〒 ',
-                          suffixIcon: _postalSearching
-                              ? const Padding(
-                                  padding: EdgeInsets.all(12),
-                                  child: SizedBox(
-                                    width: 16,
-                                    height: 16,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                    ),
-                                  ),
-                                )
-                              : null,
-                        ),
-                        validator: (v) => _check(
-                          () => validatePostalCode(postalCodeDigits(v ?? '')),
-                        ),
-                      ),
+                if (stackNarrow) ...[
+                  TextFormField(
+                    key: kNewUserPostalCodeKey,
+                    controller: _postalCode,
+                    keyboardType: TextInputType.number,
+                    textInputAction: TextInputAction.next,
+                    inputFormatters: [
+                      FilteringTextInputFormatter.digitsOnly,
+                      LengthLimitingTextInputFormatter(7),
+                    ],
+                    onChanged: _onPostalCodeChanged,
+                    decoration: InputDecoration(
+                      labelText: '郵便番号',
+                      hintText: '3730000',
+                      prefixText: '〒 ',
+                      suffixIcon: _postalSearching
+                          ? const Padding(
+                              padding: EdgeInsets.all(12),
+                              child: SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              ),
+                            )
+                          : null,
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      // テストからは外側のキーで探す（中身は値を後から差し替えるため別のキーを持つ）
-                      child: KeyedSubtree(
-                        key: kNewUserPrefectureKey,
-                        child: DropdownButtonFormField<String>(
-                          key: _prefectureKey,
-                          isExpanded: true,
-                          menuMaxHeight: 320,
-                          decoration: const InputDecoration(
-                            labelText: '都道府県',
-                          ),
-                          items: [
-                            for (final p in kPrefectures)
-                              DropdownMenuItem(value: p, child: Text(p)),
+                    validator: (v) => _check(
+                      () => validatePostalCode(postalCodeDigits(v ?? '')),
+                    ),
+                  ),
+                  KeyedSubtree(
+                    key: kNewUserPrefectureKey,
+                    child: DropdownButtonFormField<String>(
+                      key: _prefectureKey,
+                      isExpanded: true,
+                      menuMaxHeight: 320,
+                      decoration: const InputDecoration(
+                        labelText: '都道府県',
+                      ),
+                      items: [
+                        for (final p in kPrefectures)
+                          DropdownMenuItem(value: p, child: Text(p)),
+                      ],
+                      onChanged: (value) => _prefecture = value,
+                      validator: (v) =>
+                          _check(() => validatePrefecture(v ?? '')),
+                    ),
+                  ),
+                ] else
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SizedBox(
+                        width: 168,
+                        child: TextFormField(
+                          key: kNewUserPostalCodeKey,
+                          controller: _postalCode,
+                          keyboardType: TextInputType.number,
+                          textInputAction: TextInputAction.next,
+                          inputFormatters: [
+                            FilteringTextInputFormatter.digitsOnly,
+                            LengthLimitingTextInputFormatter(7),
                           ],
-                          // 郵便番号から入れるときは didChange で値を差し替える。その際ここが呼ばれるので、常に設定しておく
-                          onChanged: (value) => _prefecture = value,
-                          validator: (v) =>
-                              _check(() => validatePrefecture(v ?? '')),
+                          onChanged: _onPostalCodeChanged,
+                          decoration: InputDecoration(
+                            labelText: '郵便番号',
+                            hintText: '3730000',
+                            prefixText: '〒 ',
+                            suffixIcon: _postalSearching
+                                ? const Padding(
+                                    padding: EdgeInsets.all(12),
+                                    child: SizedBox(
+                                      width: 16,
+                                      height: 16,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    ),
+                                  )
+                                : null,
+                          ),
+                          validator: (v) => _check(
+                            () => validatePostalCode(postalCodeDigits(v ?? '')),
+                          ),
                         ),
                       ),
-                    ),
-                  ],
-                ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        // テストからは外側のキーで探す（中身は値を後から差し替えるため別のキーを持つ）
+                        child: KeyedSubtree(
+                          key: kNewUserPrefectureKey,
+                          child: DropdownButtonFormField<String>(
+                            key: _prefectureKey,
+                            isExpanded: true,
+                            menuMaxHeight: 320,
+                            decoration: const InputDecoration(
+                              labelText: '都道府県',
+                            ),
+                            items: [
+                              for (final p in kPrefectures)
+                                DropdownMenuItem(value: p, child: Text(p)),
+                            ],
+                            // 郵便番号から入れるときは didChange で値を差し替える。その際ここが呼ばれるので、常に設定しておく
+                            onChanged: (value) => _prefecture = value,
+                            validator: (v) =>
+                                _check(() => validatePrefecture(v ?? '')),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 if (_postalMessage != null)
                   Text(_postalMessage!, style: muted),
                 TextFormField(
@@ -780,7 +883,8 @@ class _UserCreateScreenState extends State<UserCreateScreen> {
                   keyboardType: TextInputType.emailAddress,
                   textInputAction: TextInputAction.next,
                   decoration: const InputDecoration(
-                    labelText: '学校配布メールアドレス①（Microsoft・任意）',
+                    labelText: '学校配布メール①',
+                    helperText: 'Microsoft・任意',
                   ),
                   validator: (v) => _check(
                     () => validateOptionalEmail(v ?? '', '学校配布メールアドレス①'),
@@ -793,7 +897,8 @@ class _UserCreateScreenState extends State<UserCreateScreen> {
                     keyboardType: TextInputType.emailAddress,
                     textInputAction: TextInputAction.next,
                     decoration: const InputDecoration(
-                      labelText: '学校配布メールアドレス②（Google・任意）',
+                      labelText: '学校配布メール②',
+                      helperText: 'Google・任意',
                     ),
                     validator: (v) => _check(
                       () => validateOptionalEmail(v ?? '', '学校配布メールアドレス②'),

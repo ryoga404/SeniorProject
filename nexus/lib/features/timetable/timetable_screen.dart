@@ -7,7 +7,9 @@ import '../auth/mono_form_theme.dart';
 import '../auth/user.dart';
 import '../school_class/class_repository.dart';
 import '../school_class/school_class.dart';
+import '../shell/app_shell.dart';
 import '../shell/app_sidebar.dart';
+import '../shell/mono_list_widgets.dart';
 import '../subject/subject_repository.dart';
 import 'timetable_dialogs.dart';
 import 'timetable_entry.dart';
@@ -397,11 +399,12 @@ class _TimetableScreenState extends State<TimetableScreen>
   @override
   Widget build(BuildContext context) {
     final wide = MediaQuery.sizeOf(context).width >= _kWideBreakpoint;
+    final shellEmbedded = MobileShellHost.isEmbedded(context);
     if (widget.embedded) {
-      // 幅が狭いときは共通サイドバーが出ないので、上部バーの戻るボタンで戻る
+      // 外側の単一シェル（AppBar / Drawer）内なら重複する AppBar を出さない
       return Scaffold(
         backgroundColor: kMonoBackground,
-        appBar: wide ? null : AppBar(title: const Text('時間割')),
+        appBar: (wide || shellEmbedded) ? null : AppBar(title: const Text('時間割')),
         body: _loading
             ? const Center(child: CircularProgressIndicator())
             : _buildMain(),
@@ -445,15 +448,18 @@ class _TimetableScreenState extends State<TimetableScreen>
   /// サイドバーを除いた、時間割本体
   Widget _buildMain() {
     final controller = _tabController;
+    final compact = isCompactViewport(context);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(24, 24, 24, 0),
+      padding: compact
+          ? const EdgeInsets.fromLTRB(12, 8, 12, 0)
+          : const EdgeInsets.fromLTRB(24, 24, 24, 0),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _buildWeekBar(),
           _buildControls(),
           if (controller != null) ...[
-            const SizedBox(height: 8),
+            SizedBox(height: compact ? 4 : 8),
             TabBar(
               controller: controller,
               isScrollable: true,
@@ -461,13 +467,18 @@ class _TimetableScreenState extends State<TimetableScreen>
               tabs: [for (final c in _tabClasses) _buildTab(c)],
             ),
           ],
-          const SizedBox(height: 12),
+          SizedBox(height: compact ? 8 : 12),
           Expanded(child: _buildWeekPager()),
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 12),
-            child: Text(
-              '※ 休講は赤いマス・赤文字、教室変更は赤文字、科目試験は青いマス・青文字です。セルをタップすると詳細を表示します。',
-              style: TextStyle(fontSize: 12, color: Colors.black54),
+          SafeArea(
+            top: false,
+            child: Padding(
+              padding: EdgeInsets.symmetric(vertical: compact ? 6 : 12),
+              child: Text(
+                compact
+                    ? '※ 赤:休講・教室変更 / 青:科目試験（横スクロール・セルタップで詳細）'
+                    : '※ 休講は赤いマス・赤文字、教室変更は赤文字、科目試験は青いマス・青文字です。セルをタップすると詳細を表示します。',
+                style: const TextStyle(fontSize: 11.5, color: Colors.black54),
+              ),
             ),
           ),
         ],
@@ -600,9 +611,11 @@ class _TimetableScreenState extends State<TimetableScreen>
         : '${monday.month}/${monday.day}（月）〜'
               '${sunday.month}/${sunday.day}（日）';
 
+    final compact = isCompactViewport(context);
     return Wrap(
       alignment: WrapAlignment.spaceBetween,
       crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 8,
       runSpacing: 8,
       children: [
         Row(
@@ -613,9 +626,18 @@ class _TimetableScreenState extends State<TimetableScreen>
               icon: Icons.chevron_left,
               onTap: () => _goToPage(_weekPage - 1),
             ),
-            const SizedBox(width: 12),
-            Text(label, style: theme.textTheme.titleMedium),
-            const SizedBox(width: 12),
+            SizedBox(width: compact ? 8 : 12),
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: compact
+                    ? theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600)
+                    : theme.textTheme.titleMedium,
+              ),
+            ),
+            SizedBox(width: compact ? 8 : 12),
             _SquareButton(
               tooltip: _dayView ? '次の日' : '次の週',
               icon: Icons.chevron_right,
@@ -632,9 +654,10 @@ class _TimetableScreenState extends State<TimetableScreen>
               onTap: _refreshWeek,
               loading: _refreshing,
             ),
-            const SizedBox(width: 12),
+            SizedBox(width: compact ? 8 : 12),
             _ViewToggle(
               dayView: _dayView,
+              compact: compact,
               onChanged: _setDayView,
             ),
           ],
@@ -646,8 +669,11 @@ class _TimetableScreenState extends State<TimetableScreen>
   /// 左右スワイプで週間表示は週単位、日別表示は日単位に移動するグリッド。
   /// 週が変わって年度が変わると、その年度のクラスのタブに切り替わる。
   Widget _buildWeekPager() {
+    // 狭い画面の週間表示では曜日列を横スクロールするため、PageView 横スワイプとの競合を防ぐ
+    final disablePageSwipe = !_dayView && isCompactViewport(context);
     return PageView.builder(
       controller: _weekController,
+      physics: disablePageSwipe ? const NeverScrollableScrollPhysics() : null,
       itemCount: _pageRange * 2 + 1,
       onPageChanged: (page) {
         setState(() {
@@ -714,11 +740,144 @@ class _TimetableScreenState extends State<TimetableScreen>
 
     return LayoutBuilder(
       builder: (context, constraints) {
+        final compact = isCompactViewport(context);
+        final periodColWidth = compact ? 52.0 : _periodColumnWidth;
+        const minDayColWidth = 92.0;
+        final needsHorizontalScroll = !_dayView && compact;
+
         // 画面に余裕があれば縦に引き伸ばし、足りなければスクロールさせる
         final fitted =
             (constraints.maxHeight - _headerHeight - _eventRowHeight) /
                 kPeriodCount;
         final rowHeight = math.max(_minRowHeight, fitted);
+
+        if (needsHorizontalScroll) {
+          final daysTotalWidth = days.length * minDayColWidth;
+          final periodColumn = SizedBox(
+            width: periodColWidth,
+            child: Column(
+              children: [
+                SizedBox(
+                  height: _headerHeight,
+                  child: _frame(child: const SizedBox.expand()),
+                ),
+                SizedBox(
+                  height: _eventRowHeight,
+                  child: _frame(
+                    child: Center(
+                      child: Text(
+                        '行事',
+                        style: theme.textTheme.titleSmall
+                            ?.copyWith(fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                  ),
+                ),
+                for (var period = 1; period <= kPeriodCount; period++)
+                  SizedBox(
+                    height: rowHeight,
+                    child: _frame(
+                      child: Center(
+                        child: Text(
+                          '$period限',
+                          style: theme.textTheme.titleSmall
+                              ?.copyWith(fontWeight: FontWeight.bold),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          );
+
+          final daysGrid = SizedBox(
+            width: daysTotalWidth,
+            child: Column(
+              children: [
+                SizedBox(
+                  height: _headerHeight,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (var i = 0; i < days.length; i++)
+                        SizedBox(
+                          width: minDayColWidth,
+                          child: _buildDayHeader(days[i], dates[i]),
+                        ),
+                    ],
+                  ),
+                ),
+                SizedBox(
+                  height: _eventRowHeight,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (final date in dates)
+                        SizedBox(
+                          width: minDayColWidth,
+                          child: _frame(
+                            highlight: _isToday(date),
+                            child: _TimetableEventCell(
+                              key: timetableEventCellKey(classId, date),
+                              event: _events[(classId, date)],
+                              editing: _editing && !widget.personalEditing,
+                              onTap: () => _onEventTap(classId, date),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                for (var period = 1; period <= kPeriodCount; period++)
+                  SizedBox(
+                    height: rowHeight,
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (final date in dates)
+                          SizedBox(
+                            width: minDayColWidth,
+                            child: _frame(
+                              highlight: _isToday(date),
+                              child: _TimetableCell(
+                                key: timetableCellKey(classId, date, period),
+                                entry: _entries[(classId, date, period)],
+                                editing: _editing,
+                                onTap: () => _onCellTap(classId, date, period),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          );
+
+          return SingleChildScrollView(
+            child: DecoratedBox(
+              decoration: const BoxDecoration(
+                border: Border(
+                  top: BorderSide(color: _kLine, width: 1),
+                  left: BorderSide(color: _kLine, width: 1),
+                ),
+              ),
+              position: DecorationPosition.foreground,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  periodColumn,
+                  Expanded(
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: daysGrid,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }
 
         return SingleChildScrollView(
           child: DecoratedBox(
@@ -737,7 +896,7 @@ class _TimetableScreenState extends State<TimetableScreen>
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       SizedBox(
-                        width: _periodColumnWidth,
+                        width: periodColWidth,
                         child: _frame(child: const SizedBox.expand()),
                       ),
                       for (var i = 0; i < days.length; i++)
@@ -752,7 +911,7 @@ class _TimetableScreenState extends State<TimetableScreen>
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       SizedBox(
-                        width: _periodColumnWidth,
+                        width: periodColWidth,
                         child: _frame(
                           child: Center(
                             child: Text(
@@ -785,7 +944,7 @@ class _TimetableScreenState extends State<TimetableScreen>
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         SizedBox(
-                          width: _periodColumnWidth,
+                          width: periodColWidth,
                           child: _frame(
                             child: Center(
                               child: Text(
@@ -848,11 +1007,11 @@ class _SquareButton extends StatelessWidget {
         child: InkWell(
           onTap: loading ? null : onTap,
           child: SizedBox(
-            width: 40,
-            height: 36,
+            width: 44,
+            height: 44,
             child: loading
                 ? const Padding(
-                    padding: EdgeInsets.all(10),
+                    padding: EdgeInsets.all(12),
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
                 : Icon(icon, size: 22),
@@ -865,10 +1024,15 @@ class _SquareButton extends StatelessWidget {
 
 /// 「週間 / 日別」の切り替え。選ばれている方を淡いグレーにする
 class _ViewToggle extends StatelessWidget {
-  const _ViewToggle({required this.dayView, required this.onChanged});
+  const _ViewToggle({
+    required this.dayView,
+    required this.onChanged,
+    this.compact = false,
+  });
 
   final bool dayView;
   final ValueChanged<bool> onChanged;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -897,8 +1061,8 @@ class _ViewToggle extends StatelessWidget {
       child: InkWell(
         onTap: onTap,
         child: SizedBox(
-          width: 88,
-          height: 36,
+          width: compact ? 72 : 88,
+          height: 44,
           child: Center(
             child: Text(label, style: Theme.of(context).textTheme.bodyMedium),
           ),

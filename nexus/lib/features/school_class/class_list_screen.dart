@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../auth/mono_form_theme.dart';
 import '../auth/user.dart';
+import '../shell/app_shell.dart';
 import '../shell/mono_list_widgets.dart';
 import 'class_form_screen.dart';
 import 'class_repository.dart';
@@ -135,23 +136,30 @@ class _ClassListScreenState extends State<ClassListScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final shellEmbedded = MobileShellHost.isEmbedded(context);
+    final compact = isCompactViewport(context);
     return Theme(
       data: monoScreenTheme(Theme.of(context)),
       child: Scaffold(
         backgroundColor: kMonoBackground,
-        appBar: AppBar(title: const Text('クラス')),
-        body: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-          child: MonoPanel(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _buildToolbar(),
-                if (widget.showFilters && _filterCount > 0)
-                  _buildActiveFilters(),
-                const Divider(height: 1),
-                Expanded(child: _buildList()),
-              ],
+        appBar: shellEmbedded ? null : AppBar(title: const Text('クラス')),
+        body: SafeArea(
+          top: false,
+          child: Padding(
+            padding: compact
+                ? const EdgeInsets.fromLTRB(8, 8, 8, 8)
+                : const EdgeInsets.fromLTRB(16, 8, 16, 16),
+            child: MonoPanel(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _buildToolbar(),
+                  if (widget.showFilters && _filterCount > 0)
+                    _buildActiveFilters(),
+                  const Divider(height: 1),
+                  Expanded(child: _buildList()),
+                ],
+              ),
             ),
           ),
         ),

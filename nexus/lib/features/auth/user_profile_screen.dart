@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../shell/app_shell.dart';
+import '../shell/mono_list_widgets.dart';
 import 'auth_repository.dart';
 import 'icon_image.dart';
 import 'image_picker_service.dart';
@@ -95,38 +97,49 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('ユーザー'),
-        bottom: _busy
-            ? const PreferredSize(
-                preferredSize: Size.fromHeight(2),
-                child: LinearProgressIndicator(minHeight: 2),
-              )
-            : null,
-      ),
-      body: FutureBuilder<UserProfile>(
-        future: _profile,
-        builder: (context, snapshot) {
-          if (snapshot.connectionState != ConnectionState.done) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          final profile = snapshot.data;
-          if (profile == null) {
-            final error = snapshot.error;
-            return Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Text(
-                  error is AuthException ? error.message : 'ユーザー情報を読み込めませんでした',
-                  textAlign: TextAlign.center,
-                ),
+    final shellEmbedded = MobileShellHost.isEmbedded(context);
+    final body = FutureBuilder<UserProfile>(
+      future: _profile,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        final profile = snapshot.data;
+        if (profile == null) {
+          final error = snapshot.error;
+          return Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Text(
+                error is AuthException ? error.message : 'ユーザー情報を読み込めませんでした',
+                textAlign: TextAlign.center,
               ),
-            );
-          }
-          return _buildContent(context, profile);
-        },
-      ),
+            ),
+          );
+        }
+        return _buildContent(context, profile);
+      },
+    );
+    return Scaffold(
+      appBar: shellEmbedded
+          ? null
+          : AppBar(
+              title: const Text('ユーザー'),
+              bottom: _busy
+                  ? const PreferredSize(
+                      preferredSize: Size.fromHeight(2),
+                      child: LinearProgressIndicator(minHeight: 2),
+                    )
+                  : null,
+            ),
+      body: shellEmbedded && _busy
+          ? Column(
+              children: [
+                const LinearProgressIndicator(minHeight: 2),
+                Expanded(child: body),
+              ],
+            )
+          : body,
     );
   }
 
@@ -134,9 +147,15 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
     final theme = Theme.of(context);
     final user = profile.user;
     final creatable = user.role.creatableRoles;
+    final compact = isCompactViewport(context);
 
     return ListView(
-      padding: const EdgeInsets.all(24),
+      padding: EdgeInsets.fromLTRB(
+        compact ? 16 : 24,
+        compact ? 16 : 24,
+        compact ? 16 : 24,
+        MediaQuery.paddingOf(context).bottom + 24,
+      ),
       children: [
         _buildHeader(context, profile),
         const SizedBox(height: 24),
@@ -311,6 +330,30 @@ class _Row extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final stackNarrow = MediaQuery.sizeOf(context).width < 460;
+    final valueWidget = sensitive
+        ? SensitiveInfoValue(value: value, label: label)
+        : Text(value, key: valueKey);
+
+    if (stackNarrow) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              label,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 2),
+            valueWidget,
+          ],
+        ),
+      );
+    }
+
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: Row(
@@ -325,11 +368,8 @@ class _Row extends StatelessWidget {
               ),
             ),
           ),
-          Expanded(
-            child: sensitive
-                ? SensitiveInfoValue(value: value, label: label)
-                : Text(value, key: valueKey),
-          ),
+          const SizedBox(width: 12),
+          Expanded(child: valueWidget),
         ],
       ),
     );

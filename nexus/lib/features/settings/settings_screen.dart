@@ -6,6 +6,8 @@ import '../records/attendance_rules.dart';
 import '../records/grade_scale.dart';
 import '../application/application_repository.dart';
 import '../application/approval_route_settings_view.dart';
+import '../shell/app_shell.dart';
+import '../shell/mono_list_widgets.dart';
 import 'academic_config.dart';
 import 'academic_settings_view.dart';
 import 'app_feature.dart';
@@ -115,22 +117,25 @@ class SettingsScreen extends StatelessWidget {
     final approvalRepository = applicationRepository;
     final approvalActor = approvalActorUserId;
     final showApprovalRoute = approvalRepository != null && approvalActor != null;
+    final shellEmbedded = MobileShellHost.isEmbedded(context);
     if (attendance == null &&
         grade == null &&
         academic == null &&
         !showApprovalRoute) {
       return Scaffold(
-        appBar: AppBar(
-          title: Text(
-            section == null ? '設定' : '設定 ・ ${section!.label}',
-          ),
-        ),
+        appBar: shellEmbedded
+            ? null
+            : AppBar(
+                title: Text(
+                  section == null ? '設定' : '設定 ・ ${section!.label}',
+                ),
+              ),
         body: showFeatureToggles
             ? _FeatureSettingsView(
                 settings: settings,
                 isFeatureVisible: isFeatureVisible,
               )
-            : const SizedBox.expand(),
+            : const MonoMessage('現在変更できる設定項目はありません'),
       );
     }
     final tabs = <(SettingsSection, Widget)>[
@@ -172,23 +177,35 @@ class SettingsScreen extends StatelessWidget {
       for (final tab in tabs) {
         if (tab.$1 == selected) {
           return Scaffold(
-            appBar: AppBar(title: Text('設定 ・ ${selected.label}')),
+            appBar: shellEmbedded
+                ? null
+                : AppBar(title: Text('設定 ・ ${selected.label}')),
             body: tab.$2,
           );
         }
       }
     }
+    final tabBar = TabBar(
+      key: kSettingsTabsKey,
+      isScrollable: true,
+      tabAlignment: TabAlignment.start,
+      tabs: [for (final tab in tabs) Tab(text: tab.$1.label)],
+    );
+    final tabView = TabBarView(children: [for (final tab in tabs) tab.$2]);
     return DefaultTabController(
       length: tabs.length,
       child: Scaffold(
-        appBar: AppBar(
-          title: const Text('設定'),
-          bottom: TabBar(
-            key: kSettingsTabsKey,
-            tabs: [for (final tab in tabs) Tab(text: tab.$1.label)],
-          ),
-        ),
-        body: TabBarView(children: [for (final tab in tabs) tab.$2]),
+        appBar: shellEmbedded
+            ? null
+            : AppBar(title: const Text('設定'), bottom: tabBar),
+        body: shellEmbedded
+            ? Column(
+                children: [
+                  Material(color: Colors.white, child: tabBar),
+                  Expanded(child: tabView),
+                ],
+              )
+            : tabView,
       ),
     );
   }
@@ -256,7 +273,12 @@ class _AttendanceSettingsView extends StatelessWidget {
       builder: (context, _) {
         final rules = settings.rules;
         return ListView(
-          padding: const EdgeInsets.symmetric(vertical: 8),
+          padding: EdgeInsets.fromLTRB(
+            0,
+            8,
+            0,
+            MediaQuery.paddingOf(context).bottom + 16,
+          ),
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
@@ -463,7 +485,13 @@ class _GradeSettingsViewState extends State<_GradeSettingsView> {
         ];
 
         return ListView(
-          padding: const EdgeInsets.symmetric(vertical: 8),
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          padding: EdgeInsets.fromLTRB(
+            0,
+            8,
+            0,
+            MediaQuery.paddingOf(context).bottom + 16,
+          ),
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
@@ -508,7 +536,9 @@ class _GradeSettingsViewState extends State<_GradeSettingsView> {
                         : null,
                   ),
                   const SizedBox(width: 12),
-                  Text('段階評価', style: theme.textTheme.bodyLarge),
+                  Flexible(
+                    child: Text('段階評価', style: theme.textTheme.bodyLarge),
+                  ),
                 ],
               ),
             ),
@@ -620,6 +650,7 @@ class _ThresholdEditDialogState extends State<_ThresholdEditDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
+      scrollable: true,
       title: Text(widget.title),
       content: TextField(
         controller: _controller,
@@ -690,57 +721,87 @@ class _GradeUpperRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final compact = MediaQuery.sizeOf(context).width < 520;
+    final stepper = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        IconButton.outlined(
+          key: gradeDownKey(index),
+          tooltip: '減らす',
+          icon: const Icon(Icons.remove),
+          onPressed: value > min ? () => onThresholdChanged(value - 1) : null,
+        ),
+        InkWell(
+          onTap: onThresholdTap,
+          borderRadius: BorderRadius.circular(6),
+          child: SizedBox(
+            width: 52,
+            height: 44,
+            child: Center(
+              child: Text(
+                '$value',
+                key: gradeValueKey(index),
+                textAlign: TextAlign.center,
+                style: theme.textTheme.titleLarge,
+              ),
+            ),
+          ),
+        ),
+        IconButton.outlined(
+          key: gradeUpKey(index),
+          tooltip: '増やす',
+          icon: const Icon(Icons.add),
+          onPressed: value < max ? () => onThresholdChanged(value + 1) : null,
+        ),
+        const SizedBox(width: 6),
+        Text('点以上', style: theme.textTheme.bodyMedium),
+      ],
+    );
+    final deleteBtn = IconButton(
+      key: gradeDeleteKey(index),
+      tooltip: '削除',
+      icon: const Icon(Icons.delete_outline),
+      onPressed: onDelete,
+    );
+    final labelField = _gradeLabelField(
+      key: gradeLabelFieldKey(index),
+      controller: controller,
+      onChanged: onLabelChanged,
+    );
+
+    if (compact) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+        child: Card(
+          margin: EdgeInsets.zero,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 8, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Expanded(child: stepper),
+                    deleteBtn,
+                  ],
+                ),
+                const SizedBox(height: 8),
+                labelField,
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
       child: Row(
         children: [
-          IconButton.outlined(
-            key: gradeDownKey(index),
-            visualDensity: VisualDensity.compact,
-            tooltip: '減らす',
-            icon: const Icon(Icons.remove),
-            onPressed: value > min ? () => onThresholdChanged(value - 1) : null,
-          ),
-          InkWell(
-            onTap: onThresholdTap,
-            borderRadius: BorderRadius.circular(6),
-            child: SizedBox(
-              width: 48,
-              height: 40,
-              child: Center(
-                child: Text(
-                  '$value',
-                  key: gradeValueKey(index),
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.titleLarge,
-                ),
-              ),
-            ),
-          ),
-          IconButton.outlined(
-            key: gradeUpKey(index),
-            visualDensity: VisualDensity.compact,
-            tooltip: '増やす',
-            icon: const Icon(Icons.add),
-            onPressed: value < max ? () => onThresholdChanged(value + 1) : null,
-          ),
-          const SizedBox(width: 6),
-          Text('点以上', style: theme.textTheme.bodyMedium),
+          stepper,
           const SizedBox(width: 8),
-          Expanded(
-            child: _gradeLabelField(
-              key: gradeLabelFieldKey(index),
-              controller: controller,
-              onChanged: onLabelChanged,
-            ),
-          ),
-          IconButton(
-            key: gradeDeleteKey(index),
-            visualDensity: VisualDensity.compact,
-            tooltip: '削除',
-            icon: const Icon(Icons.delete_outline),
-            onPressed: onDelete,
-          ),
+          Expanded(child: labelField),
+          deleteBtn,
         ],
       ),
     );
@@ -765,6 +826,49 @@ class _GradeLowestRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final compact = MediaQuery.sizeOf(context).width < 520;
+    final labelField = _gradeLabelField(
+      key: gradeLabelFieldKey(index),
+      controller: controller,
+      onChanged: onLabelChanged,
+    );
+    final deleteBtn = IconButton(
+      key: gradeDeleteKey(index),
+      tooltip: '削除',
+      icon: const Icon(Icons.delete_outline),
+      onPressed: onDelete,
+    );
+
+    if (compact) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+        child: Card(
+          margin: EdgeInsets.zero,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 8, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '$threshold点未満は',
+                        style: theme.textTheme.bodyMedium,
+                      ),
+                    ),
+                    deleteBtn,
+                  ],
+                ),
+                const SizedBox(height: 8),
+                labelField,
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
       child: Row(
@@ -778,20 +882,8 @@ class _GradeLowestRow extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 8),
-          Expanded(
-            child: _gradeLabelField(
-              key: gradeLabelFieldKey(index),
-              controller: controller,
-              onChanged: onLabelChanged,
-            ),
-          ),
-          IconButton(
-            key: gradeDeleteKey(index),
-            visualDensity: VisualDensity.compact,
-            tooltip: '削除',
-            icon: const Icon(Icons.delete_outline),
-            onPressed: onDelete,
-          ),
+          Expanded(child: labelField),
+          deleteBtn,
         ],
       ),
     );

@@ -27,6 +27,7 @@ class AppSidebar extends StatelessWidget {
     this.accountAvatar,
     this.onAccountTap,
     this.accountMenu = const [],
+    this.inDrawer = false,
   });
 
   final List<Widget> children;
@@ -46,16 +47,21 @@ class AppSidebar extends StatelessWidget {
   /// アカウント名をタップしたときの動作。省略すると何も起きない
   final VoidCallback? onAccountTap;
 
+  /// ドロワー内で表示しているか。`true` のときはメニューを右にはみ出させず上方向に開く
+  final bool inDrawer;
+
   Widget _accountTile(BuildContext context, {required Widget child}) {
     if (accountMenu.isEmpty) {
       return InkWell(onTap: onAccountTap, child: child);
     }
-    // メニューはサイドバーの右横に出す（画面の下端に収まらなければ自動で上にずれる）
+    // 広い画面ではサイドバーの右横に、ドロワー内では画面外に見切れないよう真上に出す
     return LayoutBuilder(
       builder: (context, constraints) => PopupMenuButton<SidebarMenuAction>(
         tooltip: '',
         position: PopupMenuPosition.over,
-        offset: Offset(constraints.maxWidth + 4, 0),
+        offset: inDrawer
+            ? Offset(12, -(accountMenu.length * 48.0 + 16))
+            : Offset(constraints.maxWidth + 4, 0),
         padding: EdgeInsets.zero,
         elevation: 4,
         color: Colors.white,
@@ -152,10 +158,10 @@ class AppSidebar extends StatelessWidget {
                         ],
                       ),
                     ),
-                    // メニューが横に開くことを示す
+                    // メニューが開くことを示す
                     if (accountMenu.isNotEmpty)
-                      const Icon(
-                        Icons.chevron_right,
+                      Icon(
+                        inDrawer ? Icons.expand_less : Icons.chevron_right,
                         size: 20,
                         color: kMonoGrey,
                       ),
@@ -222,47 +228,50 @@ class SidebarItem extends StatelessWidget {
         child: InkWell(
           onTap: onTap,
           hoverColor: kMonoSoft,
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(
-              compact ? 28 : 12,
-              compact ? 8 : 10,
-              12,
-              compact ? 8 : 10,
-            ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    label,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                      color: selected || !compact ? kMonoInk : const Color(0xFF3A3A3A),
-                    ),
-                  ),
-                ),
-                if (badge > 0) ...[
-                  const SizedBox(width: 8),
-                  Container(
-                    constraints: const BoxConstraints(minWidth: 20),
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: kMonoInk,
-                      borderRadius: BorderRadius.circular(999),
-                    ),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 44),
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                compact ? 28 : 12,
+                compact ? 10 : 11,
+                12,
+                compact ? 10 : 11,
+              ),
+              child: Row(
+                children: [
+                  Expanded(
                     child: Text(
-                      '$badge',
-                      style: const TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        color: Colors.white,
+                      label,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                        color: selected || !compact ? kMonoInk : const Color(0xFF3A3A3A),
                       ),
                     ),
                   ),
+                  if (badge > 0) ...[
+                    const SizedBox(width: 8),
+                    Container(
+                      constraints: const BoxConstraints(minWidth: 20),
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: kMonoInk,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        '$badge',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
         ),
@@ -331,27 +340,30 @@ class _SidebarAccordionState extends State<SidebarAccordion> {
             onTap: _toggle,
             borderRadius: BorderRadius.circular(8),
             hoverColor: kMonoSoft,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      widget.label,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w500,
-                        color: kMonoInk,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 44),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 11, 12, 11),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        widget.label,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w500,
+                          color: kMonoInk,
+                        ),
                       ),
                     ),
-                  ),
-                  Icon(
-                    _expanded ? Icons.expand_less : Icons.expand_more,
-                    size: 20,
-                    color: kMonoGrey,
-                  ),
-                ],
+                    Icon(
+                      _expanded ? Icons.expand_less : Icons.expand_more,
+                      size: 20,
+                      color: kMonoGrey,
+                    ),
+                  ],
+                ),
               ),
             ),
           ),

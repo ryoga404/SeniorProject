@@ -105,66 +105,86 @@ class _CourseDialogState extends State<_CourseDialog> {
       _formKey.currentState?.validate();
     } on ClassRepositoryException catch (e) {
       if (!mounted) return;
-      setState(() => _saving = false);
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(e.message)));
+      setState(() {
+        _saving = false;
+        _submitError = e.message;
+      });
     }
   }
+
+  String? _submitError;
 
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
       title: Text(_isEdit ? '学科の編集' : '学科の追加'),
-      content: SizedBox(
-        width: 400,
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 400),
         child: SingleChildScrollView(
-        child: Form(
-          key: _formKey,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextFormField(
-                key: const ValueKey('course_id'),
-                controller: _idController,
-                enabled: !_isEdit,
-                decoration: const InputDecoration(
-                  labelText: '学科ID',
-                  border: OutlineInputBorder(),
+          child: Form(
+            key: _formKey,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextFormField(
+                  key: const ValueKey('course_id'),
+                  controller: _idController,
+                  enabled: !_isEdit,
+                  decoration: const InputDecoration(
+                    labelText: '学科ID',
+                    border: OutlineInputBorder(),
+                  ),
+                  textInputAction: TextInputAction.next,
+                  onChanged: (_) {
+                    if (_idError != null || _submitError != null) {
+                      setState(() {
+                        _idError = null;
+                        _submitError = null;
+                      });
+                    }
+                  },
+                  validator: (v) => _idError ?? _required(v, '学科ID'),
                 ),
-                textInputAction: TextInputAction.next,
-                onChanged: (_) {
-                  if (_idError != null) setState(() => _idError = null);
-                },
-                validator: (v) => _idError ?? _required(v, '学科ID'),
-              ),
-              const SizedBox(height: 16),
-              TextFormField(
-                key: const ValueKey('course_name'),
-                controller: _nameController,
-                decoration: const InputDecoration(
-                  labelText: '学科名',
-                  border: OutlineInputBorder(),
+                const SizedBox(height: 16),
+                TextFormField(
+                  key: const ValueKey('course_name'),
+                  controller: _nameController,
+                  decoration: const InputDecoration(
+                    labelText: '学科名',
+                    border: OutlineInputBorder(),
+                  ),
+                  textInputAction: TextInputAction.next,
+                  validator: (v) => _required(v, '学科名'),
                 ),
-                textInputAction: TextInputAction.next,
-                validator: (v) => _required(v, '学科名'),
-              ),
-              const SizedBox(height: 16),
-              TextFormField(
-                key: const ValueKey('course_years'),
-                controller: _yearsController,
-                decoration: const InputDecoration(
-                  labelText: '修業年限（年）',
-                  border: OutlineInputBorder(),
+                const SizedBox(height: 16),
+                TextFormField(
+                  key: const ValueKey('course_years'),
+                  controller: _yearsController,
+                  decoration: const InputDecoration(
+                    labelText: '修業年限（年）',
+                    border: OutlineInputBorder(),
+                  ),
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  textInputAction: TextInputAction.done,
+                  onFieldSubmitted: (_) => _saving ? null : _save(),
+                  validator: _validateYears,
                 ),
-                keyboardType: TextInputType.number,
-                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                textInputAction: TextInputAction.done,
-                validator: _validateYears,
-              ),
-            ],
+                if (_submitError != null) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    _submitError!,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                      fontSize: 13,
+                    ),
+                  ),
+                ],
+              ],
+            ),
           ),
         ),
-      ),
       ),
       actions: [
         TextButton(

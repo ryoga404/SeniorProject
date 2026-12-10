@@ -261,53 +261,55 @@ class _ClassFormScreenState extends State<ClassFormScreen> {
 
   Widget _buildForm() {
     const muted = TextStyle(fontSize: 12, color: kMonoGrey);
+    final stackIdYear = MediaQuery.sizeOf(context).width < 440;
+    final idField = TextFormField(
+      key: const ValueKey('class_id'),
+      controller: _idController,
+      enabled: !_isEdit,
+      decoration: const InputDecoration(labelText: 'クラスID'),
+      textInputAction: TextInputAction.next,
+      autovalidateMode: AutovalidateMode.onUserInteraction,
+      onChanged: (_) {
+        if (_idError != null) setState(() => _idError = null);
+      },
+      validator: (v) => _idError ?? _required(v, 'クラスID'),
+    );
+    final yearField = TextFormField(
+      key: const ValueKey('class_year'),
+      controller: _yearController,
+      enabled: !_isEdit,
+      decoration: const InputDecoration(labelText: '年度（西暦）'),
+      keyboardType: TextInputType.number,
+      inputFormatters: [
+        FilteringTextInputFormatter.digitsOnly,
+        LengthLimitingTextInputFormatter(4),
+      ],
+      textInputAction: TextInputAction.next,
+      validator: _validateYear,
+    );
 
     return Form(
       key: _formKey,
       // 項目が少ないので、確実に全部構築されるよう Column をスクロールさせる
       child: SingleChildScrollView(
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _section('クラス情報', [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    flex: 3,
-                    child: TextFormField(
-                      key: const ValueKey('class_id'),
-                      controller: _idController,
-                      enabled: !_isEdit,
-                      decoration: const InputDecoration(labelText: 'クラスID'),
-                      textInputAction: TextInputAction.next,
-                      autovalidateMode: AutovalidateMode.onUserInteraction,
-                      onChanged: (_) {
-                        if (_idError != null) setState(() => _idError = null);
-                      },
-                      validator: (v) => _idError ?? _required(v, 'クラスID'),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    flex: 2,
-                    child: TextFormField(
-                      key: const ValueKey('class_year'),
-                      controller: _yearController,
-                      enabled: !_isEdit,
-                      decoration: const InputDecoration(labelText: '年度（西暦）'),
-                      keyboardType: TextInputType.number,
-                      inputFormatters: [
-                        FilteringTextInputFormatter.digitsOnly,
-                        LengthLimitingTextInputFormatter(4),
-                      ],
-                      textInputAction: TextInputAction.next,
-                      validator: _validateYear,
-                    ),
-                  ),
-                ],
-              ),
+              if (stackIdYear) ...[
+                idField,
+                yearField,
+              ] else
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(flex: 3, child: idField),
+                    const SizedBox(width: 12),
+                    Expanded(flex: 2, child: yearField),
+                  ],
+                ),
               TextFormField(
                 key: const ValueKey('class_name'),
                 controller: _nameController,
@@ -358,7 +360,10 @@ class _ClassFormScreenState extends State<ClassFormScreen> {
             for (final course in _courseOptions)
               DropdownMenuItem<String>(
                 value: course.id,
-                child: Text('${course.name}（${course.id}）'),
+                child: Text(
+                  '${course.name}（${course.id}）',
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
           ],
           onChanged: _isEdit
@@ -392,28 +397,64 @@ class _ClassFormScreenState extends State<ClassFormScreen> {
           Text('学科を選ぶと学年を選べます', style: muted)
         else if (_isMixed)
           // 学科混合だけは、学年を複数選べる（少なくとも1つは選んだままにする）
-          SegmentedButton<int>(
-            showSelectedIcon: false,
-            multiSelectionEnabled: true,
-            emptySelectionAllowed: false,
-            segments: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
               for (var g = 1; g <= course.years; g++)
-                ButtonSegment<int>(value: g, label: Text('$g年')),
+                Builder(
+                  builder: (context) {
+                    final selected = _mixedGrades.contains(g);
+                    return FilterChip(
+                      label: Text('$g年'),
+                      selected: selected,
+                      showCheckmark: false,
+                      selectedColor: kMonoInk,
+                      backgroundColor: Colors.white,
+                      side: BorderSide(color: selected ? kMonoInk : kMonoLine),
+                      labelStyle: TextStyle(
+                        color: selected ? Colors.white : kMonoInk,
+                        fontWeight: selected ? FontWeight.w600 : null,
+                      ),
+                      onSelected: (value) {
+                        setState(() {
+                          final next = {
+                            for (final x in _mixedGrades)
+                              if (x <= course.years) x,
+                          };
+                          if (value) {
+                            next.add(g);
+                          } else if (next.length > 1) {
+                            next.remove(g);
+                          }
+                          _mixedGrades = next;
+                        });
+                      },
+                    );
+                  },
+                ),
             ],
-            selected: {for (final g in _mixedGrades) if (g <= course.years) g},
-            onSelectionChanged: (selection) =>
-                setState(() => _mixedGrades = selection),
           )
         else
-          SegmentedButton<int>(
-            showSelectedIcon: false,
-            segments: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
               for (var g = 1; g <= course.years; g++)
-                ButtonSegment<int>(value: g, label: Text('$g年')),
+                ChoiceChip(
+                  label: Text('$g年'),
+                  selected: _grade == g,
+                  showCheckmark: false,
+                  selectedColor: kMonoInk,
+                  backgroundColor: Colors.white,
+                  side: BorderSide(color: _grade == g ? kMonoInk : kMonoLine),
+                  labelStyle: TextStyle(
+                    color: _grade == g ? Colors.white : kMonoInk,
+                    fontWeight: _grade == g ? FontWeight.w600 : null,
+                  ),
+                  onSelected: (_) => setState(() => _grade = g),
+                ),
             ],
-            selected: {_grade},
-            onSelectionChanged: (selection) =>
-                setState(() => _grade = selection.first),
           ),
       ],
     );

@@ -143,16 +143,18 @@ class _CourseListScreenState extends State<CourseListScreen> {
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('学科の確認'),
-        content: SizedBox(
-          width: 360,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              MonoInfoRow(label: '学科ID', value: course.id),
-              MonoInfoRow(label: '学科名', value: course.name),
-              MonoInfoRow(label: '修業年限', value: '${course.years}年'),
-              MonoInfoRow(label: 'クラス数', value: '$count'),
-            ],
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 360),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                MonoInfoRow(label: '学科ID', value: course.id),
+                MonoInfoRow(label: '学科名', value: course.name),
+                MonoInfoRow(label: '修業年限', value: '${course.years}年'),
+                MonoInfoRow(label: 'クラス数', value: '$count'),
+              ],
+            ),
           ),
         ),
         actions: [
@@ -180,18 +182,23 @@ class _CourseListScreenState extends State<CourseListScreen> {
                 surfaceTintColor: Colors.transparent,
                 elevation: 0,
               ),
-        body: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-          child: MonoPanel(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _buildToolbar(),
-                const Divider(height: 1),
-                if (!_loading && _error == null && _courses.isNotEmpty)
-                  _buildColumnHeader(),
-                Expanded(child: _buildList()),
-              ],
+        body: SafeArea(
+          top: false,
+          child: Padding(
+            padding: isCompactViewport(context)
+                ? const EdgeInsets.fromLTRB(8, 8, 8, 8)
+                : const EdgeInsets.fromLTRB(16, 8, 16, 16),
+            child: MonoPanel(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _buildToolbar(),
+                  const Divider(height: 1),
+                  if (!_loading && _error == null && _courses.isNotEmpty)
+                    _buildColumnHeader(),
+                  Expanded(child: _buildList()),
+                ],
+              ),
             ),
           ),
         ),
@@ -202,23 +209,31 @@ class _CourseListScreenState extends State<CourseListScreen> {
   Widget _buildToolbar() {
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-      child: Row(
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 8,
+        runSpacing: 8,
         children: [
-          const Text(
-            '学科一覧',
-            style: TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w700,
-              color: kMonoInk,
-            ),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                '学科一覧',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  color: kMonoInk,
+                ),
+              ),
+              const SizedBox(width: 10),
+              if (!_loading && _error == null)
+                Text(
+                  '${_courses.length}件',
+                  style: const TextStyle(fontSize: 13, color: kMonoGrey),
+                ),
+            ],
           ),
-          const SizedBox(width: 10),
-          if (!_loading && _error == null)
-            Text(
-              '${_courses.length}件',
-              style: const TextStyle(fontSize: 13, color: kMonoGrey),
-            ),
-          const Spacer(),
           if (widget.canManage)
             FilledButton.icon(
               key: kCourseAddButtonKey,
@@ -267,7 +282,6 @@ class _CourseListScreenState extends State<CourseListScreen> {
         ? IconButton(
             key: courseDeleteKey(course.id),
             tooltip: '削除',
-            visualDensity: VisualDensity.compact,
             icon: const Icon(Icons.delete_outline, color: kMonoGrey),
             onPressed: () => _delete(course),
           )

@@ -151,20 +151,31 @@ class _ClassRoomFilesScreenState extends State<ClassRoomFilesScreen> {
     }
   }
 
-  Future<void> _download(ClassFile file) async {
+  Future<void> _download(
+    ClassFile file, {
+    BuildContext? messengerContext,
+  }) async {
     if (_busy) return;
     setState(() => _busy = true);
+    void notify(String message) {
+      final ctx = (messengerContext != null && messengerContext.mounted)
+          ? messengerContext
+          : (mounted ? context : null);
+      if (ctx == null) return;
+      ScaffoldMessenger.of(ctx)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(message)));
+    }
+
     try {
       final bytes = await widget.repository.readFile(file.id);
       final saved = await widget.fileService.saveFile(file.name, bytes);
-      if (mounted && saved) _showMessage('「${file.name}」を保存しました');
+      if (saved) notify('「${file.name}」を保存しました');
     } on ClassRoomException catch (e) {
-      if (mounted) {
-        _showMessage(e.message);
-        await _load();
-      }
+      notify(e.message);
+      if (mounted) await _load();
     } catch (_) {
-      if (mounted) _showMessage('「${file.name}」を保存できませんでした');
+      notify('「${file.name}」を保存できませんでした');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -184,18 +195,25 @@ class _ClassRoomFilesScreenState extends State<ClassRoomFilesScreen> {
       MaterialPageRoute(
         builder: (routeContext) => Theme(
           data: monoScreenTheme(Theme.of(routeContext)),
-          child: Scaffold(
-            appBar: AppBar(
-              title: Text(file.name),
-              actions: [
-                IconButton(
-                  tooltip: 'ダウンロード',
-                  icon: const Icon(Icons.download_outlined),
-                  onPressed: () => _download(file),
-                ),
-              ],
+          child: Builder(
+            builder: (scaffoldContext) => Scaffold(
+              appBar: AppBar(
+                title: Text(file.name),
+                actions: [
+                  IconButton(
+                    tooltip: 'ダウンロード',
+                    icon: const Icon(Icons.download_outlined),
+                    onPressed: () =>
+                        _download(file, messengerContext: scaffoldContext),
+                  ),
+                ],
+              ),
+              body: _previewBody(
+                file,
+                bytes,
+                messengerContext: scaffoldContext,
+              ),
             ),
-            body: _previewBody(file, bytes),
           ),
         ),
       ),
@@ -203,7 +221,11 @@ class _ClassRoomFilesScreenState extends State<ClassRoomFilesScreen> {
   }
 
   /// 中身を読み込んでから [FilePreview] を出す
-  Widget _previewBody(ClassFile file, Future<Uint8List> bytes) {
+  Widget _previewBody(
+    ClassFile file,
+    Future<Uint8List> bytes, {
+    BuildContext? messengerContext,
+  }) {
     return FutureBuilder<Uint8List>(
       key: ValueKey('class_file_preview_${file.id}'),
       future: bytes,
@@ -217,7 +239,8 @@ class _ClassRoomFilesScreenState extends State<ClassRoomFilesScreen> {
         return FilePreview(
           name: file.name,
           bytes: snapshot.data!,
-          onDownload: () => _download(file),
+          onDownload: () =>
+              _download(file, messengerContext: messengerContext),
         );
       },
     );
@@ -316,9 +339,13 @@ class _ClassRoomFilesScreenState extends State<ClassRoomFilesScreen> {
                 )
               : null,
         ),
-        body: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-          child: MonoPanel(
+        body: SafeArea(
+          top: false,
+          child: Padding(
+            padding: isCompactViewport(context)
+                ? const EdgeInsets.fromLTRB(8, 8, 8, 8)
+                : const EdgeInsets.fromLTRB(16, 8, 16, 16),
+            child: MonoPanel(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -349,6 +376,7 @@ class _ClassRoomFilesScreenState extends State<ClassRoomFilesScreen> {
             ),
           ),
         ),
+        ),
       ),
     );
   }
@@ -362,23 +390,21 @@ class _ClassRoomFilesScreenState extends State<ClassRoomFilesScreen> {
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           ConstrainedBox(
-            constraints: const BoxConstraints(minWidth: 220, maxWidth: 360),
-            child: SizedBox(
-              height: 40,
-              child: TextField(
-                controller: _search,
-                decoration: const InputDecoration(
-                  hintText: 'ファイル名で検索',
-                  prefixIcon: Icon(Icons.search, size: 20),
-                  isDense: true,
-                  contentPadding: EdgeInsets.symmetric(horizontal: 12),
-                ),
-                onChanged: (_) => _load(),
+            constraints: const BoxConstraints(minWidth: 200, maxWidth: 360),
+            child: TextField(
+              controller: _search,
+              decoration: const InputDecoration(
+                hintText: 'ファイル名で検索',
+                prefixIcon: Icon(Icons.search, size: 20),
+                isDense: true,
+                contentPadding:
+                    EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               ),
+              onChanged: (_) => _load(),
             ),
           ),
           SizedBox(
-            width: 140,
+            width: 132,
             child: DropdownButtonFormField<ClassFileSort>(
               initialValue: _sort,
               isExpanded: true,
@@ -482,29 +508,63 @@ class _ClassRoomFilesScreenState extends State<ClassRoomFilesScreen> {
             style: const TextStyle(fontSize: 12, color: kMonoGrey),
           ),
           onTap: _busy ? null : () => _open(file, split: split),
-          trailing: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              IconButton(
-                tooltip: 'ダウンロード',
-                visualDensity: VisualDensity.compact,
-                icon: const Icon(Icons.download_outlined, color: kMonoGrey),
-                onPressed: _busy ? null : () => _download(file),
-              ),
-              if (canManageClassRoomContent(
-                ownerId: file.uploaderId,
-                ownerRole: file.uploaderRole,
-                actorId: widget.actorId ?? widget.authorName,
-                actorRole: widget.actorRole ?? UserRole.admin,
-              ))
+          trailing: () {
+            final canDelete = canManageClassRoomContent(
+              ownerId: file.uploaderId,
+              ownerRole: file.uploaderRole,
+              actorId: widget.actorId ?? widget.authorName,
+              actorRole: widget.actorRole ?? UserRole.admin,
+            );
+            if (isCompactViewport(context) && canDelete) {
+              return PopupMenuButton<String>(
+                tooltip: '操作',
+                enabled: !_busy,
+                icon: const Icon(Icons.more_vert, color: kMonoGrey),
+                onSelected: (value) {
+                  if (value == 'download') _download(file);
+                  if (value == 'delete') _delete(file);
+                },
+                itemBuilder: (_) => const [
+                  PopupMenuItem(
+                    value: 'download',
+                    child: Row(
+                      children: [
+                        Icon(Icons.download_outlined, size: 18),
+                        SizedBox(width: 8),
+                        Text('ダウンロード'),
+                      ],
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: 'delete',
+                    child: Row(
+                      children: [
+                        Icon(Icons.delete_outline, size: 18),
+                        SizedBox(width: 8),
+                        Text('削除'),
+                      ],
+                    ),
+                  ),
+                ],
+              );
+            }
+            return Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
                 IconButton(
-                  tooltip: '削除',
-                  visualDensity: VisualDensity.compact,
-                  icon: const Icon(Icons.delete_outline, color: kMonoGrey),
-                  onPressed: _busy ? null : () => _delete(file),
+                  tooltip: 'ダウンロード',
+                  icon: const Icon(Icons.download_outlined, color: kMonoGrey),
+                  onPressed: _busy ? null : () => _download(file),
                 ),
-            ],
-          ),
+                if (canDelete)
+                  IconButton(
+                    tooltip: '削除',
+                    icon: const Icon(Icons.delete_outline, color: kMonoGrey),
+                    onPressed: _busy ? null : () => _delete(file),
+                  ),
+              ],
+            );
+          }(),
         );
       },
     );

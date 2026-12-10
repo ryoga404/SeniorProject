@@ -8,14 +8,22 @@ import '../auth/mono_form_theme.dart';
 /// これ以上の幅なら、一覧を表形式（列を横に並べる）で出す
 const double kMonoWideBreakpoint = 640;
 
+/// スマホ幅（コンパクト画面）の境界。これ未満ではダイアログの余白を詰めたり、
+/// フォーム系モーダルをフルスクリーン化する
+const double kMonoCompactBreakpoint = 600;
+
+/// 現在の画面幅がスマホ等のコンパクト幅か
+bool isCompactViewport(BuildContext context) =>
+    MediaQuery.sizeOf(context).width < kMonoCompactBreakpoint;
+
 /// ツールバー用の小さめボタン。[monoFormTheme] のボタンは幅いっぱいなので、ここで上書きする
 final ButtonStyle kMonoCompactFilled = FilledButton.styleFrom(
-  minimumSize: const Size(0, 40),
+  minimumSize: const Size(0, 44),
   padding: const EdgeInsets.symmetric(horizontal: 16),
 );
 
 final ButtonStyle kMonoCompactOutlined = OutlinedButton.styleFrom(
-  minimumSize: const Size(0, 40),
+  minimumSize: const Size(0, 44),
   padding: const EdgeInsets.symmetric(horizontal: 14),
 );
 
@@ -56,6 +64,7 @@ ThemeData monoDialogTheme(ThemeData base) {
     dialogTheme: DialogThemeData(
       backgroundColor: Colors.white,
       surfaceTintColor: Colors.transparent,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(14),
         side: const BorderSide(color: kMonoLine),
@@ -102,6 +111,112 @@ Future<T?> showMonoDialog<T>({
       child: Builder(builder: builder),
     ),
   );
+}
+
+/// スマホ幅（`< 600px`）ではフルスクリーンモーダル、広い画面では従来の角丸ダイアログで開く
+/// モノトーンの汎用フレーム。キーボード展開時でもフォームや検索一覧が溢れない。
+class ResponsiveMonoDialog extends StatelessWidget {
+  const ResponsiveMonoDialog({
+    super.key,
+    required this.title,
+    required this.body,
+    this.actions = const [],
+    this.desktopWidth = 440,
+    this.desktopMaxHeight,
+    this.scrollable = false,
+    this.closeTooltip = '閉じる',
+    this.onClose,
+  });
+
+  final Widget title;
+  final Widget body;
+  final List<Widget> actions;
+  final double desktopWidth;
+  final double? desktopMaxHeight;
+  final bool scrollable;
+  final String closeTooltip;
+  final VoidCallback? onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final compact = isCompactViewport(context);
+    if (compact) {
+      return Dialog.fullscreen(
+        backgroundColor: kMonoBackground,
+        child: Scaffold(
+          backgroundColor: kMonoBackground,
+          appBar: AppBar(
+            backgroundColor: Colors.white,
+            foregroundColor: kMonoInk,
+            surfaceTintColor: Colors.transparent,
+            elevation: 0,
+            leading: IconButton(
+              icon: const Icon(Icons.close),
+              tooltip: closeTooltip,
+              onPressed: onClose ?? () => Navigator.of(context).pop(),
+            ),
+            title: title,
+            bottom: const PreferredSize(
+              preferredSize: Size.fromHeight(1),
+              child: Divider(height: 1, color: kMonoLine),
+            ),
+          ),
+          body: scrollable
+              ? SingleChildScrollView(
+                  keyboardDismissBehavior:
+                      ScrollViewKeyboardDismissBehavior.onDrag,
+                  padding: const EdgeInsets.all(16),
+                  child: body,
+                )
+              : Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: body,
+                ),
+          bottomNavigationBar: actions.isEmpty
+              ? null
+              : Material(
+                  color: Colors.white,
+                  child: SafeArea(
+                    top: false,
+                    child: Container(
+                      decoration: const BoxDecoration(
+                        border: Border(top: BorderSide(color: kMonoLine)),
+                      ),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 12,
+                      ),
+                      child: Wrap(
+                        alignment: WrapAlignment.end,
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: actions,
+                      ),
+                    ),
+                  ),
+                ),
+        ),
+      );
+    }
+
+    final screenHeight = MediaQuery.sizeOf(context).height;
+    final maxH = desktopMaxHeight ?? screenHeight * 0.75;
+    final content = ConstrainedBox(
+      constraints: BoxConstraints(
+        maxWidth: desktopWidth,
+        maxHeight: maxH,
+      ),
+      child: SizedBox(
+        width: desktopWidth,
+        child: scrollable ? SingleChildScrollView(child: body) : body,
+      ),
+    );
+    return AlertDialog(
+      title: title,
+      content: content,
+      actions: actions,
+    );
+  }
 }
 
 /// 白地・細い枠線の角丸パネル。中の行を押したときに波紋が出るよう Material にしてある

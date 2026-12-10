@@ -131,6 +131,7 @@ class ApplicationDetailDialog extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 14, 8, 14),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Container(
             width: 40,
@@ -148,21 +149,30 @@ class ApplicationDetailDialog extends StatelessWidget {
               children: [
                 Text(
                   application.typeLabel,
+                  maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
-                    fontSize: 18,
+                    fontSize: 17,
                     fontWeight: FontWeight.bold,
                     color: kAppInk,
                   ),
                 ),
-                Text(
-                  '申請日 $date',
-                  style: const TextStyle(fontSize: 12, color: kAppGrey),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    ApplicationStatusBadge(status: application.status),
+                    Text(
+                      '申請日 $date',
+                      style: const TextStyle(fontSize: 12, color: kAppGrey),
+                    ),
+                  ],
                 ),
               ],
             ),
           ),
-          ApplicationStatusBadge(status: application.status),
           IconButton(
             tooltip: '閉じる',
             onPressed: () => Navigator.of(context).pop(),
@@ -209,6 +219,7 @@ class ApplicationDetailDialog extends StatelessWidget {
                     style: const TextStyle(fontSize: 13, color: kAppGrey),
                   ),
                 ),
+                const SizedBox(width: 12),
                 Expanded(
                   child: Text(
                     shown[i].$2,

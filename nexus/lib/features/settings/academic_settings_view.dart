@@ -292,9 +292,13 @@ class _AcademicSettingsViewState extends State<AcademicSettingsView> {
     final noteStyle = theme.textTheme.bodySmall
         ?.copyWith(color: theme.colorScheme.onSurfaceVariant);
 
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+    return Column(
       children: [
+        Expanded(
+          child: ListView(
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+            children: [
         Text('学期', style: sectionStyle),
         const SizedBox(height: 4),
         Text(
@@ -330,9 +334,10 @@ class _AcademicSettingsViewState extends State<AcademicSettingsView> {
                   children: [
                     ReorderableDragStartListener(
                       index: i,
-                      child: const Padding(
-                        padding: EdgeInsets.all(8),
-                        child: Icon(Icons.drag_handle),
+                      child: const SizedBox(
+                        width: 44,
+                        height: 44,
+                        child: Center(child: Icon(Icons.drag_handle)),
                       ),
                     ),
                     Expanded(
@@ -404,7 +409,7 @@ class _AcademicSettingsViewState extends State<AcademicSettingsView> {
                   : null,
             ),
             const SizedBox(width: 12),
-            Text('学年', style: theme.textTheme.bodyLarge),
+            Flexible(child: Text('学年', style: theme.textTheme.bodyLarge)),
           ],
         ),
         const SizedBox(height: 8),
@@ -440,37 +445,60 @@ class _AcademicSettingsViewState extends State<AcademicSettingsView> {
               onChanged: (_) => setState(() {}),
             ),
           ),
-        const SizedBox(height: 16),
-        if (problem != null)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Text(
-              problem,
-              style: theme.textTheme.bodyMedium
-                  ?.copyWith(color: theme.colorScheme.error),
-            ),
-          ),
-        Row(
-          children: [
-            Expanded(
-              child: FilledButton(
-                key: kAcademicSaveKey,
-                onPressed: dirty && problem == null && !_saving ? _save : null,
-                child: Text(_saving ? '保存中…' : '保存する'),
-              ),
-            ),
-            const SizedBox(width: 12),
-            TextButton(
-              key: kAcademicResetKey,
-              onPressed: dirty && !_saving ? _reset : null,
-              child: const Text('元に戻す'),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 12),
         Text(
           '科目で使われている学期は削除できません。学年の数も、科目がある学年より少なくはできません。',
           style: noteStyle,
+        ),
+      ],
+          ),
+        ),
+        Material(
+          color: Colors.white,
+          child: SafeArea(
+            top: false,
+            child: Container(
+              decoration: BoxDecoration(
+                border: Border(
+                  top: BorderSide(color: theme.dividerColor),
+                ),
+              ),
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (problem != null)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Text(
+                        problem,
+                        style: theme.textTheme.bodyMedium
+                            ?.copyWith(color: theme.colorScheme.error),
+                      ),
+                    ),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: FilledButton(
+                          key: kAcademicSaveKey,
+                          onPressed:
+                              dirty && problem == null && !_saving ? _save : null,
+                          child: Text(_saving ? '保存中…' : '保存する'),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      TextButton(
+                        key: kAcademicResetKey,
+                        onPressed: dirty && !_saving ? _reset : null,
+                        child: const Text('元に戻す'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
         ),
       ],
     );

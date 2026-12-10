@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../auth/auth_session.dart';
+import '../shell/app_shell.dart';
 import '../shell/mono_list_widgets.dart';
 import 'application.dart';
 import 'application_detail_dialog.dart';
@@ -301,10 +302,12 @@ class _ApplicationScreenState extends State<ApplicationScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final shellEmbedded = MobileShellHost.isEmbedded(context);
+    final showClassroomFab = !_isReviewer && _showClassroom;
     return Scaffold(
       backgroundColor: _bg,
       // 教室使用状況の画面でだけ、右下から教室使用届を作る（一覧には「新規申請」ボタンがある）
-      floatingActionButton: _isReviewer || !_showClassroom
+      floatingActionButton: !showClassroomFab
           ? null
           : FloatingActionButton.extended(
               onPressed: () => _openForm(classroom: true),
@@ -314,12 +317,13 @@ class _ApplicationScreenState extends State<ApplicationScreen> {
               label: const Text('申請作成'),
             ),
       body: SafeArea(
+        top: !shellEmbedded,
         child: _loading
             ? const Center(child: CircularProgressIndicator(color: _ink))
             : Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  _buildHeader(),
+                  _buildHeader(shellEmbedded: shellEmbedded),
                   Expanded(
                     // 学生も教室の空きを確認できる（登録・無効化は学生以外のみ）
                     child: _showClassroom
@@ -329,6 +333,7 @@ class _ApplicationScreenState extends State<ApplicationScreen> {
                             creatorUserId: widget.session.currentUser!.id,
                             canManage: _isReviewer,
                             canManageBlockedSlots: _isAdmin,
+                            bottomInset: showClassroomFab ? 80 : 0,
                           )
                         : _buildDashboard(),
                   ),
@@ -338,8 +343,60 @@ class _ApplicationScreenState extends State<ApplicationScreen> {
     );
   }
 
-  Widget _buildHeader() {
+  Widget _buildHeader({bool shellEmbedded = false}) {
     final updated = _lastUpdated;
+    final compact = isCompactViewport(context);
+    final segmented = SegmentedButton<bool>(
+      showSelectedIcon: false,
+      segments: [
+        ButtonSegment(
+          value: false,
+          icon: compact ? null : const Icon(Icons.list_alt, size: 18),
+          label: const Text('申請管理', maxLines: 1),
+        ),
+        ButtonSegment(
+          value: true,
+          icon: compact
+              ? null
+              : const Icon(Icons.meeting_room_outlined, size: 18),
+          label: const Text('教室使用状況', maxLines: 1),
+        ),
+      ],
+      selected: {_showClassroom},
+      onSelectionChanged: (value) =>
+          setState(() => _showClassroom = value.first),
+      style: ButtonStyle(
+        backgroundColor: WidgetStateProperty.resolveWith(
+          (states) =>
+              states.contains(WidgetState.selected) ? _ink : Colors.white,
+        ),
+        foregroundColor: WidgetStateProperty.resolveWith(
+          (states) =>
+              states.contains(WidgetState.selected) ? Colors.white : _ink,
+        ),
+        side: const WidgetStatePropertyAll(BorderSide(color: _line)),
+      ),
+    );
+
+    if (shellEmbedded) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(12, 8, 8, 4),
+        child: Row(
+          children: [
+            Expanded(child: segmented),
+            IconButton(
+              key: const ValueKey('application_list_reload'),
+              tooltip: updated == null
+                  ? '再読み込み'
+                  : '再読み込み（最終更新 ${_two(updated.hour)}:${_two(updated.minute)}）',
+              onPressed: _reload,
+              icon: const Icon(Icons.refresh, color: _ink),
+            ),
+          ],
+        ),
+      );
+    }
+
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
       child: Column(
@@ -361,9 +418,14 @@ class _ApplicationScreenState extends State<ApplicationScreen> {
                 ),
               ),
               if (updated != null)
-                Text(
-                  '最終更新：${_two(updated.hour)}:${_two(updated.minute)}',
-                  style: const TextStyle(fontSize: 12, color: _grey),
+                Flexible(
+                  flex: 0,
+                  child: Text(
+                    '最終更新：${_two(updated.hour)}:${_two(updated.minute)}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 12, color: _grey),
+                  ),
                 ),
               IconButton(
                 key: const ValueKey('application_list_reload'),
@@ -374,37 +436,7 @@ class _ApplicationScreenState extends State<ApplicationScreen> {
             ],
           ),
           const SizedBox(height: 4),
-          SegmentedButton<bool>(
-            showSelectedIcon: false,
-            segments: const [
-              ButtonSegment(
-                value: false,
-                icon: Icon(Icons.list_alt, size: 18),
-                label: Text('申請管理'),
-              ),
-              ButtonSegment(
-                value: true,
-                icon: Icon(Icons.meeting_room_outlined, size: 18),
-                label: Text('教室使用状況'),
-              ),
-            ],
-            selected: {_showClassroom},
-            onSelectionChanged: (value) =>
-                setState(() => _showClassroom = value.first),
-            style: ButtonStyle(
-              backgroundColor: WidgetStateProperty.resolveWith(
-                (states) => states.contains(WidgetState.selected)
-                    ? _ink
-                    : Colors.white,
-              ),
-              foregroundColor: WidgetStateProperty.resolveWith(
-                (states) => states.contains(WidgetState.selected)
-                    ? Colors.white
-                    : _ink,
-              ),
-              side: const WidgetStatePropertyAll(BorderSide(color: _line)),
-            ),
-          ),
+          segmented,
         ],
       ),
     );
@@ -432,7 +464,34 @@ class _ApplicationScreenState extends State<ApplicationScreen> {
       builder: (context, constraints) {
         const gap = 12.0;
         final width = constraints.maxWidth;
-        final perRow = width >= 720 ? 5 : (width >= 480 ? 3 : 2);
+        if (width < 480) {
+          return SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (var i = 0; i < _statusOrder.length; i++) ...[
+                  if (i > 0) const SizedBox(width: 8),
+                  SizedBox(
+                    width: 128,
+                    child: _StatusCard(
+                      key: ValueKey('application_card_${_statusOrder[i].name}'),
+                      status: _statusOrder[i],
+                      count: _count(_statusOrder[i]),
+                      selected: _selected == _statusOrder[i],
+                      compact: true,
+                      onTap: () => setState(
+                        () => _selected = _selected == _statusOrder[i]
+                            ? null
+                            : _statusOrder[i],
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          );
+        }
+        final perRow = width >= 720 ? 5 : 3;
         final cardWidth = ((width - gap * (perRow - 1)) / perRow).floorToDouble();
         return Wrap(
           spacing: gap,
@@ -568,12 +627,14 @@ class _StatusCard extends StatelessWidget {
     required this.count,
     required this.selected,
     required this.onTap,
+    this.compact = false,
   });
 
   final ApplicationStatus status;
   final int count;
   final bool selected;
   final VoidCallback onTap;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -592,33 +653,43 @@ class _StatusCard extends StatelessWidget {
         child: InkWell(
           onTap: onTap,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+            padding: EdgeInsets.symmetric(
+              horizontal: compact ? 10 : 12,
+              vertical: compact ? 10 : 14,
+            ),
             child: Row(
               children: [
                 Container(
-                  width: 40,
-                  height: 40,
+                  width: compact ? 32 : 40,
+                  height: compact ? 32 : 40,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
                     color: selected ? const Color(0xFF3A3A3A) : _soft,
                   ),
-                  child: Icon(_statusIcon(status), color: foreground, size: 22),
+                  child: Icon(
+                    _statusIcon(status),
+                    color: foreground,
+                    size: compact ? 18 : 22,
+                  ),
                 ),
-                const SizedBox(width: 10),
+                SizedBox(width: compact ? 8 : 10),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
                         status.label,
+                        maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(fontSize: 12, color: sub),
                       ),
                       Text.rich(
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         TextSpan(
                           text: '$count',
                           style: TextStyle(
-                            fontSize: 26,
+                            fontSize: compact ? 20 : 26,
                             fontWeight: FontWeight.bold,
                             color: foreground,
                           ),
@@ -626,7 +697,7 @@ class _StatusCard extends StatelessWidget {
                             TextSpan(
                               text: ' 件',
                               style: TextStyle(
-                                fontSize: 12,
+                                fontSize: 11,
                                 fontWeight: FontWeight.normal,
                                 color: sub,
                               ),
@@ -737,7 +808,7 @@ class _ApplicationTile extends StatelessWidget {
             children: [
               Text(
                 title,
-                maxLines: 1,
+                maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
                   fontWeight: FontWeight.bold,
@@ -766,14 +837,14 @@ class _ApplicationTile extends StatelessWidget {
           if (onApprove != null)
             IconButton(
               tooltip: '承認',
-              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
               onPressed: onApprove,
               icon: const Icon(Icons.check, color: _ink),
             ),
           if (onReject != null)
             IconButton(
               tooltip: '却下',
-              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
               onPressed: onReject,
               icon: const Icon(Icons.close, color: _ink),
             ),
@@ -781,14 +852,14 @@ class _ApplicationTile extends StatelessWidget {
           if (onEdit != null)
             IconButton(
               tooltip: '編集',
-              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
               onPressed: onEdit,
               icon: const Icon(Icons.edit_outlined, color: _ink),
             ),
           if (onWithdraw != null)
             IconButton(
               tooltip: '取り下げ',
-              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
               onPressed: onWithdraw,
               icon: const Icon(Icons.delete_outline, color: _ink),
             ),
@@ -1309,6 +1380,7 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
           ],
         );
       case 'classroom':
+        final compact = isCompactViewport(context);
         return Column(
           children: [
             DropdownButtonFormField<String>(
@@ -1317,12 +1389,16 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
               initialValue: _classrooms.any((c) => c.id == _classroomId)
                   ? _classroomId
                   : null,
+              isExpanded: true,
               decoration: const InputDecoration(labelText: '教室'),
               items: [
                 for (final classroom in _classrooms)
                   DropdownMenuItem(
                     value: classroom.id,
-                    child: Text(classroom.name),
+                    child: Text(
+                      classroom.name,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
               ],
               onChanged: _saving
@@ -1332,13 +1408,18 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
             const SizedBox(height: 16),
             _dateField(_fields['implementationDate']!, '使用日'),
             const SizedBox(height: 16),
-            Row(
-              children: [
-                Expanded(child: _timeField(_fields['periodStart']!, '開始時間')),
-                const SizedBox(width: 12),
-                Expanded(child: _timeField(_fields['periodEnd']!, '終了時間')),
-              ],
-            ),
+            if (compact) ...[
+              _timeField(_fields['periodStart']!, '開始時間'),
+              const SizedBox(height: 16),
+              _timeField(_fields['periodEnd']!, '終了時間'),
+            ] else
+              Row(
+                children: [
+                  Expanded(child: _timeField(_fields['periodStart']!, '開始時間')),
+                  const SizedBox(width: 12),
+                  Expanded(child: _timeField(_fields['periodEnd']!, '終了時間')),
+                ],
+              ),
             if (_classroomUsageLoading) ...[
               const SizedBox(height: 8),
               const Text(
@@ -1420,6 +1501,12 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
   }
 
   Widget _fieldsColumn(List<(String, String)> fields) {
+    const numberFields = {
+      'attendanceNumber',
+      'age',
+      'ticketCount',
+      'setCount',
+    };
     return Column(
       children: [
         for (var index = 0; index < fields.length; index++) ...[
@@ -1430,7 +1517,13 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
           }.contains(fields[index].$1))
             _dateField(_fields[fields[index].$1]!, fields[index].$2)
           else
-            _field(_fields[fields[index].$1]!, fields[index].$2),
+            _field(
+              _fields[fields[index].$1]!,
+              fields[index].$2,
+              keyboardType: numberFields.contains(fields[index].$1)
+                  ? TextInputType.number
+                  : null,
+            ),
           if (index < fields.length - 1) const SizedBox(height: 16),
         ],
       ],
@@ -1442,6 +1535,47 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final compact = isCompactViewport(context);
+    final formBody = SingleChildScrollView(
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      padding: EdgeInsets.all(compact ? 16 : 20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (_types.length > 1) ...[
+            _buildTypeSelect(),
+            const SizedBox(height: 20),
+          ],
+          _sectionLabel('申請者'),
+          _buildApplicant(),
+          const SizedBox(height: 20),
+          _sectionLabel('申請内容'),
+          KeyedSubtree(key: ValueKey(_type), child: _typeFields()),
+        ],
+      ),
+    );
+
+    if (compact) {
+      return Dialog.fullscreen(
+        backgroundColor: Colors.white,
+        child: Scaffold(
+          backgroundColor: Colors.white,
+          body: SafeArea(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _buildDialogHeader(),
+                const Divider(height: 1, color: _line),
+                Expanded(child: formBody),
+                const Divider(height: 1, color: _line),
+                _buildDialogFooter(),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
     return Dialog(
       insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
       clipBehavior: Clip.antiAlias,
@@ -1453,25 +1587,7 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
           children: [
             _buildDialogHeader(),
             const Divider(height: 1, color: _line),
-            Flexible(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(20),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (_types.length > 1) ...[
-                      _buildTypeSelect(),
-                      const SizedBox(height: 20),
-                    ],
-                    _sectionLabel('申請者'),
-                    _buildApplicant(),
-                    const SizedBox(height: 20),
-                    _sectionLabel('申請内容'),
-                    KeyedSubtree(key: ValueKey(_type), child: _typeFields()),
-                  ],
-                ),
-              ),
-            ),
+            Flexible(child: formBody),
             const Divider(height: 1, color: _line),
             _buildDialogFooter(),
           ],

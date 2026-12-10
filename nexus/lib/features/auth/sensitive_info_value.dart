@@ -25,7 +25,7 @@ class _SensitiveInfoValueState extends State<SensitiveInfoValue> {
 
   @override
   Widget build(BuildContext context) {
-    final size = widget.compact ? 32.0 : 40.0;
+    const double size = 44.0;
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
@@ -40,9 +40,8 @@ class _SensitiveInfoValueState extends State<SensitiveInfoValue> {
         IconButton(
           tooltip: '${widget.label}を${_visible ? '非表示' : '表示'}',
           onPressed: () => setState(() => _visible = !_visible),
-          visualDensity: VisualDensity.compact,
           padding: EdgeInsets.zero,
-          constraints: BoxConstraints(minWidth: size, minHeight: size),
+          constraints: const BoxConstraints(minWidth: size, minHeight: size),
           iconSize: widget.compact ? 18 : 20,
           icon: Icon(
             _visible

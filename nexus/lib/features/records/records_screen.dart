@@ -6,6 +6,7 @@ import '../subject/subject_repository.dart';
 import '../class_room/local_file_service.dart';
 import '../school_class/course.dart';
 import '../school_class/school_class.dart';
+import '../shell/app_shell.dart';
 import 'attendance_pdf.dart' show AttendancePdfFonts;
 import 'attendance_rules.dart';
 import 'grade_report_pdf.dart';
@@ -158,27 +159,79 @@ class _AcademicRecordsScreenState extends State<AcademicRecordsScreen>
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                TextField(controller: classId, decoration: const InputDecoration(labelText: 'クラスID')),
-                TextField(controller: studentId, decoration: const InputDecoration(labelText: '学生ユーザーID')),
-                TextField(controller: subjectId, decoration: const InputDecoration(labelText: '科目ID')),
+                TextField(
+                  controller: classId,
+                  textInputAction: TextInputAction.next,
+                  decoration: const InputDecoration(labelText: 'クラスID'),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: studentId,
+                  textInputAction: TextInputAction.next,
+                  decoration: const InputDecoration(labelText: '学生ユーザーID'),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: subjectId,
+                  textInputAction: TextInputAction.next,
+                  decoration: const InputDecoration(labelText: '科目ID'),
+                ),
+                const SizedBox(height: 12),
                 if (isGrade)
                   DropdownButton<String>(
                     value: term,
-                    items: [for (final item in kGradeTerms) DropdownMenuItem(value: item, child: Text(gradeTermLabel(item)))],
-                    onChanged: (value) => setDialogState(() => term = value ?? term),
+                    isExpanded: true,
+                    items: [
+                      for (final item in kGradeTerms)
+                        DropdownMenuItem(
+                          value: item,
+                          child: Text(
+                            gradeTermLabel(item),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                    ],
+                    onChanged: (value) =>
+                        setDialogState(() => term = value ?? term),
                   )
                 else ...[
-                  TextField(controller: period, decoration: const InputDecoration(labelText: '時限'), keyboardType: TextInputType.number),
+                  TextField(
+                    controller: period,
+                    textInputAction: TextInputAction.next,
+                    decoration: const InputDecoration(labelText: '時限'),
+                    keyboardType: TextInputType.number,
+                  ),
+                  const SizedBox(height: 12),
                   DropdownButton<AttendanceStatus>(
                     value: status,
-                    items: [for (final item in AttendanceStatus.values) DropdownMenuItem(value: item, child: Text(item.label))],
-                    onChanged: (value) => setDialogState(() => status = value ?? status),
+                    isExpanded: true,
+                    items: [
+                      for (final item in AttendanceStatus.values)
+                        DropdownMenuItem(
+                          value: item,
+                          child: Text(item.label),
+                        ),
+                    ],
+                    onChanged: (value) =>
+                        setDialogState(() => status = value ?? status),
                   ),
                 ],
-                if (isGrade)
-                  TextField(controller: score, decoration: const InputDecoration(labelText: '点数（0〜100）'), keyboardType: TextInputType.number),
-                TextField(controller: note, decoration: const InputDecoration(labelText: '備考')),
+                if (isGrade) ...[
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: score,
+                    textInputAction: TextInputAction.next,
+                    decoration: const InputDecoration(labelText: '点数（0〜100）'),
+                    keyboardType: TextInputType.number,
+                  ),
+                ],
+                const SizedBox(height: 12),
+                TextField(
+                  controller: note,
+                  decoration: const InputDecoration(labelText: '備考'),
+                ),
               ],
             ),
           ),
@@ -234,22 +287,36 @@ class _AcademicRecordsScreenState extends State<AcademicRecordsScreen>
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('出席・成績'),
-        bottom: TabBar(
-          controller: _tabs,
-          tabs: const [Tab(text: '出席'), Tab(text: '成績')],
-        ),
-      ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : _error != null
-              ? Center(child: Text(_error!))
-              : TabBarView(
-                  controller: _tabs,
-                  children: [_attendanceView(), _gradesView()],
+    final shellEmbedded = MobileShellHost.isEmbedded(context);
+    final tabBar = TabBar(
+      controller: _tabs,
+      tabs: const [Tab(text: '出席'), Tab(text: '成績')],
+    );
+    final body = _loading
+        ? const Center(child: CircularProgressIndicator())
+        : _error != null
+            ? Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Text(_error!, textAlign: TextAlign.center),
                 ),
+              )
+            : TabBarView(
+                controller: _tabs,
+                children: [_attendanceView(), _gradesView()],
+              );
+    return Scaffold(
+      appBar: shellEmbedded
+          ? null
+          : AppBar(title: const Text('出席・成績'), bottom: tabBar),
+      body: shellEmbedded
+          ? Column(
+              children: [
+                Material(color: Colors.white, child: tabBar),
+                Expanded(child: body),
+              ],
+            )
+          : body,
     );
   }
 
@@ -259,10 +326,11 @@ class _AcademicRecordsScreenState extends State<AcademicRecordsScreen>
     for (final record in _attendance) {
       bySubject.putIfAbsent(record.subjectId, () => []).add(record);
     }
+    final bottomPad = MediaQuery.paddingOf(context).bottom + (_canEdit ? 88 : 16);
     return Stack(
       children: [
         ListView(
-          padding: const EdgeInsets.all(12),
+          padding: EdgeInsets.fromLTRB(12, 12, 12, bottomPad),
           children: [
             if (!_canEdit)
               const Padding(
@@ -438,19 +506,33 @@ class _AcademicRecordsScreenState extends State<AcademicRecordsScreen>
         ],
       );
 
-  Widget _gradeList() => ListView.builder(
-            padding: const EdgeInsets.all(12),
-            itemCount: _grades.length,
-            itemBuilder: (context, index) {
-              final record = _grades[index];
-              return ListTile(
-                title: Text('${_subjectLabel(record.subjectId)} ・ ${gradeTermLabel(record.term)} ・ ${record.score}点（${widget.gradeScale.evaluate(record.score)}）'),
-                // 学生本人の画面では自分の成績だけなので、ユーザーIDは出さない
-                subtitle: _canEdit ? Text(record.studentId) : null,
-                trailing: Text(record.note),
-              );
-            },
-          );
+  Widget _gradeList() {
+    final bottomPad = MediaQuery.paddingOf(context).bottom + (_canEdit ? 88 : 16);
+    return ListView.builder(
+      padding: EdgeInsets.fromLTRB(12, 12, 12, bottomPad),
+      itemCount: _grades.length,
+      itemBuilder: (context, index) {
+        final record = _grades[index];
+        final details = [
+          if (_canEdit) record.studentId,
+          if (record.note.isNotEmpty) record.note,
+        ];
+        return ListTile(
+          title: Text(
+            '${_subjectLabel(record.subjectId)} ・ ${gradeTermLabel(record.term)} ・ ${record.score}点（${widget.gradeScale.evaluate(record.score)}）',
+          ),
+          // 学生本人の画面では自分の成績だけなので、ユーザーIDは出さない
+          subtitle: details.isEmpty
+              ? null
+              : Text(
+                  details.join('\n'),
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                ),
+        );
+      },
+    );
+  }
 
   String _subjectLabel(String subjectId) =>
       subjectId == 'HR' ? 'HR' : (_subjectNames[subjectId] ?? subjectId);
@@ -458,10 +540,13 @@ class _AcademicRecordsScreenState extends State<AcademicRecordsScreen>
   Widget _addButton(VoidCallback onPressed) => Positioned(
         right: 16,
         bottom: 16,
-        child: FloatingActionButton.extended(
-          onPressed: onPressed,
-          icon: const Icon(Icons.add),
-          label: const Text('登録'),
+        child: SafeArea(
+          top: false,
+          child: FloatingActionButton.extended(
+            onPressed: onPressed,
+            icon: const Icon(Icons.add),
+            label: const Text('登録'),
+          ),
         ),
       );
 }

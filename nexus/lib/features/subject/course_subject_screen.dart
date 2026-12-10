@@ -4,6 +4,7 @@ import '../auth/mono_form_theme.dart';
 import '../auth/user.dart';
 import '../school_class/class_repository.dart';
 import '../school_class/course_list_screen.dart';
+import '../shell/app_shell.dart';
 import 'subject_list_screen.dart';
 import 'subject_repository.dart';
 
@@ -48,16 +49,18 @@ class _CourseSubjectScreenState extends State<CourseSubjectScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final shellEmbedded = MobileShellHost.isEmbedded(context);
     return Theme(
       data: monoFormTheme(Theme.of(context)),
       child: Builder(
         builder: (context) => Scaffold(
           backgroundColor: kMonoBackground,
           body: SafeArea(
+            top: !shellEmbedded,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                _buildHeader(context),
+                _buildHeader(context, shellEmbedded: shellEmbedded),
                 Expanded(
                   child: _index == 0
                       ? CourseListScreen(
@@ -83,32 +86,37 @@ class _CourseSubjectScreenState extends State<CourseSubjectScreen> {
     );
   }
 
-  Widget _buildHeader(BuildContext context) {
+  Widget _buildHeader(BuildContext context, {bool shellEmbedded = false}) {
     final canPop = Navigator.of(context).canPop();
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+      padding: EdgeInsets.fromLTRB(16, shellEmbedded ? 4 : 12, 16, 0),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              if (canPop)
-                IconButton(
-                  tooltip: '戻る',
-                  icon: const Icon(Icons.arrow_back, color: kMonoInk),
-                  onPressed: () => Navigator.of(context).maybePop(),
+          if (!shellEmbedded) ...[
+            Row(
+              children: [
+                if (canPop)
+                  IconButton(
+                    tooltip: '戻る',
+                    icon: const Icon(Icons.arrow_back, color: kMonoInk),
+                    onPressed: () => Navigator.of(context).maybePop(),
+                  ),
+                const Expanded(
+                  child: Text(
+                    '学科・科目',
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.w700,
+                      color: kMonoInk,
+                    ),
+                  ),
                 ),
-              const Text(
-                '学科・科目',
-                style: TextStyle(
-                  fontSize: 22,
-                  fontWeight: FontWeight.w700,
-                  color: kMonoInk,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
+              ],
+            ),
+            const SizedBox(height: 8),
+          ],
           Row(
             children: [
               _TabLabel(
@@ -117,6 +125,7 @@ class _CourseSubjectScreenState extends State<CourseSubjectScreen> {
                 selected: _index == 0,
                 onTap: () => setState(() => _index = 0),
               ),
+              const SizedBox(width: 8),
               _TabLabel(
                 key: kCourseSubjectSubjectTabKey,
                 text: '授業科目',
@@ -149,23 +158,27 @@ class _TabLabel extends StatelessWidget {
   Widget build(BuildContext context) {
     return InkWell(
       onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.fromLTRB(4, 10, 4, 10),
-        margin: const EdgeInsets.only(right: 20),
-        decoration: BoxDecoration(
-          border: Border(
-            bottom: BorderSide(
-              color: selected ? kMonoInk : Colors.transparent,
-              width: 2,
+      borderRadius: const BorderRadius.vertical(top: Radius.circular(8)),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 46),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            border: Border(
+              bottom: BorderSide(
+                color: selected ? kMonoInk : Colors.transparent,
+                width: 2,
+              ),
             ),
           ),
-        ),
-        child: Text(
-          text,
-          style: TextStyle(
-            fontSize: 14,
-            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-            color: selected ? kMonoInk : kMonoGrey,
+          child: Text(
+            text,
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+              color: selected ? kMonoInk : kMonoGrey,
+            ),
           ),
         ),
       ),

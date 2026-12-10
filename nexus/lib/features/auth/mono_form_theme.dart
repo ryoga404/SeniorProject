@@ -33,7 +33,7 @@ ThemeData monoFormTheme(ThemeData base) {
       surface: Colors.white,
       onSurface: kMonoInk,
       onSurfaceVariant: kMonoGrey,
-      outline: kMonoLine,
+      outline: kMonoGrey,
       outlineVariant: kMonoLine,
       primaryContainer: kMonoSoft,
       onPrimaryContainer: kMonoInk,
@@ -74,6 +74,8 @@ ThemeData monoFormTheme(ThemeData base) {
       floatingLabelStyle: const TextStyle(color: kMonoInk),
       helperStyle: const TextStyle(color: kMonoGrey),
       prefixStyle: const TextStyle(color: kMonoInk),
+      errorMaxLines: 3,
+      helperMaxLines: 2,
     ),
     textSelectionTheme: const TextSelectionThemeData(cursorColor: kMonoInk),
     progressIndicatorTheme: const ProgressIndicatorThemeData(color: kMonoInk),
@@ -129,11 +131,36 @@ ThemeData monoFormTheme(ThemeData base) {
       style: OutlinedButton.styleFrom(
         foregroundColor: kMonoInk,
         side: const BorderSide(color: kMonoLine),
+        minimumSize: const Size(0, 44),
         shape: buttonShape,
       ),
     ),
     textButtonTheme: TextButtonThemeData(
-      style: TextButton.styleFrom(foregroundColor: kMonoInk),
+      style: TextButton.styleFrom(
+        foregroundColor: kMonoInk,
+        minimumSize: const Size(0, 44),
+      ),
+    ),
+    navigationBarTheme: NavigationBarThemeData(
+      backgroundColor: Colors.white,
+      surfaceTintColor: Colors.transparent,
+      indicatorColor: kMonoSoft,
+      elevation: 0,
+      height: 64,
+      iconTheme: WidgetStateProperty.resolveWith(
+        (states) => IconThemeData(
+          color: states.contains(WidgetState.selected) ? kMonoInk : kMonoGrey,
+        ),
+      ),
+      labelTextStyle: WidgetStateProperty.resolveWith(
+        (states) => TextStyle(
+          fontSize: 11,
+          fontWeight: states.contains(WidgetState.selected)
+              ? FontWeight.w700
+              : FontWeight.w500,
+          color: states.contains(WidgetState.selected) ? kMonoInk : kMonoGrey,
+        ),
+      ),
     ),
     checkboxTheme: CheckboxThemeData(
       fillColor: WidgetStateProperty.resolveWith(

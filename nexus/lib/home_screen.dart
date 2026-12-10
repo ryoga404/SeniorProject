@@ -37,6 +37,7 @@ import 'features/settings/attendance_settings.dart';
 import 'features/settings/feature_settings.dart';
 import 'features/settings/grade_settings.dart';
 import 'features/settings/settings_screen.dart';
+import 'features/shell/app_shell.dart';
 import 'features/shell/app_sidebar.dart';
 import 'features/shell/mono_list_widgets.dart';
 import 'features/subject/course_subject_screen.dart';
@@ -236,7 +237,12 @@ class _HomeScreenState extends State<HomeScreen> {
   /// 幅が広いとき、サイドバーの右側で画面を切り替える Navigator。
   /// サイドバーは作り直さず、この中身だけが変わる
   final GlobalKey<NavigatorState> _contentKey = GlobalKey<NavigatorState>();
+  final GlobalKey<ScaffoldState> _mobileScaffoldKey = GlobalKey<ScaffoldState>();
   late final _HomeRouteObserver _observer = _HomeRouteObserver(_onReturnedHome);
+
+  /// 狭い画面（単一シェル）で現在表示しているトップレベル画面（ホーム時は null）
+  Widget? _mobileScreen;
+  String _mobileTitle = 'NEXUS';
 
   /// サイドバーで選択中の項目（下線付き）。ホームなら [_homeSelected]、機能なら [_currentFeature]、
   /// 通知なら [_notificationsSelected]、チャットなら [_chatSelected]。設定・ユーザー系の画面ではどれも選ばれない
@@ -442,8 +448,21 @@ class _HomeScreenState extends State<HomeScreen> {
       return;
     }
     if (schoolClass == null || !mounted) return;
+    final targetClass = schoolClass;
+    if (!_isWide) {
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          builder: (_) => Theme(
+            data: monoScreenTheme(Theme.of(context)),
+            child: _classRoomScreen(targetClass, null),
+          ),
+        ),
+      );
+      if (mounted) await _loadToday();
+      return;
+    }
     await _push(
-      _classRoomScreen(schoolClass, null),
+      _classRoomScreen(targetClass, null),
       current: AppFeature.schoolClass,
     );
   }
@@ -549,7 +568,7 @@ class _HomeScreenState extends State<HomeScreen> {
   /// 画面を開き、戻ってきたら今日の時間割を読み込み直す（時間割を編集した直後でも最新になる）
   ///
   /// 幅が広いときは、サイドバーはそのままで右パネルの中身だけを即座に切り替える。
-  /// 幅が狭いときは、ドロワー付きの画面全体を重ねて開く。
+  /// 幅が狭いときは、単一シェル（AppBar / Drawer / ボトムナビ）の中身を切り替える。
   /// [current] はサイドバーで選択中にする機能、[notifications] は「通知」を選択中にするか。
   Future<void> _push(
     Widget screen, {
@@ -557,6 +576,7 @@ class _HomeScreenState extends State<HomeScreen> {
     bool notifications = false,
     bool chat = false,
     SettingsSection? settingsSection,
+    String? title,
   }) async {
     final featureScreen = Theme(
       data: monoScreenTheme(Theme.of(context)),
@@ -587,33 +607,25 @@ class _HomeScreenState extends State<HomeScreen> {
       ));
       return;
     }
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute(
-        builder: (_) => ListenableBuilder(
-          listenable: Listenable.merge([
-            _settings,
-            if (widget.notificationCenter != null) widget.notificationCenter!,
-            if (widget.chatCenter != null) widget.chatCenter!,
-          ]),
-          builder: (context, _) => Scaffold(
-            appBar: AppBar(title: const Text('NEXUS')),
-            drawer: Drawer(
-              child: _buildSidebar(
-                widget.session?.currentUser,
-                _settings.enabledFeatures,
-                inDrawer: true,
-                current: current,
-                notifications: notifications,
-                chat: chat,
-                settingsSection: settingsSection,
-              ),
-            ),
-            body: featureScreen,
-          ),
-        ),
-      ),
-    );
-    if (mounted) await _loadToday();
+    // 詳細画面などがルート上に積まれていれば戻してから単一シェルの中身を切り替える
+    Navigator.of(context).popUntil((route) => route.isFirst);
+    final resolvedTitle = title ??
+        (settingsSection != null
+            ? '設定 ・ ${settingsSection.label}'
+            : notifications
+                ? '通知'
+                : chat
+                    ? 'チャット'
+                    : current?.label ?? 'NEXUS');
+    setState(() {
+      _homeSelected = false;
+      _currentFeature = current;
+      _notificationsSelected = notifications;
+      _chatSelected = chat;
+      _settingsSection = settingsSection;
+      _mobileScreen = featureScreen;
+      _mobileTitle = resolvedTitle;
+    });
   }
 
   /// ホームに戻す
@@ -622,6 +634,16 @@ class _HomeScreenState extends State<HomeScreen> {
       _contentKey.currentState?.popUntil((route) => route.isFirst);
     } else {
       Navigator.of(context).popUntil((route) => route.isFirst);
+      setState(() {
+        _homeSelected = true;
+        _currentFeature = null;
+        _notificationsSelected = false;
+        _chatSelected = false;
+        _settingsSection = null;
+        _mobileScreen = null;
+        _mobileTitle = 'NEXUS';
+      });
+      unawaited(_loadToday());
     }
   }
 
@@ -702,6 +724,7 @@ class _HomeScreenState extends State<HomeScreen> {
         showFeatureToggles: !(user?.role.isStudent ?? false),
       ),
       settingsSection: section,
+      title: section != null ? '設定 ・ ${section.label}' : '設定',
     );
   }
 
@@ -791,6 +814,7 @@ class _HomeScreenState extends State<HomeScreen> {
         icons: session.icons,
         imagePicker: widget.imagePicker,
       ),
+      title: 'ユーザー情報',
     );
   }
 
@@ -804,6 +828,7 @@ class _HomeScreenState extends State<HomeScreen> {
         // 学生の所属学科（複数可）を選ぶための学科一覧
         classRepository: widget.classRepository,
       ),
+      title: 'ユーザー作成',
     );
   }
 
@@ -818,6 +843,7 @@ class _HomeScreenState extends State<HomeScreen> {
         icons: session.icons,
         classRepository: widget.classRepository,
       ),
+      title: 'ユーザー一覧',
     );
   }
 
@@ -882,11 +908,12 @@ class _HomeScreenState extends State<HomeScreen> {
     ];
     // ドロワーから開くときは、先にドロワーを閉じる
     VoidCallback act(VoidCallback action) => () {
-          if (inDrawer) Navigator.of(context).pop();
+          if (inDrawer) _mobileScaffoldKey.currentState?.closeDrawer();
           action();
         };
 
     return AppSidebar(
+      inDrawer: inDrawer,
       // 名前だけを出し、ロールはその下に小さく出す
       accountName: user?.displayName ?? 'アカウント名',
       accountRole: user?.role.label,
@@ -1078,6 +1105,88 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  /// 狭い画面用の下部ボトムナビゲーション。
+  /// ホーム・チャット・時間割・通知（利用可能なもの）と、ドロワーを開く「その他」を並べる。
+  Widget _buildMobileBottomNav(AppUser? user, List<AppFeature> allFeatures) {
+    final visibleFeatures = [
+      for (final f in allFeatures)
+        if (_featureVisibleTo(f, user)) f,
+    ];
+    final tabs = <_MobileNavItem>[
+      _MobileNavItem(
+        label: 'ホーム',
+        icon: Icons.home_outlined,
+        selectedIcon: Icons.home,
+        selected: _homeSelected,
+        onTap: _homeSelected ? null : _goHome,
+      ),
+      if (_canChat)
+        _MobileNavItem(
+          label: 'チャット',
+          icon: Icons.chat_bubble_outline,
+          selectedIcon: Icons.chat_bubble,
+          badge: widget.chatCenter?.unreadCount ?? 0,
+          selected: _chatSelected,
+          onTap: _chatSelected ? null : _openChat,
+        ),
+      if (visibleFeatures.contains(AppFeature.timetable))
+        _MobileNavItem(
+          label: AppFeature.timetable.label,
+          icon: Icons.calendar_today_outlined,
+          selectedIcon: Icons.calendar_today,
+          selected: _currentFeature == AppFeature.timetable,
+          onTap: _currentFeature == AppFeature.timetable
+              ? null
+              : () => _openFeature(AppFeature.timetable),
+        ),
+      if (widget.notificationCenter != null)
+        _MobileNavItem(
+          label: '通知',
+          icon: Icons.notifications_outlined,
+          selectedIcon: Icons.notifications,
+          badge: widget.notificationCenter?.unreadCount ?? 0,
+          selected: _notificationsSelected,
+          onTap: _notificationsSelected ? null : _openNotifications,
+        ),
+      _MobileNavItem(
+        label: 'その他',
+        icon: Icons.grid_view_outlined,
+        selectedIcon: Icons.grid_view,
+        selected: false,
+        onTap: () => _mobileScaffoldKey.currentState?.openDrawer(),
+      ),
+    ];
+
+    var selectedIndex = tabs.indexWhere((t) => t.selected);
+    if (selectedIndex < 0) {
+      // その他機能・設定・ユーザー系画面を開いているときは「その他」を選択状態にする
+      selectedIndex = tabs.length - 1;
+    }
+
+    Widget badgeIcon(IconData icon, int badge) {
+      if (badge <= 0) return Icon(icon);
+      return Badge.count(count: badge, child: Icon(icon));
+    }
+
+    return Container(
+      decoration: const BoxDecoration(
+        border: Border(top: BorderSide(color: kMonoLine)),
+      ),
+      child: NavigationBar(
+        selectedIndex: selectedIndex,
+        onDestinationSelected: (index) => tabs[index].onTap?.call(),
+        destinations: [
+          for (final tab in tabs)
+            NavigationDestination(
+              icon: badgeIcon(tab.icon, tab.badge),
+              selectedIcon: badgeIcon(tab.selectedIcon, tab.badge),
+              label: tab.label,
+            ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final user = widget.session?.currentUser;
@@ -1096,39 +1205,81 @@ class _HomeScreenState extends State<HomeScreen> {
           user,
           features,
           inDrawer: !wide,
-          // 狭い画面ではサイドバーはホームでだけ開くので、常にホーム選択中
-          home: !wide || _homeSelected,
-          current: wide ? _currentFeature : null,
-          notifications: wide && _notificationsSelected,
-          chat: wide && _chatSelected,
-          settingsSection: wide ? _settingsSection : null,
+          home: _homeSelected,
+          current: _currentFeature,
+          notifications: _notificationsSelected,
+          chat: _chatSelected,
+          settingsSection: _settingsSection,
         );
 
-        return Scaffold(
-          backgroundColor: Colors.white,
-          appBar: wide ? null : AppBar(title: const Text('NEXUS')),
-          drawer: wide ? null : Drawer(child: sidebar),
-          body: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (wide) SizedBox(width: kSidebarWidth, child: sidebar),
-              Expanded(
-                child: wide
-                    // 幅が広いときは、右側だけを切り替える Navigator の中にホームの中身を置く
-                    ? Navigator(
-                        key: _contentKey,
-                        observers: [_observer],
-                        onGenerateRoute: (_) =>
-                            _plainRoute(_buildHomeContent(showTitle: true)),
-                      )
-                    : _buildHomeContent(showTitle: false),
+        if (wide) {
+          return Scaffold(
+            backgroundColor: Colors.white,
+            body: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SizedBox(width: kSidebarWidth, child: sidebar),
+                Expanded(
+                  child: Navigator(
+                    key: _contentKey,
+                    observers: [_observer],
+                    onGenerateRoute: (_) =>
+                        _plainRoute(_buildHomeContent(showTitle: true)),
+                  ),
+                ),
+              ],
+            ),
+          );
+        }
+
+        // 狭い画面（スマホ）: 単一の AppBar + Drawer + ボトムナビで全トップレベル画面を切り替え
+        return Theme(
+          data: monoScreenTheme(Theme.of(context)),
+          child: PopScope(
+            canPop: _homeSelected,
+            onPopInvokedWithResult: (didPop, _) {
+              if (!didPop && !_homeSelected) _goHome();
+            },
+            child: Scaffold(
+              key: _mobileScaffoldKey,
+              backgroundColor: kMonoBackground,
+              appBar: AppBar(
+                title: Text(_mobileTitle),
+                bottom: const PreferredSize(
+                  preferredSize: Size.fromHeight(1),
+                  child: Divider(height: 1, color: kMonoLine),
+                ),
               ),
-            ],
+              drawer: Drawer(child: sidebar),
+              body: MobileShellHost(
+                embedded: true,
+                child: _mobileScreen ?? _buildHomeContent(showTitle: false),
+              ),
+              bottomNavigationBar: _buildMobileBottomNav(user, features),
+            ),
           ),
         );
       },
     );
   }
+}
+
+class _MobileNavItem {
+  const _MobileNavItem({
+    required this.label,
+    required this.icon,
+    required this.selectedIcon,
+    required this.selected,
+    required this.onTap,
+    this.badge = 0,
+  });
+
+  final String label;
+  final IconData icon;
+  final IconData selectedIcon;
+  final bool selected;
+  final VoidCallback? onTap;
+  final int badge;
 }
 
 /// 右側の Navigator で、画面が閉じられてホームに戻ったことを検知する。

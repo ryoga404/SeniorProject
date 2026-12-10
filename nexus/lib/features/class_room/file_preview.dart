@@ -74,6 +74,7 @@ class FilePreview extends StatelessWidget {
     switch (previewKindOf(name)) {
       case FilePreviewKind.image:
         return InteractiveViewer(
+          maxScale: 5.0,
           child: Center(
             child: Image.memory(
               bytes,
@@ -85,6 +86,8 @@ class FilePreview extends StatelessWidget {
       case FilePreviewKind.pdf:
         return PdfPreview(
           build: (_) async => bytes,
+          padding: const EdgeInsets.all(8),
+          useActions: false,
           canChangeOrientation: false,
           canChangePageFormat: false,
           canDebug: false,
@@ -98,15 +101,21 @@ class FilePreview extends StatelessWidget {
           clipped ? bytes.sublist(0, kMaxTextPreviewBytes) : bytes,
           allowMalformed: true,
         );
-        return SingleChildScrollView(
-          padding: const EdgeInsets.all(16),
-          child: SelectableText(
-            clipped ? '$text\n…（以降は省略しました）' : text,
-            style: const TextStyle(
-              fontFamily: 'monospace',
-              fontSize: 13,
-              height: 1.5,
-              color: kMonoInk,
+        return SafeArea(
+          top: false,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(16),
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: SelectableText(
+                clipped ? '$text\n…（以降は省略しました）' : text,
+                style: const TextStyle(
+                  fontFamily: 'monospace',
+                  fontSize: 13,
+                  height: 1.5,
+                  color: kMonoInk,
+                ),
+              ),
             ),
           ),
         );
@@ -128,12 +137,19 @@ class FilePreview extends StatelessWidget {
 
   Widget _message(BuildContext context, String text, {Widget? action}) {
     return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(text, style: const TextStyle(color: kMonoGrey)),
-          if (action != null) ...[const SizedBox(height: 12), action],
-        ],
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              text,
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: kMonoGrey),
+            ),
+            if (action != null) ...[const SizedBox(height: 12), action],
+          ],
+        ),
       ),
     );
   }

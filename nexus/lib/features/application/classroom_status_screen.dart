@@ -12,6 +12,7 @@ class ClassroomStatusScreen extends StatefulWidget {
     required this.creatorUserId,
     this.canManage = true,
     this.canManageBlockedSlots = false,
+    this.bottomInset = 0,
   });
 
   final ApplicationRepository repository;
@@ -20,6 +21,9 @@ class ClassroomStatusScreen extends StatefulWidget {
   /// 教室の登録・無効化ができるか。学生は false（空き状況の閲覧のみ）
   final bool canManage;
   final bool canManageBlockedSlots;
+
+  /// 下部の FAB 等と重ならないように確保する余白
+  final double bottomInset;
 
   @override
   State<ClassroomStatusScreen> createState() => _ClassroomStatusScreenState();
@@ -30,18 +34,16 @@ class _ClassroomStatusScreenState extends State<ClassroomStatusScreen> {
   static const _defaultFirstHour = 8;
   static const _lastHour = 24;
   static const _timeColumnWidth = 56.0;
-  static const _dayColumnWidth = 112.0;
-  static const _headerHeight = 44.0;
+  static const _dayColumnWidth = 104.0;
+  static const _headerHeight = 48.0;
   static const _hourRowHeight = 56.0;
   static const _timeLabelHeight = 20.0;
-  static const _gridWidth = _timeColumnWidth + 7 * _dayColumnWidth;
+  static const _daysWidth = 7 * _dayColumnWidth;
   final PageController _weekController = PageController(
     initialPage: _weekRange,
   );
-  final ScrollController _hourScrollController = ScrollController(
-    initialScrollOffset:
-        _defaultFirstHour * _hourRowHeight - _timeLabelHeight / 2,
-  );
+  /// ページごとの縦 ScrollController（PageView スワイプ中に複数ページで単一コントローラを共有するクラッシュを防ぐ）
+  final Map<int, ScrollController> _pageScrollControllers = {};
   List<ApplicationClassroom> _classrooms = const [];
   ClassroomUsage _usage = const ClassroomUsage();
   bool _loading = true;
@@ -50,8 +52,20 @@ class _ClassroomStatusScreenState extends State<ClassroomStatusScreen> {
   int _weekPage = _weekRange;
   String? _selectedClassroomId;
 
-  DateTime get _weekStart =>
-      _monday(DateTime.now()).add(Duration(days: (_weekPage - _weekRange) * 7));
+  ScrollController _scrollControllerFor(int page) {
+    return _pageScrollControllers.putIfAbsent(
+      page,
+      () => ScrollController(
+        initialScrollOffset:
+            _defaultFirstHour * _hourRowHeight - _timeLabelHeight / 2,
+      ),
+    );
+  }
+
+  DateTime _weekStartFor(int page) =>
+      _monday(DateTime.now()).add(Duration(days: (page - _weekRange) * 7));
+
+  DateTime get _weekStart => _weekStartFor(_weekPage);
 
   @override
   void initState() {
@@ -62,7 +76,9 @@ class _ClassroomStatusScreenState extends State<ClassroomStatusScreen> {
   @override
   void dispose() {
     _weekController.dispose();
-    _hourScrollController.dispose();
+    for (final controller in _pageScrollControllers.values) {
+      controller.dispose();
+    }
     super.dispose();
   }
 
@@ -137,9 +153,13 @@ class _ClassroomStatusScreenState extends State<ClassroomStatusScreen> {
 
   Future<void> _reloadAndShowCurrentTime() async {
     await _load();
-    if (!mounted || !_hourScrollController.hasClients) return;
-    await _hourScrollController.animateTo(
-      DateTime.now().hour * _hourRowHeight - _timeLabelHeight / 2,
+    final controller = _pageScrollControllers[_weekPage];
+    if (!mounted || controller == null || !controller.hasClients) return;
+    final target =
+        (DateTime.now().hour * _hourRowHeight - _timeLabelHeight / 2)
+            .clamp(0.0, controller.position.maxScrollExtent);
+    await controller.animateTo(
+      target,
       duration: const Duration(milliseconds: 300),
       curve: Curves.easeInOut,
     );
@@ -169,7 +189,6 @@ class _ClassroomStatusScreenState extends State<ClassroomStatusScreen> {
         ],
       ),
     );
-    controller.dispose();
     if (name == null || !mounted) return;
     try {
       final classroom = await widget.repository.addClassroom(
@@ -229,10 +248,13 @@ class _ClassroomStatusScreenState extends State<ClassroomStatusScreen> {
     if (_loadError != null) {
       return Center(child: Text(_loadError!));
     }
+    final compact = isCompactViewport(context);
     return Theme(
       data: monoDialogTheme(Theme.of(context)),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+        padding: compact
+            ? const EdgeInsets.fromLTRB(8, 4, 8, 8)
+            : const EdgeInsets.fromLTRB(16, 8, 16, 16),
         child: MonoPanel(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -244,9 +266,12 @@ class _ClassroomStatusScreenState extends State<ClassroomStatusScreen> {
                     ? const MonoMessage('利用可能な教室がありません')
                     : PageView.builder(
                         controller: _weekController,
+                        physics: compact
+                            ? const NeverScrollableScrollPhysics()
+                            : null,
                         onPageChanged: (page) =>
                             setState(() => _weekPage = page),
-                        itemBuilder: (_, _) => _buildWeekGrid(),
+                        itemBuilder: (_, page) => _buildWeekGrid(page),
                       ),
               ),
             ],
@@ -257,60 +282,77 @@ class _ClassroomStatusScreenState extends State<ClassroomStatusScreen> {
   }
 
   Widget _buildToolbar() {
-    // 狭い画面では、週の切り替えが下の段に折り返す
+    final compact = isCompactViewport(context);
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      padding: EdgeInsets.symmetric(
+        horizontal: compact ? 8 : 12,
+        vertical: compact ? 6 : 8,
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Wrap(
             alignment: WrapAlignment.spaceBetween,
             crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 12,
+            spacing: 8,
             runSpacing: 4,
             children: [
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(Icons.meeting_room_outlined, color: kAppInk),
-                  const SizedBox(width: 8),
-                  DropdownButtonHideUnderline(
-                    child: DropdownButton<String>(
-                      value: _selectedClassroomId,
-                      hint: const Text('教室'),
-                      borderRadius: BorderRadius.circular(10),
-                      items: [
-                        for (final classroom in _classrooms)
-                          DropdownMenuItem(
-                            value: classroom.id,
-                            child: Text(classroom.name),
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: compact ? 340 : 480,
+                ),
+                child: Row(
+                  mainAxisSize: compact ? MainAxisSize.max : MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.meeting_room_outlined, color: kAppInk),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(minWidth: 100),
+                        child: DropdownButtonHideUnderline(
+                          child: DropdownButton<String>(
+                            value: _selectedClassroomId,
+                            isExpanded: true,
+                            hint: const Text('教室'),
+                            borderRadius: BorderRadius.circular(10),
+                            items: [
+                              for (final classroom in _classrooms)
+                                DropdownMenuItem(
+                                  value: classroom.id,
+                                  child: Text(
+                                    classroom.name,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                            ],
+                            onChanged: (value) =>
+                                setState(() => _selectedClassroomId = value),
                           ),
-                      ],
-                      onChanged: (value) =>
-                          setState(() => _selectedClassroomId = value),
+                        ),
+                      ),
                     ),
-                  ),
-                  if (widget.canManage) ...[
+                    if (widget.canManage) ...[
+                      IconButton(
+                        tooltip: '教室を登録',
+                        onPressed: _addClassroom,
+                        icon: const Icon(Icons.add_business_outlined),
+                      ),
+                      IconButton(
+                        tooltip: '選択中の教室を無効にする',
+                        onPressed: _selectedClassroomId == null
+                            ? null
+                            : _disableSelected,
+                        icon: const Icon(Icons.domain_disabled_outlined),
+                      ),
+                    ],
                     IconButton(
-                      tooltip: '教室を登録',
-                      onPressed: _addClassroom,
-                      icon: const Icon(Icons.add_business_outlined),
-                    ),
-                    IconButton(
-                      tooltip: '選択中の教室を無効にする',
-                      onPressed: _selectedClassroomId == null
-                          ? null
-                          : _disableSelected,
-                      icon: const Icon(Icons.domain_disabled_outlined),
+                      key: const ValueKey('classroom_status_reload'),
+                      tooltip: '再読み込み',
+                      onPressed: _reloadAndShowCurrentTime,
+                      icon: const Icon(Icons.refresh),
                     ),
                   ],
-                  IconButton(
-                    key: const ValueKey('classroom_status_reload'),
-                    tooltip: '再読み込み',
-                    onPressed: _reloadAndShowCurrentTime,
-                    icon: const Icon(Icons.refresh),
-                  ),
-                ],
+                ),
               ),
               Row(
                 mainAxisSize: MainAxisSize.min,
@@ -345,26 +387,48 @@ class _ClassroomStatusScreenState extends State<ClassroomStatusScreen> {
           const SizedBox(height: 4),
           Wrap(
             crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 6,
+            spacing: 8,
             runSpacing: 2,
             children: [
-              Container(
-                width: 14,
-                height: 14,
-                decoration: BoxDecoration(
-                  color: kAppSoft,
-                  border: Border.all(color: kAppLine),
-                ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 14,
+                    height: 14,
+                    decoration: BoxDecoration(
+                      color: kAppSoft,
+                      border: Border.all(color: kAppLine),
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  const Text(
+                    '承認済み（利用者名非表示）',
+                    style: TextStyle(fontSize: 12, color: kAppGrey),
+                  ),
+                ],
               ),
-              const Text(
-                '承認済み・使用禁止（利用者名は非表示）',
-                style: TextStyle(fontSize: 12, color: kAppGrey),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 14,
+                    height: 14,
+                    decoration: BoxDecoration(
+                      color: kAppSoft,
+                      border: Border.all(color: kAppInk),
+                    ),
+                    child: const Icon(Icons.block, size: 10, color: kAppInk),
+                  ),
+                  const SizedBox(width: 4),
+                  Text(
+                    widget.canManageBlockedSlots
+                        ? '使用禁止（空きマスタップで切替）'
+                        : '使用禁止',
+                    style: const TextStyle(fontSize: 12, color: kAppGrey),
+                  ),
+                ],
               ),
-              if (widget.canManageBlockedSlots)
-                const Text(
-                  '空きマスをタップして禁止枠を設定・解除',
-                  style: TextStyle(fontSize: 12, color: kAppGrey),
-                ),
             ],
           ),
         ],
@@ -372,51 +436,44 @@ class _ClassroomStatusScreenState extends State<ClassroomStatusScreen> {
     );
   }
 
-  Widget _buildWeekGrid() {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        return SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: SizedBox(
-            width: _gridWidth,
-            height: constraints.maxHeight,
-            child: Column(
-              children: [
-                _buildGridHeader(),
-                Expanded(
-                  child: SingleChildScrollView(
-                    key: const ValueKey('classroom_hour_scroll'),
-                    controller: _hourScrollController,
-                    child: SizedBox(
-                      width: _gridWidth,
-                      height: _lastHour * _hourRowHeight,
-                      child: Stack(
-                        children: [
-                          _buildHourRows(),
-                          ..._buildGridActions(),
-                          ..._buildTimeLabels(),
-                          ..._buildReservationCells(),
-                          ..._buildBlockedCells(),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        );
-      },
+  Widget _buildWeekGrid(int page) {
+    final weekStart = _weekStartFor(page);
+    final hourController = _scrollControllerFor(page);
+    final totalHeight = _lastHour * _hourRowHeight + widget.bottomInset;
+
+    return _StickyTimeWeekGrid(
+      page: page,
+      isCurrentPage: page == _weekPage,
+      hourController: hourController,
+      timeColumnWidth: _timeColumnWidth,
+      dayColumnWidth: _dayColumnWidth,
+      daysWidth: _daysWidth,
+      headerHeight: _headerHeight,
+      totalHeight: totalHeight,
+      hourRowHeight: _hourRowHeight,
+      timeLabelHeight: _timeLabelHeight,
+      lastHour: _lastHour,
+      daysHeader: _buildDaysHeader(weekStart),
+      daysBody: SizedBox(
+        width: _daysWidth,
+        height: totalHeight,
+        child: Stack(
+          children: [
+            _buildDaysRows(),
+            ..._buildGridActions(weekStart),
+            ..._buildReservationCells(weekStart),
+            ..._buildBlockedCells(weekStart),
+          ],
+        ),
+      ),
     );
   }
 
-  Widget _buildGridHeader() {
+  Widget _buildDaysHeader(DateTime weekStart) {
     return Table(
       defaultColumnWidth: const FixedColumnWidth(_dayColumnWidth),
-      columnWidths: const {0: FixedColumnWidth(_timeColumnWidth)},
       border: const TableBorder(
         top: BorderSide(color: kAppLine),
-        left: BorderSide(color: kAppLine),
         right: BorderSide(color: kAppLine),
         bottom: BorderSide(color: kAppLine),
         verticalInside: BorderSide(color: kAppLine),
@@ -425,15 +482,15 @@ class _ClassroomStatusScreenState extends State<ClassroomStatusScreen> {
         TableRow(
           decoration: const BoxDecoration(color: kAppSoft),
           children: [
-            const SizedBox(
-              height: _headerHeight,
-              child: Center(child: Text('時間')),
-            ),
             for (var day = 0; day < 7; day++)
               SizedBox(
                 height: _headerHeight,
                 child: Center(
-                  child: Text(_dayLabel(_weekStart.add(Duration(days: day)))),
+                  child: Text(
+                    _dayLabel(weekStart.add(Duration(days: day))),
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(fontSize: 12, height: 1.25),
+                  ),
                 ),
               ),
           ],
@@ -442,15 +499,12 @@ class _ClassroomStatusScreenState extends State<ClassroomStatusScreen> {
     );
   }
 
-  Widget _buildHourRows() {
+  Widget _buildDaysRows() {
     return Stack(
-      fit: StackFit.expand,
       children: [
         Table(
           defaultColumnWidth: const FixedColumnWidth(_dayColumnWidth),
-          columnWidths: const {0: FixedColumnWidth(_timeColumnWidth)},
           border: const TableBorder(
-            left: BorderSide(color: kAppLine),
             right: BorderSide(color: kAppLine),
             bottom: BorderSide(color: kAppLine),
             verticalInside: BorderSide(color: kAppLine),
@@ -459,7 +513,6 @@ class _ClassroomStatusScreenState extends State<ClassroomStatusScreen> {
             for (var hour = 0; hour < _lastHour; hour++)
               TableRow(
                 children: [
-                  const SizedBox(height: _hourRowHeight),
                   for (var day = 0; day < 7; day++)
                     const SizedBox(height: _hourRowHeight),
                 ],
@@ -469,7 +522,7 @@ class _ClassroomStatusScreenState extends State<ClassroomStatusScreen> {
         for (var hour = 0; hour < _lastHour; hour++)
           Positioned(
             top: hour * _hourRowHeight,
-            left: _timeColumnWidth,
+            left: 0,
             right: 0,
             height: 1,
             child: const ColoredBox(color: kAppLine),
@@ -478,18 +531,7 @@ class _ClassroomStatusScreenState extends State<ClassroomStatusScreen> {
     );
   }
 
-  List<Widget> _buildTimeLabels() => [
-    for (var hour = 1; hour < _lastHour; hour++)
-      Positioned(
-        top: hour * _hourRowHeight - _timeLabelHeight / 2,
-        left: 0,
-        width: _timeColumnWidth,
-        height: _timeLabelHeight,
-        child: Center(child: Text('$hour:00')),
-      ),
-  ];
-
-  List<Widget> _buildGridActions() {
+  List<Widget> _buildGridActions(DateTime weekStart) {
     final classroomId = _selectedClassroomId;
     if (!widget.canManageBlockedSlots ||
         classroomId == null ||
@@ -503,7 +545,7 @@ class _ClassroomStatusScreenState extends State<ClassroomStatusScreen> {
           if (!_usage.approvedSlots.any(
                 ClassroomTimeSlot(
                   classroomId: classroomId,
-                  usageDate: _dateKey(_weekStart.add(Duration(days: day))),
+                  usageDate: _dateKey(weekStart.add(Duration(days: day))),
                   startMinute: hour * 60,
                   endMinute: (hour + 1) * 60,
                 ).overlaps,
@@ -511,23 +553,23 @@ class _ClassroomStatusScreenState extends State<ClassroomStatusScreen> {
               !_usage.blockedSlots.any(
                 ClassroomTimeSlot(
                   classroomId: classroomId,
-                  usageDate: _dateKey(_weekStart.add(Duration(days: day))),
+                  usageDate: _dateKey(weekStart.add(Duration(days: day))),
                   startMinute: hour * 60,
                   endMinute: (hour + 1) * 60,
                 ).overlaps,
               ))
             Positioned(
-              left: _timeColumnWidth + day * _dayColumnWidth,
+              left: day * _dayColumnWidth,
               top: hour * _hourRowHeight,
               width: _dayColumnWidth,
               height: _hourRowHeight,
               child: GestureDetector(
                 key: ValueKey(
-                  'classroom_block_candidate_${_dateKey(_weekStart.add(Duration(days: day)))}_$hour',
+                  'classroom_block_candidate_${_dateKey(weekStart.add(Duration(days: day)))}_$hour',
                 ),
                 behavior: HitTestBehavior.opaque,
                 onTap: () => _toggleBlockedHour(
-                  _weekStart.add(Duration(days: day)),
+                  weekStart.add(Duration(days: day)),
                   hour,
                 ),
                 child: const SizedBox.expand(),
@@ -536,13 +578,13 @@ class _ClassroomStatusScreenState extends State<ClassroomStatusScreen> {
     ];
   }
 
-  List<Widget> _buildReservationCells() {
+  List<Widget> _buildReservationCells(DateTime weekStart) {
     final classroomId = _selectedClassroomId;
     if (classroomId == null) return const [];
 
     final cells = <Widget>[];
     for (var day = 0; day < 7; day++) {
-      final date = _weekStart.add(Duration(days: day));
+      final date = weekStart.add(Duration(days: day));
       final dateKey = _dateKey(date);
       for (final slot in _usage.approvedSlots) {
         if (slot.classroomId != classroomId || slot.usageDate != dateKey) {
@@ -559,7 +601,7 @@ class _ClassroomStatusScreenState extends State<ClassroomStatusScreen> {
 
         cells.add(
           Positioned(
-            left: _timeColumnWidth + day * _dayColumnWidth,
+            left: day * _dayColumnWidth,
             top: clippedStart * _hourRowHeight,
             width: _dayColumnWidth,
             height: (clippedEnd - clippedStart) * _hourRowHeight,
@@ -568,10 +610,15 @@ class _ClassroomStatusScreenState extends State<ClassroomStatusScreen> {
               child: Container(
                 key: ValueKey('classroom_approved_${_slotKey(slot)}'),
                 margin: const EdgeInsets.all(2),
+                alignment: Alignment.center,
                 decoration: BoxDecoration(
                   color: kAppSoft,
                   border: Border.all(color: kAppLine),
                   borderRadius: BorderRadius.circular(8),
+                ),
+                child: const Text(
+                  '使用中',
+                  style: TextStyle(fontSize: 11, color: kAppGrey),
                 ),
               ),
             ),
@@ -582,13 +629,13 @@ class _ClassroomStatusScreenState extends State<ClassroomStatusScreen> {
     return cells;
   }
 
-  List<Widget> _buildBlockedCells() {
+  List<Widget> _buildBlockedCells(DateTime weekStart) {
     final classroomId = _selectedClassroomId;
     if (classroomId == null) return const [];
 
     final cells = <Widget>[];
     for (var day = 0; day < 7; day++) {
-      final date = _weekStart.add(Duration(days: day));
+      final date = weekStart.add(Duration(days: day));
       final dateKey = _dateKey(date);
       for (final slot in _usage.blockedSlots) {
         if (slot.classroomId != classroomId || slot.usageDate != dateKey) {
@@ -601,7 +648,7 @@ class _ClassroomStatusScreenState extends State<ClassroomStatusScreen> {
         if (clippedStart >= clippedEnd) continue;
         cells.add(
           Positioned(
-            left: _timeColumnWidth + day * _dayColumnWidth,
+            left: day * _dayColumnWidth,
             top: clippedStart * _hourRowHeight,
             width: _dayColumnWidth,
             height: (clippedEnd - clippedStart) * _hourRowHeight,
@@ -614,10 +661,26 @@ class _ClassroomStatusScreenState extends State<ClassroomStatusScreen> {
                 label: '使用禁止',
                 child: Container(
                   margin: const EdgeInsets.all(2),
+                  alignment: Alignment.center,
                   decoration: BoxDecoration(
                     color: kAppSoft,
-                    border: Border.all(color: kAppLine),
+                    border: Border.all(color: kAppInk, width: 1.2),
                     borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.block, size: 13, color: kAppInk),
+                      SizedBox(width: 3),
+                      Text(
+                        '禁止',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: kAppInk,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),
@@ -643,4 +706,156 @@ class _ClassroomStatusScreenState extends State<ClassroomStatusScreen> {
 
   String _dayLabel(DateTime date) =>
       '${date.month}/${date.day}\n${const ['月', '火', '水', '木', '金', '土', '日'][0 + date.weekday - 1]}';
+}
+
+/// 左端の時刻列を固定したまま、曜日列だけを横スクロールできる週間グリッド。
+/// 縦スクロールは時刻列と曜日列を1つの [SingleChildScrollView] で包むことで完全に同期する。
+class _StickyTimeWeekGrid extends StatefulWidget {
+  const _StickyTimeWeekGrid({
+    required this.page,
+    required this.isCurrentPage,
+    required this.hourController,
+    required this.timeColumnWidth,
+    required this.dayColumnWidth,
+    required this.daysWidth,
+    required this.headerHeight,
+    required this.totalHeight,
+    required this.hourRowHeight,
+    required this.timeLabelHeight,
+    required this.lastHour,
+    required this.daysHeader,
+    required this.daysBody,
+  });
+
+  final int page;
+  final bool isCurrentPage;
+  final ScrollController hourController;
+  final double timeColumnWidth;
+  final double dayColumnWidth;
+  final double daysWidth;
+  final double headerHeight;
+  final double totalHeight;
+  final double hourRowHeight;
+  final double timeLabelHeight;
+  final int lastHour;
+  final Widget daysHeader;
+  final Widget daysBody;
+
+  @override
+  State<_StickyTimeWeekGrid> createState() => _StickyTimeWeekGridState();
+}
+
+class _StickyTimeWeekGridState extends State<_StickyTimeWeekGrid> {
+  final ScrollController _headerHorizontal = ScrollController();
+  final ScrollController _bodyHorizontal = ScrollController();
+  bool _syncing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _headerHorizontal.addListener(() => _sync(_headerHorizontal, _bodyHorizontal));
+    _bodyHorizontal.addListener(() => _sync(_bodyHorizontal, _headerHorizontal));
+  }
+
+  void _sync(ScrollController source, ScrollController target) {
+    if (_syncing || !target.hasClients) return;
+    _syncing = true;
+    target.jumpTo(
+      source.offset.clamp(0.0, target.position.maxScrollExtent),
+    );
+    _syncing = false;
+  }
+
+  @override
+  void dispose() {
+    _headerHorizontal.dispose();
+    _bodyHorizontal.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        Row(
+          children: [
+            Container(
+              width: widget.timeColumnWidth,
+              height: widget.headerHeight,
+              alignment: Alignment.center,
+              decoration: const BoxDecoration(
+                color: kAppSoft,
+                border: Border(
+                  top: BorderSide(color: kAppLine),
+                  left: BorderSide(color: kAppLine),
+                  right: BorderSide(color: kAppLine),
+                  bottom: BorderSide(color: kAppLine),
+                ),
+              ),
+              child: const Text('時間', style: TextStyle(fontSize: 12)),
+            ),
+            Expanded(
+              child: SingleChildScrollView(
+                controller: _headerHorizontal,
+                scrollDirection: Axis.horizontal,
+                child: SizedBox(
+                  width: widget.daysWidth,
+                  child: widget.daysHeader,
+                ),
+              ),
+            ),
+          ],
+        ),
+        Expanded(
+          child: SingleChildScrollView(
+            key: widget.isCurrentPage
+                ? const ValueKey('classroom_hour_scroll')
+                : null,
+            controller: widget.hourController,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: widget.timeColumnWidth,
+                  height: widget.totalHeight,
+                  decoration: const BoxDecoration(
+                    color: Colors.white,
+                    border: Border(
+                      left: BorderSide(color: kAppLine),
+                      right: BorderSide(color: kAppLine),
+                    ),
+                  ),
+                  child: Stack(
+                    children: [
+                      for (var hour = 1; hour < widget.lastHour; hour++)
+                        Positioned(
+                          top: hour * widget.hourRowHeight -
+                              widget.timeLabelHeight / 2,
+                          left: 0,
+                          width: widget.timeColumnWidth,
+                          height: widget.timeLabelHeight,
+                          child: Center(
+                            child: Text(
+                              '$hour:00',
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: SingleChildScrollView(
+                    controller: _bodyHorizontal,
+                    scrollDirection: Axis.horizontal,
+                    child: widget.daysBody,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
 }

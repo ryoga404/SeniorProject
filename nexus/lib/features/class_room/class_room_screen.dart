@@ -411,50 +411,48 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
     await showMonoDialog<void>(
       context: context,
       builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
+        builder: (context, setDialogState) => ResponsiveMonoDialog(
           title: const Text('クラス所属学生'),
-          content: SizedBox(
-            width: 420,
-            height: 420,
-            child: students.isEmpty
-                ? const MonoMessage('登録済みの学生がいません')
-                : ListView(
-                    children: [
-                      for (final student in students)
-                        CheckboxListTile(
-                          value: selected.contains(student.id),
-                          contentPadding: EdgeInsets.zero,
-                          controlAffinity: ListTileControlAffinity.leading,
-                          title: Text(
-                            student.displayName,
-                            style: const TextStyle(color: kMonoInk),
-                          ),
-                          subtitle: Text(
-                            student.number ?? student.email,
-                            style: const TextStyle(color: kMonoGrey),
-                          ),
-                          onChanged: (value) async {
-                            if (value == true) {
-                              await widget.repository.addMember(
-                                classId: widget.schoolClass.id,
-                                userId: student.id,
-                                displayName: student.displayName,
-                                role: student.role,
-                              );
-                              selected.add(student.id);
-                            } else {
-                              await widget.repository.removeMember(
-                                classId: widget.schoolClass.id,
-                                userId: student.id,
-                              );
-                              selected.remove(student.id);
-                            }
-                            setDialogState(() {});
-                          },
+          desktopWidth: 420,
+          desktopMaxHeight: 420,
+          body: students.isEmpty
+              ? const MonoMessage('登録済みの学生がいません')
+              : ListView(
+                  children: [
+                    for (final student in students)
+                      CheckboxListTile(
+                        value: selected.contains(student.id),
+                        contentPadding: EdgeInsets.zero,
+                        controlAffinity: ListTileControlAffinity.leading,
+                        title: Text(
+                          student.displayName,
+                          style: const TextStyle(color: kMonoInk),
                         ),
-                    ],
-                  ),
-          ),
+                        subtitle: Text(
+                          student.number ?? student.email,
+                          style: const TextStyle(color: kMonoGrey),
+                        ),
+                        onChanged: (value) async {
+                          if (value == true) {
+                            await widget.repository.addMember(
+                              classId: widget.schoolClass.id,
+                              userId: student.id,
+                              displayName: student.displayName,
+                              role: student.role,
+                            );
+                            selected.add(student.id);
+                          } else {
+                            await widget.repository.removeMember(
+                              classId: widget.schoolClass.id,
+                              userId: student.id,
+                            );
+                            selected.remove(student.id);
+                          }
+                          setDialogState(() {});
+                        },
+                      ),
+                  ],
+                ),
           actions: [
             TextButton(
               onPressed: () => Navigator.of(context).pop(),
@@ -535,75 +533,90 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
     if (!mounted) return;
     final canInvite = widget.actorRole?.isStaff ?? false;
     final email = TextEditingController();
+    String? inviteError;
     await showMonoDialog<void>(
       context: context,
       builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
+        builder: (context, setDialogState) => ResponsiveMonoDialog(
           title: const Text('メンバー一覧'),
-          content: SizedBox(
-            width: 420,
-            height: 420,
-            child: Column(
-              children: [
-                if (canInvite)
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: email,
-                          decoration: const InputDecoration(
-                            labelText: '招待するメールアドレス',
-                          ),
-                          keyboardType: TextInputType.emailAddress,
+          desktopWidth: 420,
+          desktopMaxHeight: 420,
+          body: Column(
+            children: [
+              if (canInvite)
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: email,
+                        decoration: const InputDecoration(
+                          labelText: '招待するメールアドレス',
                         ),
+                        keyboardType: TextInputType.emailAddress,
                       ),
-                      IconButton(
-                        tooltip: '招待',
-                        icon: const Icon(
-                          Icons.person_add_outlined,
-                          color: kMonoInk,
-                        ),
-                        onPressed: () async {
-                          try {
-                            await widget.repository.inviteMemberByEmail(
-                              classId: widget.schoolClass.id,
-                              email: email.text,
-                            );
-                            members = await _membersWithTeachers();
-                            email.clear();
-                            setDialogState(() {});
-                          } on ClassRoomException catch (e) {
-                            if (mounted) _showMessage(e.message);
-                          }
-                        },
+                    ),
+                    IconButton(
+                      tooltip: '招待',
+                      icon: const Icon(
+                        Icons.person_add_outlined,
+                        color: kMonoInk,
                       ),
-                    ],
-                  ),
-                if (canInvite) const Divider(),
-                Expanded(
-                  child: members.isEmpty
-                      ? const MonoMessage('参加メンバーがいません')
-                      : ListView(
-                          children: [
-                            ..._memberSection(
-                              '所属教員',
-                              [
-                                for (final m in members)
-                                  if (m.role.isStaff) m,
-                              ],
-                            ),
-                            ..._memberSection(
-                              '学生',
-                              [
-                                for (final m in members)
-                                  if (m.role.isStudent) m,
-                              ],
-                            ),
-                          ],
-                        ),
+                      onPressed: () async {
+                        try {
+                          await widget.repository.inviteMemberByEmail(
+                            classId: widget.schoolClass.id,
+                            email: email.text,
+                          );
+                          members = await _membersWithTeachers();
+                          email.clear();
+                          setDialogState(() => inviteError = null);
+                        } on ClassRoomException catch (e) {
+                          setDialogState(() => inviteError = e.message);
+                        }
+                      },
+                    ),
+                  ],
                 ),
-              ],
-            ),
+              if (inviteError != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      inviteError!,
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.error,
+                        fontSize: 13,
+                      ),
+                    ),
+                  ),
+                ),
+              if (canInvite) const Divider(),
+              Expanded(
+                child: members.isEmpty
+                    ? const MonoMessage('参加メンバーがいません')
+                    : ListView(
+                        keyboardDismissBehavior:
+                            ScrollViewKeyboardDismissBehavior.onDrag,
+                        children: [
+                          ..._memberSection(
+                            '所属教員',
+                            [
+                              for (final m in members)
+                                if (m.role.isStaff) m,
+                            ],
+                          ),
+                          ..._memberSection(
+                            '学生',
+                            [
+                              for (final m in members)
+                                if (m.role.isStudent) m,
+                            ],
+                          ),
+                        ],
+                      ),
+              ),
+            ],
           ),
           actions: [
             TextButton(
@@ -812,6 +825,8 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
               const SizedBox(height: 3),
               Text(
                 label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: const TextStyle(fontSize: 12, color: kMonoInk),
               ),
             ],
@@ -1060,11 +1075,14 @@ class _PostComposeDialogState extends State<_PostComposeDialog> {
         else ...[
           Row(
             children: [
-              Text(
-                '公開する学生（${_recipients.length}/${candidates.length}人）',
-                style: kMonoColumnStyle,
+              Expanded(
+                child: Text(
+                  '公開する学生（${_recipients.length}/${candidates.length}人）',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: kMonoColumnStyle,
+                ),
               ),
-              const Spacer(),
               TextButton(
                 key: kPostRecipientsAllKey,
                 onPressed: () => setState(() {
@@ -1075,33 +1093,30 @@ class _PostComposeDialogState extends State<_PostComposeDialog> {
               ),
             ],
           ),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 200),
-            child: ListView(
-              shrinkWrap: true,
-              children: [
-                for (final member in candidates)
-                  CheckboxListTile(
-                    key: kPostRecipientKey(member.userId),
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    controlAffinity: ListTileControlAffinity.leading,
-                    title: Text(
-                      member.displayName,
-                      style: const TextStyle(color: kMonoInk),
-                    ),
-                    value: _recipients.contains(member.userId),
-                    onChanged: (checked) => setState(() {
-                      if (checked == true) {
-                        _recipients.add(member.userId);
-                      } else {
-                        _recipients.remove(member.userId);
-                      }
-                      _recipientError = null;
-                    }),
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final member in candidates)
+                CheckboxListTile(
+                  key: kPostRecipientKey(member.userId),
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  title: Text(
+                    member.displayName,
+                    style: const TextStyle(color: kMonoInk),
                   ),
-              ],
-            ),
+                  value: _recipients.contains(member.userId),
+                  onChanged: (checked) => setState(() {
+                    if (checked == true) {
+                      _recipients.add(member.userId);
+                    } else {
+                      _recipients.remove(member.userId);
+                    }
+                    _recipientError = null;
+                  }),
+                ),
+            ],
           ),
         ],
         if (_recipientError != null)
@@ -1145,90 +1160,88 @@ class _PostComposeDialogState extends State<_PostComposeDialog> {
   Widget build(BuildContext context) {
     final editing = widget.existing != null;
     final theme = Theme.of(context);
-    return AlertDialog(
+    final compact = isCompactViewport(context);
+    return ResponsiveMonoDialog(
       title: Text(editing ? '投稿を編集' : '新しい投稿'),
-      content: SizedBox(
-        width: 480,
-        child: Form(
-          key: _formKey,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+      scrollable: true,
+      desktopWidth: 480,
+      body: Form(
+        key: _formKey,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextFormField(
+              key: kPostTitleFieldKey,
+              controller: _title,
+              autofocus: !compact,
+              textInputAction: TextInputAction.next,
+              maxLength: kMaxPostTitleLength,
+              decoration: const InputDecoration(labelText: 'タイトル'),
+              validator: (value) =>
+                  (value ?? '').trim().isEmpty ? 'タイトルを入力してください' : null,
+            ),
+            const SizedBox(height: 8),
+            // タグ。付けた投稿は、既読・未読にかかわらずホーム画面の「重要」に出る
+            Wrap(
+              spacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                TextFormField(
-                  key: kPostTitleFieldKey,
-                  controller: _title,
-                  autofocus: true,
-                  textInputAction: TextInputAction.next,
-                  maxLength: kMaxPostTitleLength,
-                  decoration: const InputDecoration(labelText: 'タイトル'),
-                  validator: (value) =>
-                      (value ?? '').trim().isEmpty ? 'タイトルを入力してください' : null,
-                ),
-                const SizedBox(height: 8),
-                // タグ。付けた投稿は、既読・未読にかかわらずホーム画面の「重要」に出る
-                Wrap(
-                  spacing: 8,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    const Text('タグ', style: kMonoColumnStyle),
-                    for (final tag in ClassPostTag.values) _tagChip(tag),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                ..._buildRestrictSection(theme),
-                const SizedBox(height: 8),
-                ClassRoomMarkupField(
-                  controller: _body,
-                  focusNode: _bodyFocus,
-                  fieldKey: kPostBodyFieldKey,
-                  label: '本文',
-                  minLines: 5,
-                  maxLines: 10,
-                  maxLength: kMaxPostBodyLength,
-                  // 画像があれば、本文は空でもよい（装飾の記号だけの本文は空として扱う）
-                  validator: (value) =>
-                      stripChatMarkup(value ?? '').trim().isEmpty && !_hasImages
-                          ? '本文を入力してください'
-                          : null,
-                ),
-                ClassComposeImages(
-                  existingIds: _existingIds,
-                  loader: widget.imageLoader,
-                  added: _added,
-                  enabled: !_picking,
-                  onRemoveExisting: (id) => setState(() {
-                    _existingIds.remove(id);
-                    _removedIds.add(id);
-                  }),
-                  onRemoveAdded: (index) =>
-                      setState(() => _added.removeAt(index)),
-                ),
-                const SizedBox(height: 8),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: TextButton.icon(
-                    key: kClassImageButtonKey,
-                    onPressed: _canAddImage ? _pickImage : null,
-                    icon: const Icon(Icons.image_outlined),
-                    label: Text(
-                      '画像を添付（${_existingIds.length + _added.length}/$kMaxPostImages）',
-                    ),
-                  ),
-                ),
-                if (_imageError != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 4),
-                    child: Text(
-                      _imageError!,
-                      key: kPostImageErrorKey,
-                      style: TextStyle(color: theme.colorScheme.error),
-                    ),
-                  ),
+                const Text('タグ', style: kMonoColumnStyle),
+                for (final tag in ClassPostTag.values) _tagChip(tag),
               ],
             ),
-          ),
+            const SizedBox(height: 8),
+            ..._buildRestrictSection(theme),
+            const SizedBox(height: 8),
+            ClassRoomMarkupField(
+              controller: _body,
+              focusNode: _bodyFocus,
+              fieldKey: kPostBodyFieldKey,
+              label: '本文',
+              minLines: 5,
+              maxLines: 10,
+              maxLength: kMaxPostBodyLength,
+              // 画像があれば、本文は空でもよい（装飾の記号だけの本文は空として扱う）
+              validator: (value) =>
+                  stripChatMarkup(value ?? '').trim().isEmpty && !_hasImages
+                      ? '本文を入力してください'
+                      : null,
+            ),
+            ClassComposeImages(
+              existingIds: _existingIds,
+              loader: widget.imageLoader,
+              added: _added,
+              enabled: !_picking,
+              onRemoveExisting: (id) => setState(() {
+                _existingIds.remove(id);
+                _removedIds.add(id);
+              }),
+              onRemoveAdded: (index) =>
+                  setState(() => _added.removeAt(index)),
+            ),
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                key: kClassImageButtonKey,
+                onPressed: _canAddImage ? _pickImage : null,
+                icon: const Icon(Icons.image_outlined),
+                label: Text(
+                  '画像を添付（${_existingIds.length + _added.length}/$kMaxPostImages）',
+                ),
+              ),
+            ),
+            if (_imageError != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  _imageError!,
+                  key: kPostImageErrorKey,
+                  style: TextStyle(color: theme.colorScheme.error),
+                ),
+              ),
+          ],
         ),
       ),
       actions: [
@@ -1276,27 +1289,25 @@ class _ReplyDialogState extends State<_ReplyDialog> {
   @override
   Widget build(BuildContext context) {
     final parent = widget.replyTo;
-    return AlertDialog(
+    final compact = isCompactViewport(context);
+    return ResponsiveMonoDialog(
       title: Text(parent == null ? 'コメント' : '${parent.author}さんへの返信'),
-      content: SizedBox(
-        width: 480,
-        child: Form(
-          key: _formKey,
-          child: SingleChildScrollView(
-            child: ClassRoomMarkupField(
-              controller: _body,
-              focusNode: _focus,
-              fieldKey: kPostReplyFieldKey,
-              label: '本文',
-              autofocus: true,
-              minLines: 3,
-              maxLines: 8,
-              maxLength: kMaxPostBodyLength,
-              validator: (value) => stripChatMarkup(value ?? '').trim().isEmpty
-                  ? '本文を入力してください'
-                  : null,
-            ),
-          ),
+      scrollable: true,
+      desktopWidth: 480,
+      body: Form(
+        key: _formKey,
+        child: ClassRoomMarkupField(
+          controller: _body,
+          focusNode: _focus,
+          fieldKey: kPostReplyFieldKey,
+          label: '本文',
+          autofocus: !compact,
+          minLines: 3,
+          maxLines: 8,
+          maxLength: kMaxPostBodyLength,
+          validator: (value) => stripChatMarkup(value ?? '').trim().isEmpty
+              ? '本文を入力してください'
+              : null,
         ),
       ),
       actions: [
