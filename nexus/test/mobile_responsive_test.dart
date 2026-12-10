@@ -25,7 +25,7 @@ import 'package:nexus/features/settings/attendance_settings.dart';
 import 'package:nexus/features/settings/feature_settings.dart';
 import 'package:nexus/features/settings/grade_settings.dart';
 import 'package:nexus/features/settings/settings_screen.dart';
-import 'package:nexus/features/shell/app_sidebar.dart';
+import 'package:nexus/features/shell/mobile_more_menu.dart';
 import 'package:nexus/features/subject/subject.dart';
 import 'package:nexus/features/subject/subject_form_screen.dart';
 import 'package:nexus/features/subject/subject_repository.dart';
@@ -122,20 +122,41 @@ void main() {
         );
       }
 
-      // ドロワーから「クラス」「ユーザー一覧」を開いても単一 AppBar
-      await tester.tap(find.byIcon(Icons.menu));
+      // 「その他」メニューから「クラス」「ユーザー一覧」を開いても単一 AppBar（ハンバーガー・ドロワーはない）
+      expect(find.byIcon(Icons.menu), findsNothing);
+      Future<void> openMoreMenu() async {
+        await tester.tap(
+          find.descendant(
+            of: find.byType(NavigationBar),
+            matching: find.text('その他'),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      Finder inMoreMenu(String label) => find.descendant(
+            of: find.byType(MobileMoreMenu),
+            matching: find.text(label),
+          );
+
+      await openMoreMenu();
+      expect(find.byKey(kMobileMoreMenuKey), findsOneWidget);
+      await tester.tap(inMoreMenu('クラス'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('その他機能'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(SidebarItem, 'クラス'));
+      expect(find.byKey(kMobileMoreMenuKey), findsNothing,
+          reason: '項目を選ぶとメニューは閉じる');
+      expect(find.byType(AppBar), findsOneWidget);
+
+      await openMoreMenu();
+      await tester.tap(inMoreMenu('ユーザー一覧'));
       await tester.pumpAndSettle();
       expect(find.byType(AppBar), findsOneWidget);
 
-      await tester.tap(find.byIcon(Icons.menu));
-      await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(SidebarItem, 'ユーザー一覧'));
-      await tester.pumpAndSettle();
-      expect(find.byType(AppBar), findsOneWidget);
+      // 「その他」をもう一度押すと閉じる
+      await openMoreMenu();
+      expect(find.byKey(kMobileMoreMenuKey), findsOneWidget);
+      await openMoreMenu();
+      expect(find.byKey(kMobileMoreMenuKey), findsNothing);
     });
 
     testWidgets('TimetableScreen は 360px 週間表示でもオーバーフローせず、キーボード模擬の編集も崩れない',

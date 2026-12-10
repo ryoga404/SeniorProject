@@ -40,6 +40,7 @@ import 'features/settings/grade_settings.dart';
 import 'features/settings/settings_screen.dart';
 import 'features/shell/app_shell.dart';
 import 'features/shell/app_sidebar.dart';
+import 'features/shell/mobile_more_menu.dart';
 import 'features/shell/mono_list_widgets.dart';
 import 'features/subject/course_subject_screen.dart';
 import 'features/subject/subject.dart';
@@ -257,6 +258,9 @@ class _HomeScreenState extends State<HomeScreen> {
 
   /// 開いているアコーディオン（「その他機能」「設定」のどちらか1つだけ。どちらも閉じているなら null）
   _SidebarMenu? _expandedMenu;
+
+  /// 狭い画面で、下部メニューの「その他」から出す、下から上に開くメニューを開いているか
+  bool _moreOpen = false;
 
   @override
   void initState() {
@@ -619,6 +623,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     ? 'チャット'
                     : current?.label ?? 'NEXUS');
     setState(() {
+      _moreOpen = false;
       _homeSelected = false;
       _currentFeature = current;
       _notificationsSelected = notifications;
@@ -636,6 +641,7 @@ class _HomeScreenState extends State<HomeScreen> {
     } else {
       Navigator.of(context).popUntil((route) => route.isFirst);
       setState(() {
+        _moreOpen = false;
         _homeSelected = true;
         _currentFeature = null;
         _notificationsSelected = false;
@@ -1106,8 +1112,130 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  /// 狭い画面の「その他」から下から上に開くメニュー。サイドバーと同じ内容を、アイコン＋名前のグリッドで出す。
+  ///
+  /// - その他機能: 時間割以外の有効な機能（このロールで使えるものだけ）と、ユーザー一覧・ユーザー作成
+  /// - 設定: このロールで開ける項目（学生のように項目がなければ、設定の見出しごと出さない）
+  /// - アカウント: ユーザー情報・ログアウト（ハンバーガー（ドロワー）をなくしたので、ここから使う）
+  Widget _buildMoreMenu(AppUser? user, List<AppFeature> allFeatures) {
+    // 項目を押したら、メニューを閉じてから画面を開く
+    void run(VoidCallback action) {
+      setState(() => _moreOpen = false);
+      action();
+    }
+
+    final features = [
+      for (final f in allFeatures)
+        if (f != AppFeature.timetable && _featureVisibleTo(f, user)) f,
+    ];
+    final otherItems = <MoreMenuItem>[
+      for (final feature in features)
+        MoreMenuItem(
+          label: feature.label,
+          icon: feature.icon,
+          selected: _currentFeature == feature,
+          onTap: () => run(
+            _currentFeature == feature ? () {} : () => _openFeature(feature),
+          ),
+        ),
+      // 管理者だけに出す（ユーザー一覧）
+      if (user != null && user.role.isAdmin)
+        MoreMenuItem(
+          itemKey: kHomeTabUserListKey,
+          label: 'ユーザー一覧',
+          icon: CupertinoIcons.person_2,
+          onTap: () => run(() => _openUserList(user)),
+        ),
+      // 自分より下の役割のユーザーを作れる人だけに出す
+      if (user != null &&
+          user.role != UserRole.publicityTeacher &&
+          user.role.creatableRoles.isNotEmpty)
+        MoreMenuItem(
+          label: 'ユーザー作成',
+          icon: CupertinoIcons.person_add,
+          onTap: () => run(() => _openUserCreate(user)),
+        ),
+    ];
+
+    final settingsItems = <MoreMenuItem>[
+      for (final section in _settingsSections(user))
+        MoreMenuItem(
+          itemKey: homeSettingsSectionKey(section),
+          label: section.label,
+          icon: _settingsIcon(section),
+          selected: _settingsSection == section,
+          onTap: () => run(
+            _settingsSection == section
+                ? () {}
+                : () => _openSettings(section: section),
+          ),
+        ),
+    ];
+
+    final accountItems = <MoreMenuItem>[
+      if (user != null) ...[
+        MoreMenuItem(
+          label: 'ユーザー情報',
+          icon: CupertinoIcons.person_crop_circle,
+          onTap: () => run(() => _openProfile(user)),
+        ),
+        MoreMenuItem(
+          itemKey: kHomeLogoutKey,
+          label: 'ログアウト',
+          icon: CupertinoIcons.arrow_right_square,
+          onTap: () => run(_confirmLogout),
+        ),
+      ],
+    ];
+
+    return MobileMoreMenu(
+      open: _moreOpen,
+      onClose: () => setState(() => _moreOpen = false),
+      header: user == null
+          ? null
+          : Row(
+              children: [
+                UserAvatar(
+                  userId: user.id,
+                  name: user.displayName,
+                  cache: widget.session?.icons,
+                  radius: 22,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        user.displayName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      Text(
+                        user.role.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 12, color: kMonoGrey),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+      sections: [
+        MoreMenuSection(title: 'その他機能', items: otherItems),
+        MoreMenuSection(title: '設定', items: settingsItems),
+        MoreMenuSection(title: 'アカウント', items: accountItems),
+      ],
+    );
+  }
+
   /// 狭い画面用の下部ボトムナビゲーション。
-  /// ホーム・チャット・時間割・通知（利用可能なもの）と、ドロワーを開く「その他」を並べる。
+  /// ホーム・チャット・時間割・通知（利用可能なもの）と、下から上に開くメニューを出す「その他」を並べる。
   Widget _buildMobileBottomNav(AppUser? user, List<AppFeature> allFeatures) {
     final visibleFeatures = [
       for (final f in allFeatures)
@@ -1154,15 +1282,15 @@ class _HomeScreenState extends State<HomeScreen> {
         icon: CupertinoIcons.square_grid_2x2,
         selectedIcon: CupertinoIcons.square_grid_2x2_fill,
         selected: false,
-        onTap: () => _mobileScaffoldKey.currentState?.openDrawer(),
+        isMore: true,
+        onTap: null,
       ),
     ];
 
-    var selectedIndex = tabs.indexWhere((t) => t.selected);
-    if (selectedIndex < 0) {
-      // その他機能・設定・ユーザー系画面を開いているときは「その他」を選択状態にする
-      selectedIndex = tabs.length - 1;
-    }
+    // メニューを開いているとき、その他機能・設定・ユーザー系画面を開いているときは「その他」を選択状態にする
+    var selectedIndex =
+        _moreOpen ? tabs.length - 1 : tabs.indexWhere((t) => t.selected);
+    if (selectedIndex < 0) selectedIndex = tabs.length - 1;
 
     Widget badgeIcon(IconData icon, int badge) {
       if (badge <= 0) return Icon(icon);
@@ -1175,7 +1303,16 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
       child: NavigationBar(
         selectedIndex: selectedIndex,
-        onDestinationSelected: (index) => tabs[index].onTap?.call(),
+        onDestinationSelected: (index) {
+          final tab = tabs[index];
+          if (tab.isMore) {
+            // 「その他」は押すたびにメニューを開閉する（もう一度押すと閉じる）
+            setState(() => _moreOpen = !_moreOpen);
+            return;
+          }
+          if (_moreOpen) setState(() => _moreOpen = false);
+          tab.onTap?.call();
+        },
         destinations: [
           for (final tab in tabs)
             NavigationDestination(
@@ -1202,18 +1339,18 @@ class _HomeScreenState extends State<HomeScreen> {
       ]),
       builder: (context, _) {
         final features = _settings.enabledFeatures;
-        final sidebar = _buildSidebar(
-          user,
-          features,
-          inDrawer: !wide,
-          home: _homeSelected,
-          current: _currentFeature,
-          notifications: _notificationsSelected,
-          chat: _chatSelected,
-          settingsSection: _settingsSection,
-        );
 
         if (wide) {
+          final sidebar = _buildSidebar(
+            user,
+            features,
+            inDrawer: false,
+            home: _homeSelected,
+            current: _currentFeature,
+            notifications: _notificationsSelected,
+            chat: _chatSelected,
+            settingsSection: _settingsSection,
+          );
           return Scaffold(
             backgroundColor: Colors.white,
             body: Row(
@@ -1233,28 +1370,43 @@ class _HomeScreenState extends State<HomeScreen> {
           );
         }
 
-        // 狭い画面（スマホ）: 単一の AppBar + Drawer + ボトムナビで全トップレベル画面を切り替え
+        // 狭い画面（スマホ）: 単一の AppBar + ボトムナビで全トップレベル画面を切り替え。
+        // 「その他」は、ボトムナビの上に重ねて下から上に開くメニュー（ハンバーガー・ドロワーは使わない）
         return Theme(
           data: monoScreenTheme(Theme.of(context)),
           child: PopScope(
-            canPop: _homeSelected,
+            canPop: _homeSelected && !_moreOpen,
             onPopInvokedWithResult: (didPop, _) {
-              if (!didPop && !_homeSelected) _goHome();
+              if (didPop) return;
+              // メニューを開いているときは、戻る操作でまずメニューを閉じる
+              if (_moreOpen) {
+                setState(() => _moreOpen = false);
+              } else if (!_homeSelected) {
+                _goHome();
+              }
             },
             child: Scaffold(
               key: _mobileScaffoldKey,
               backgroundColor: kMonoBackground,
               appBar: AppBar(
+                automaticallyImplyLeading: false,
                 title: Text(_mobileTitle),
                 bottom: const PreferredSize(
                   preferredSize: Size.fromHeight(1),
                   child: Divider(height: 1, color: kMonoLine),
                 ),
               ),
-              drawer: Drawer(child: sidebar),
-              body: MobileShellHost(
-                embedded: true,
-                child: _mobileScreen ?? _buildHomeContent(showTitle: false),
+              body: Stack(
+                children: [
+                  Positioned.fill(
+                    child: MobileShellHost(
+                      embedded: true,
+                      child:
+                          _mobileScreen ?? _buildHomeContent(showTitle: false),
+                    ),
+                  ),
+                  Positioned.fill(child: _buildMoreMenu(user, features)),
+                ],
               ),
               bottomNavigationBar: _buildMobileBottomNav(user, features),
             ),
@@ -1265,6 +1417,15 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 }
 
+/// 設定の項目ごとのアイコン（「その他」メニューで、名前の上に出す）
+IconData _settingsIcon(SettingsSection section) => switch (section) {
+      SettingsSection.features => CupertinoIcons.plus_app,
+      SettingsSection.attendance => CupertinoIcons.check_mark_circled,
+      SettingsSection.grade => CupertinoIcons.chart_bar,
+      SettingsSection.academic => CupertinoIcons.calendar,
+      SettingsSection.approval => CupertinoIcons.arrow_branch,
+    };
+
 class _MobileNavItem {
   const _MobileNavItem({
     required this.label,
@@ -1273,6 +1434,7 @@ class _MobileNavItem {
     required this.selected,
     required this.onTap,
     this.badge = 0,
+    this.isMore = false,
   });
 
   final String label;
@@ -1281,6 +1443,9 @@ class _MobileNavItem {
   final bool selected;
   final VoidCallback? onTap;
   final int badge;
+
+  /// 「その他」（押すと、下から上に開くメニューを開閉する）
+  final bool isMore;
 }
 
 /// 右側の Navigator で、画面が閉じられてホームに戻ったことを検知する。

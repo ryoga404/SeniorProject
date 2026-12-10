@@ -82,7 +82,7 @@ double _top(WidgetTester tester, Finder finder) =>
     tester.getTopLeft(finder).dy;
 
 void main() {
-  testWidgets('狭い画面の通知画面からドロワーでホームに戻れる', (tester) async {
+  testWidgets('狭い画面の通知画面から下部メニューでホームに戻れる', (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -107,15 +107,17 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byIcon(Icons.menu));
-    await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(SidebarItem, '通知'));
+    Finder inBottomNav(String label) => find.descendant(
+          of: find.byType(NavigationBar),
+          matching: find.text(label),
+        );
+
+    expect(find.byIcon(Icons.menu), findsNothing);
+    await tester.tap(inBottomNav('通知'));
     await tester.pumpAndSettle();
     expect(find.text('通知一覧'), findsOneWidget);
 
-    await tester.tap(find.byIcon(Icons.menu));
-    await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(SidebarItem, 'ホーム'));
+    await tester.tap(inBottomNav('ホーム'));
     await tester.pumpAndSettle();
 
     expect(find.text('通知一覧'), findsNothing);
