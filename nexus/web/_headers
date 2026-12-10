@@ -21,8 +21,11 @@
 /canvaskit/*
   Cache-Control: public, max-age=86400, stale-while-revalidate=604800
 
+# アイコンフォント（assets/fonts/MaterialIcons-Regular.otf）は、使用中のアイコンだけに削られた
+# ものがビルドごとに同じURLで配信される。長期キャッシュすると、デプロイ後も古い（削られた）
+# フォントが使われ、新しく追加したアイコンが表示されなくなるため、毎回再検証する（ETagで304）。
 /assets/*
-  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+  Cache-Control: no-cache
 
 /icons/*
   Cache-Control: public, max-age=604800
