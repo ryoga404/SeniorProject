@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 
 import 'features/auth/auth_session.dart';
@@ -1115,16 +1116,16 @@ class _HomeScreenState extends State<HomeScreen> {
     final tabs = <_MobileNavItem>[
       _MobileNavItem(
         label: 'ホーム',
-        icon: Icons.home_outlined,
-        selectedIcon: Icons.home,
+        icon: CupertinoIcons.house,
+        selectedIcon: CupertinoIcons.house_fill,
         selected: _homeSelected,
         onTap: _homeSelected ? null : _goHome,
       ),
       if (_canChat)
         _MobileNavItem(
           label: 'チャット',
-          icon: Icons.chat_bubble_outline,
-          selectedIcon: Icons.chat_bubble,
+          icon: CupertinoIcons.chat_bubble,
+          selectedIcon: CupertinoIcons.chat_bubble_fill,
           badge: widget.chatCenter?.unreadCount ?? 0,
           selected: _chatSelected,
           onTap: _chatSelected ? null : _openChat,
@@ -1132,8 +1133,8 @@ class _HomeScreenState extends State<HomeScreen> {
       if (visibleFeatures.contains(AppFeature.timetable))
         _MobileNavItem(
           label: AppFeature.timetable.label,
-          icon: Icons.calendar_today_outlined,
-          selectedIcon: Icons.calendar_today,
+          icon: CupertinoIcons.calendar,
+          selectedIcon: CupertinoIcons.calendar_today,
           selected: _currentFeature == AppFeature.timetable,
           onTap: _currentFeature == AppFeature.timetable
               ? null
@@ -1142,16 +1143,16 @@ class _HomeScreenState extends State<HomeScreen> {
       if (widget.notificationCenter != null)
         _MobileNavItem(
           label: '通知',
-          icon: Icons.notifications_outlined,
-          selectedIcon: Icons.notifications,
+          icon: CupertinoIcons.bell,
+          selectedIcon: CupertinoIcons.bell_fill,
           badge: widget.notificationCenter?.unreadCount ?? 0,
           selected: _notificationsSelected,
           onTap: _notificationsSelected ? null : _openNotifications,
         ),
       _MobileNavItem(
         label: 'その他',
-        icon: Icons.grid_view_outlined,
-        selectedIcon: Icons.grid_view,
+        icon: CupertinoIcons.square_grid_2x2,
+        selectedIcon: CupertinoIcons.square_grid_2x2_fill,
         selected: false,
         onTap: () => _mobileScaffoldKey.currentState?.openDrawer(),
       ),
