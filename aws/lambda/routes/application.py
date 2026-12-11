@@ -10,7 +10,14 @@ from typing import Any
 import auth_jwt
 import db
 from errors import ApiError
+from routes import settings as settings_routes
 from routes.common import ROLE_LEVEL, is_admin, is_student
+
+_ATTENDANCE_NOTICE_TYPES = frozenset({"absence", "late", "early_leave"})
+_MAX_ABSENCE_SYNC_DAYS = 30
+_MAX_RECORD_NOTE_LENGTH = 500
+_TIME_RE = re.compile(r"^(\d{1,2}):(\d{2})(?::\d{2})?$")
+_FULLWIDTH_DIGITS = str.maketrans("０１２３４５６７８９", "0123456789")
 
 _DETAIL_SPECS: dict[str, tuple[str, dict[str, str], dict[str, Any]]] = {
     "absence": (
@@ -307,6 +314,211 @@ def _ensure_classroom_slot(tx_id: str, payload: dict[str, str], app_id: str) -> 
 
 def _can_edit(status: str) -> bool:
     return status in ("draft", "pending", "rejected")
+
+
+def _parse_hhmm_minutes(value: str | None) -> int | None:
+    if not value:
+        return None
+    match = _TIME_RE.match(str(value).strip())
+    if not match:
+        return None
+    hour, minute = int(match.group(1)), int(match.group(2))
+    if not (0 <= hour <= 23 and 0 <= minute <= 59):
+        return None
+    return hour * 60 + minute
+
+
+def _parse_absence_days(raw: str | None) -> int:
+    if not raw:
+        return 1
+    normalized = str(raw).translate(_FULLWIDTH_DIGITS)
+    match = re.search(r"(\d+)", normalized)
+    if not match:
+        return 1
+    days = int(match.group(1))
+    if days < 1:
+        return 1
+    return min(days, _MAX_ABSENCE_SYNC_DAYS)
+
+
+def _is_cancelled_notice(notice: str | None) -> bool:
+    if not notice:
+        return False
+    for line in str(notice).splitlines():
+        trimmed = line.strip()
+        if trimmed == "【状態:休講】" or trimmed.startswith("休講"):
+            return True
+    return False
+
+
+def _classify_late_period(
+    arrival_min: int,
+    start_min: int,
+    end_min: int,
+    late_limit_min: int,
+) -> str | None:
+    if arrival_min <= start_min:
+        return None
+    if arrival_min < end_min and arrival_min - start_min <= late_limit_min:
+        return "late"
+    return "shortage"
+
+
+def _classify_early_leave_period(
+    leave_min: int,
+    start_min: int,
+    end_min: int,
+    early_limit_min: int,
+) -> str | None:
+    if leave_min >= end_min:
+        return None
+    if leave_min > start_min and end_min - leave_min <= early_limit_min:
+        return "earlyLeave"
+    return "shortage"
+
+
+def _build_attendance_note(app_type: str, payload: dict[str, str]) -> str:
+    reason = str(payload.get("reason") or "").strip()
+    if app_type == "absence":
+        prefix = "欠席届承認"
+    elif app_type == "late":
+        arrival = str(payload.get("lateArrival") or "").strip()
+        prefix = f"遅刻届承認（入室 {arrival}）" if arrival else "遅刻届承認"
+    else:
+        leave = str(payload.get("earlyLeaveTime") or "").strip()
+        prefix = f"早退届承認（退室 {leave}）" if leave else "早退届承認"
+    full = f"{prefix}: {reason}" if reason else prefix
+    return full[:_MAX_RECORD_NOTE_LENGTH]
+
+
+def _sync_attendance_for_approved_notice(
+    tx_id: str,
+    row: dict[str, Any],
+    approver_user_id: str,
+) -> dict[str, Any]:
+    app_type = str(row.get("type_id") or "")
+    if app_type not in _ATTENDANCE_NOTICE_TYPES:
+        return {"updatedCount": 0}
+
+    app_id = str(row["application_id"])
+    student_id = str(row["applicant_user_id"])
+    payload = _read_details(app_id, app_type, tx_id=tx_id)
+
+    if app_type == "absence":
+        target_date = str(payload.get("absenceDate") or "").strip()
+        if not _is_real_date(target_date):
+            return {"updatedCount": 0}
+        days = _parse_absence_days(payload.get("absenceDays"))
+        start_d = dt.date.fromisoformat(target_date)
+        target_dates = [(start_d + dt.timedelta(days=i)).isoformat() for i in range(days)]
+        notice_min: int | None = None
+    elif app_type == "late":
+        target_date = str(payload.get("lateDate") or "").strip()
+        notice_min = _parse_hhmm_minutes(payload.get("lateArrival"))
+        if not _is_real_date(target_date) or notice_min is None:
+            return {"updatedCount": 0}
+        target_dates = [target_date]
+    else:
+        target_date = str(payload.get("earlyLeaveDate") or "").strip()
+        notice_min = _parse_hhmm_minutes(payload.get("earlyLeaveTime"))
+        if not _is_real_date(target_date) or notice_min is None:
+            return {"updatedCount": 0}
+        target_dates = [target_date]
+
+    class_rows = db.query(
+        """
+        SELECT class_id FROM class_members
+        WHERE user_id = :uid
+        ORDER BY added_at ASC, class_id ASC
+        """,
+        {"uid": student_id},
+        tx_id=tx_id,
+    )
+    class_ids = list(dict.fromkeys(str(r["class_id"]) for r in class_rows if r.get("class_id")))
+    if not class_ids and row.get("class_id"):
+        class_ids = [str(row["class_id"])]
+    if not class_ids:
+        return {"updatedCount": 0}
+
+    timetable_config = settings_routes.load_timetable_config(tx_id=tx_id)
+    attendance_config = settings_routes.load_attendance_config(tx_id=tx_id)
+    period_bounds: dict[int, tuple[int, int]] = {
+        int(p["period"]): (int(p["startMinute"]), int(p["endMinute"]))
+        for p in timetable_config["periods"]
+    }
+    late_limit_min = int(attendance_config["lateLimitMinutes"])
+    early_limit_min = int(attendance_config["earlyLeaveLimitMinutes"])
+    note = _build_attendance_note(app_type, payload)
+
+    hr_status = (
+        "absent"
+        if app_type == "absence"
+        else ("late" if app_type == "late" else "earlyLeave")
+    )
+
+    updates: list[tuple[str, str, int, str, str]] = []
+    for cid in class_ids:
+        for date_str in target_dates:
+            updates.append((cid, date_str, 0, "HR", hr_status))
+            entries = db.query(
+                """
+                SELECT period, subject_id, notice
+                FROM timetable_entries
+                WHERE class_id = :cid AND date = :d
+                ORDER BY period ASC
+                """,
+                {"cid": cid, "d": date_str},
+                tx_id=tx_id,
+            )
+            for entry in entries:
+                period = int(entry["period"])
+                bounds = period_bounds.get(period)
+                if bounds is None or _is_cancelled_notice(entry.get("notice")):
+                    continue
+                subject_id = str(entry.get("subject_id") or "").strip()
+                if not subject_id or subject_id == "HR":
+                    continue
+                if app_type == "absence":
+                    status: str | None = "absent"
+                elif app_type == "late":
+                    assert notice_min is not None
+                    status = _classify_late_period(notice_min, bounds[0], bounds[1], late_limit_min)
+                else:
+                    assert notice_min is not None
+                    status = _classify_early_leave_period(notice_min, bounds[0], bounds[1], early_limit_min)
+                if status is not None:
+                    updates.append((cid, date_str, period, subject_id, status))
+
+    updated_count = 0
+    for cid, date_str, period, subject_id, status in updates:
+        affected = db.execute(
+            """
+            INSERT INTO attendance_records (
+              class_id, student_id, date, subject_id, period, status, note, recorded_by
+            ) VALUES (
+              :cid, :sid, :d, :sub, :p, :st, :note, :rec
+            )
+            ON CONFLICT (class_id, student_id, date, subject_id, period) DO UPDATE SET
+              status = EXCLUDED.status,
+              note = EXCLUDED.note,
+              recorded_by = EXCLUDED.recorded_by
+            WHERE attendance_records.status <> 'excused'
+            """,
+            {
+                "cid": cid,
+                "sid": student_id,
+                "d": date_str,
+                "sub": subject_id,
+                "p": period,
+                "st": status,
+                "note": note,
+                "rec": approver_user_id,
+            },
+            tx_id=tx_id,
+        )
+        updated_count += int(affected or 0)
+
+    return {"updatedCount": updated_count}
 
 
 def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], caller: dict[str, Any] | None) -> tuple[int, Any] | None:
@@ -741,6 +953,7 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
                         "APPLICATION_PERMISSION",
                         "この申請はすでにあなたが承認しています。次の次数は別の人が審査してください",
                     )
+                attendance_sync: dict[str, Any] | None = None
                 if is_approve:
                     if row["type_id"] == "classroom":
                         _ensure_classroom_slot(tx, _read_details(app_id, "classroom", tx_id=tx), app_id)
@@ -763,6 +976,8 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
                         {"step": step, "st": "approved" if done else "pending", "now": now_ts, "id": app_id},
                         tx_id=tx,
                     )
+                    if done and row["type_id"] in _ATTENDANCE_NOTICE_TYPES:
+                        attendance_sync = _sync_attendance_for_approved_notice(tx, row, caller["user_id"])
                 else:
                     db.execute(
                         "UPDATE applications SET status = 'rejected', updated_at = CAST(:now AS TIMESTAMPTZ) WHERE application_id = :id",
@@ -786,6 +1001,8 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
                     },
                     tx_id=tx,
                 )
+            if attendance_sync is not None:
+                return 200, {"ok": True, "attendanceSync": attendance_sync}
             return 200, {"ok": True}
 
     return None

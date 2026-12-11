@@ -238,14 +238,19 @@ class ApiApplicationRepository implements ApplicationRepository {
   }
 
   @override
-  Future<void> approve({
+  Future<int?> approve({
     required String applicationId,
     required String reviewerUserId,
   }) async {
     try {
-      await _client.postJson(
+      final data = await _client.postJson(
         '/applications/${Uri.encodeComponent(applicationId)}/approve',
       );
+      final sync = data['attendanceSync'];
+      if (sync is Map<String, dynamic>) {
+        return (sync['updatedCount'] as num?)?.toInt();
+      }
+      return null;
     } on ApiException catch (e) {
       _rethrowApplication(e);
     }

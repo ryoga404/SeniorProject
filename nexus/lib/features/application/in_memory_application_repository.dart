@@ -8,6 +8,16 @@ import 'application_repository.dart';
 /// 申請の [StudentApplication.nextStepRoleIds]（画面側で判定）に任せる。
 /// 管理者だけがルートを変えられる、という検査もできない（AWS API 版で行う）。
 class InMemoryApplicationRepository implements ApplicationRepository {
+  InMemoryApplicationRepository({this.onApproved});
+
+  /// 最終承認（[ApplicationStatus.approved]）になったときに呼ばれるフック。
+  /// 欠席届・遅刻届・早退届の出席管理への反映件数を返す。
+  final Future<int?> Function(
+    StudentApplication approved,
+    String reviewerUserId,
+  )?
+  onApproved;
+
   final List<StudentApplication> _items = [];
   final List<ApplicationClassroom> _classrooms = [];
   final List<ClassroomTimeSlot> _blockedClassroomSlots = [];
@@ -330,7 +340,7 @@ class InMemoryApplicationRepository implements ApplicationRepository {
   }
 
   @override
-  Future<void> approve({
+  Future<int?> approve({
     required String applicationId,
     required String reviewerUserId,
   }) => _review(applicationId, reviewerUserId, true, '');
@@ -345,7 +355,7 @@ class InMemoryApplicationRepository implements ApplicationRepository {
     await _review(applicationId, reviewerUserId, false, reason);
   }
 
-  Future<void> _review(
+  Future<int?> _review(
     String id,
     String reviewer,
     bool approve,
@@ -379,12 +389,12 @@ class InMemoryApplicationRepository implements ApplicationRepository {
         revision: current.revision,
         approverUserIds: current.approverUserIds,
       );
-      return;
+      return null;
     }
     final steps = current.approvedSteps + 1;
     final done = steps >= current.requiredSteps;
     final route = _submittedRoutes[id] ?? _stepsFor(current.type);
-    _items[index] = StudentApplication(
+    final updated = StudentApplication(
       id: current.id,
       applicantUserId: current.applicantUserId,
       type: current.type,
@@ -403,5 +413,13 @@ class InMemoryApplicationRepository implements ApplicationRepository {
           : null,
       approverUserIds: [...current.approverUserIds, reviewer],
     );
+    _items[index] = updated;
+    if (done) {
+      final hook = onApproved;
+      if (hook != null) {
+        return await hook(updated, reviewer);
+      }
+    }
+    return null;
   }
 }

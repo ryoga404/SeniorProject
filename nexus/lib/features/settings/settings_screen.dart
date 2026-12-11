@@ -27,6 +27,21 @@ const Key kAttendanceLateEarlyValueKey = ValueKey(
 const Key kAttendanceShortageDownKey = ValueKey('attendance_shortage_down');
 const Key kAttendanceShortageUpKey = ValueKey('attendance_shortage_up');
 const Key kAttendanceShortageValueKey = ValueKey('attendance_shortage_value');
+const Key kAttendanceLateLimitDownKey = ValueKey('attendance_late_limit_down');
+const Key kAttendanceLateLimitUpKey = ValueKey('attendance_late_limit_up');
+const Key kAttendanceLateLimitValueKey = ValueKey(
+  'attendance_late_limit_value',
+);
+const Key kAttendanceEarlyLeaveLimitDownKey = ValueKey(
+  'attendance_early_leave_limit_down',
+);
+const Key kAttendanceEarlyLeaveLimitUpKey = ValueKey(
+  'attendance_early_leave_limit_up',
+);
+const Key kAttendanceEarlyLeaveLimitValueKey = ValueKey(
+  'attendance_early_leave_limit_value',
+);
+const Key kAttendanceSettingsSaveKey = ValueKey('attendance_settings_save');
 
 /// 成績設定の各行・段階数のキー
 const Key kGradeCountDownKey = ValueKey('grade_count_down');
@@ -273,94 +288,321 @@ class _FeatureSettingsView extends StatelessWidget {
   }
 }
 
-/// 「出席設定」: 遅刻・早退→欠課、欠課→欠席の換算ルール
-class _AttendanceSettingsView extends StatelessWidget {
+/// 「出席設定」: 換算ルールおよび遅刻・早退の自動反映上限時間（分）
+class _AttendanceSettingsView extends StatefulWidget {
   const _AttendanceSettingsView({required this.settings});
 
   final AttendanceSettings settings;
 
   @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return ListenableBuilder(
-      listenable: settings,
-      builder: (context, _) {
-        final rules = settings.rules;
-        return ListView(
-          padding: EdgeInsets.fromLTRB(
-            0,
-            8,
-            0,
-            MediaQuery.paddingOf(context).bottom + 16,
+  State<_AttendanceSettingsView> createState() =>
+      _AttendanceSettingsViewState();
+}
+
+class _AttendanceSettingsViewState extends State<_AttendanceSettingsView> {
+  late AttendanceRules _draft;
+  late AttendanceRules _saved;
+  bool _saving = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _draft = widget.settings.rules;
+    _saved = widget.settings.rules;
+    widget.settings.addListener(_onSettingsChanged);
+  }
+
+  @override
+  void dispose() {
+    widget.settings.removeListener(_onSettingsChanged);
+    super.dispose();
+  }
+
+  void _onSettingsChanged() {
+    if (!mounted || _saving || _draft != _saved) return;
+    setState(() {
+      _draft = widget.settings.rules;
+      _saved = widget.settings.rules;
+    });
+  }
+
+  Future<void> _save() async {
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      await widget.settings.save(_draft);
+      _saved = widget.settings.rules;
+      _draft = _saved;
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('出席設定を保存しました')),
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() => _error = '保存できませんでした: $error');
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _editMinutes({
+    required String title,
+    required int current,
+    required ValueChanged<int> onChanged,
+  }) async {
+    final controller = TextEditingController(text: '$current');
+    String? dialogError;
+    final selected = await showDialog<int>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: Text(title),
+          content: TextField(
+            controller: controller,
+            autofocus: true,
+            keyboardType: TextInputType.number,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            decoration: InputDecoration(
+              labelText:
+                  '分数（$kMinAttendanceNoticeLimitMinutes〜$kMaxAttendanceNoticeLimitMinutes）',
+              suffixText: '分',
+              errorText: dialogError,
+            ),
           ),
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-              child: Text(
-                '換算ルール',
-                style: theme.textTheme.titleSmall?.copyWith(
-                  color: theme.colorScheme.primary,
-                ),
-              ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('キャンセル'),
             ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Text(
-                '出席の集計と、科目ごとの「評価不可」の判定に使います',
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ),
-            const SizedBox(height: 8),
-            _RuleRow(
-              before: '遅刻・早退',
-              after: '1欠課',
-              value: rules.lateEarlyPerShortage,
-              valueKey: kAttendanceLateEarlyValueKey,
-              downKey: kAttendanceLateEarlyDownKey,
-              upKey: kAttendanceLateEarlyUpKey,
-              onChanged: settings.setLateEarlyPerShortage,
-            ),
-            _RuleRow(
-              before: '欠課',
-              after: '1欠席',
-              value: rules.shortagePerAbsence,
-              valueKey: kAttendanceShortageValueKey,
-              downKey: kAttendanceShortageDownKey,
-              upKey: kAttendanceShortageUpKey,
-              onChanged: settings.setShortagePerAbsence,
-            ),
-            const Divider(height: 32),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Text(
-                '現在の設定では、遅刻・早退が合わせて'
-                '${rules.lateEarlyPerShortage}回で1欠課、'
-                '欠課が${rules.shortagePerAbsence}回で1欠席になります'
-                '（つまり遅刻・早退'
-                '${rules.lateEarlyPerShortage * rules.shortagePerAbsence}回で'
-                '1欠席）。',
-                style: theme.textTheme.bodyMedium,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Text(
-                '換算欠席日数は端数を切り捨てず、小数（第2位まで）で表示します。'
-                '例: 遅刻・早退1回は 1 ÷ ${rules.lateEarlyPerShortage * rules.shortagePerAbsence} 日分です。\n'
-                '公欠は欠席・欠課・遅刻・早退のどれにも数えません。\n'
-                '各科目の「評価不可になる欠席日数」は、科目を作成した教員が'
-                '科目の編集画面で設定します。',
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
+            FilledButton(
+              onPressed: () {
+                final parsed = int.tryParse(controller.text.trim());
+                if (parsed == null ||
+                    parsed < kMinAttendanceNoticeLimitMinutes ||
+                    parsed > kMaxAttendanceNoticeLimitMinutes) {
+                  setDialogState(
+                    () => dialogError =
+                        '$kMinAttendanceNoticeLimitMinutes〜$kMaxAttendanceNoticeLimitMinutesの整数で入力してください',
+                  );
+                  return;
+                }
+                Navigator.of(context).pop(parsed);
+              },
+              child: const Text('決定'),
             ),
           ],
-        );
-      },
+        ),
+      ),
+    );
+    controller.dispose();
+    if (selected != null && mounted) {
+      onChanged(selected);
+    }
+  }
+
+  static String _formatClock(int minutes) =>
+      '${(minutes ~/ 60).toString().padLeft(2, '0')}:'
+      '${(minutes % 60).toString().padLeft(2, '0')}';
+
+  String _exampleSummary(AttendanceRules rules) {
+    const start = 9 * 60; // 09:00
+    const end = 10 * 60 + 30; // 10:30
+    final latePart = rules.lateLimitMinutes == 0
+        ? '09:01以降の入室は欠課'
+        : rules.lateLimitMinutes >= end - start - 1
+        ? '09:01〜10:29の入室は遅刻・10:30以降は欠課'
+        : '09:01〜${_formatClock(start + rules.lateLimitMinutes)}の入室は遅刻・'
+            '${_formatClock(start + rules.lateLimitMinutes + 1)}以降は欠課';
+    final earlyPart = rules.earlyLeaveLimitMinutes == 0
+        ? '10:29以前の退室は欠課'
+        : rules.earlyLeaveLimitMinutes >= end - start - 1
+        ? '09:01〜10:29の退室は早退・09:00以前は欠課'
+        : '${_formatClock(end - rules.earlyLeaveLimitMinutes)}〜10:29の退室は早退・'
+            '${_formatClock(end - rules.earlyLeaveLimitMinutes - 1)}以前は欠課';
+    return '例（1限 09:00〜10:30 の場合）: $latePart、$earlyPartとして反映されます。';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final rules = _draft;
+    return ListView(
+      padding: EdgeInsets.fromLTRB(
+        0,
+        8,
+        0,
+        MediaQuery.paddingOf(context).bottom + 24,
+      ),
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+          child: Text(
+            '換算ルール',
+            style: theme.textTheme.titleSmall?.copyWith(
+              color: theme.colorScheme.primary,
+            ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Text(
+            '出席の集計と、科目ごとの「評価不可」の判定に使います',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        _RuleRow(
+          before: '遅刻・早退',
+          after: '1欠課',
+          value: rules.lateEarlyPerShortage,
+          valueKey: kAttendanceLateEarlyValueKey,
+          downKey: kAttendanceLateEarlyDownKey,
+          upKey: kAttendanceLateEarlyUpKey,
+          enabled: !_saving,
+          onChanged: (value) => setState(() {
+            _draft = _draft.copyWith(lateEarlyPerShortage: value);
+            _error = null;
+          }),
+        ),
+        _RuleRow(
+          before: '欠課',
+          after: '1欠席',
+          value: rules.shortagePerAbsence,
+          valueKey: kAttendanceShortageValueKey,
+          downKey: kAttendanceShortageDownKey,
+          upKey: kAttendanceShortageUpKey,
+          enabled: !_saving,
+          onChanged: (value) => setState(() {
+            _draft = _draft.copyWith(shortagePerAbsence: value);
+            _error = null;
+          }),
+        ),
+        const Divider(height: 32),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+          child: Text(
+            '届け出の自動反映ルール',
+            style: theme.textTheme.titleSmall?.copyWith(
+              color: theme.colorScheme.primary,
+            ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Text(
+            '遅刻届・早退届の承認時に、時間割設定の各授業時間と照合して出席管理へ自動反映する基準を設定します。数値をタップすると1分単位で直接入力できます。',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        _MinuteLimitRow(
+          title: '遅刻の上限（授業開始から）',
+          description: rules.lateLimitMinutes == 0
+              ? '授業開始を1分でも過ぎた入室は欠課'
+              : '授業開始から ${rules.lateLimitMinutes} 分までの入室は遅刻、それ以上は欠課',
+          minutes: rules.lateLimitMinutes,
+          valueKey: kAttendanceLateLimitValueKey,
+          downKey: kAttendanceLateLimitDownKey,
+          upKey: kAttendanceLateLimitUpKey,
+          enabled: !_saving,
+          onChanged: (value) => setState(() {
+            _draft = _draft.copyWith(lateLimitMinutes: value);
+            _error = null;
+          }),
+          onTapValue: () => _editMinutes(
+            title: '遅刻の上限（授業開始から）',
+            current: rules.lateLimitMinutes,
+            onChanged: (value) => setState(() {
+              _draft = _draft.copyWith(lateLimitMinutes: value);
+              _error = null;
+            }),
+          ),
+        ),
+        _MinuteLimitRow(
+          title: '早退の上限（授業終了より）',
+          description: rules.earlyLeaveLimitMinutes == 0
+              ? '授業終了より前の退室はすべて欠課'
+              : '授業終了より ${rules.earlyLeaveLimitMinutes} 分前以降の退室は早退、それ以上は欠課',
+          minutes: rules.earlyLeaveLimitMinutes,
+          valueKey: kAttendanceEarlyLeaveLimitValueKey,
+          downKey: kAttendanceEarlyLeaveLimitDownKey,
+          upKey: kAttendanceEarlyLeaveLimitUpKey,
+          enabled: !_saving,
+          onChanged: (value) => setState(() {
+            _draft = _draft.copyWith(earlyLeaveLimitMinutes: value);
+            _error = null;
+          }),
+          onTapValue: () => _editMinutes(
+            title: '早退の上限（授業終了より）',
+            current: rules.earlyLeaveLimitMinutes,
+            onChanged: (value) => setState(() {
+              _draft = _draft.copyWith(earlyLeaveLimitMinutes: value);
+              _error = null;
+            }),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+          child: Text(
+            _exampleSummary(rules),
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+        const Divider(height: 32),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Text(
+            '現在の設定では、遅刻・早退が合わせて'
+            '${rules.lateEarlyPerShortage}回で1欠課、'
+            '欠課が${rules.shortagePerAbsence}回で1欠席になります'
+            '（つまり遅刻・早退'
+            '${rules.lateEarlyPerShortage * rules.shortagePerAbsence}回で'
+            '1欠席）。',
+            style: theme.textTheme.bodyMedium,
+          ),
+        ),
+        const SizedBox(height: 8),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Text(
+            '換算欠席日数は端数を切り捨てず、小数（第2位まで）で表示します。'
+            '例: 遅刻・早退1回は 1 ÷ ${rules.lateEarlyPerShortage * rules.shortagePerAbsence} 日分です。\n'
+            '公欠は欠席・欠課・遅刻・早退のどれにも数えません。\n'
+            '各科目の「評価不可になる欠席日数」は、科目を作成した教員が'
+            '科目の編集画面で設定します。',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+        if (_error != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+            child: Text(
+              _error!,
+              style: TextStyle(color: theme.colorScheme.error),
+            ),
+          ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+          child: FilledButton(
+            key: kAttendanceSettingsSaveKey,
+            onPressed: _saving ? null : _save,
+            child: Text(_saving ? '保存中…' : '出席設定を保存'),
+          ),
+        ),
+      ],
     );
   }
 }
@@ -916,6 +1158,7 @@ class _RuleRow extends StatelessWidget {
     required this.downKey,
     required this.upKey,
     required this.onChanged,
+    this.enabled = true,
   });
 
   final String before;
@@ -925,6 +1168,7 @@ class _RuleRow extends StatelessWidget {
   final Key downKey;
   final Key upKey;
   final ValueChanged<int> onChanged;
+  final bool enabled;
 
   @override
   Widget build(BuildContext context) {
@@ -937,7 +1181,7 @@ class _RuleRow extends StatelessWidget {
             key: downKey,
             tooltip: '減らす',
             icon: const Icon(Icons.remove),
-            onPressed: value > kMinAttendanceRuleCount
+            onPressed: enabled && value > kMinAttendanceRuleCount
                 ? () => onChanged(value - 1)
                 : null,
           ),
@@ -954,13 +1198,100 @@ class _RuleRow extends StatelessWidget {
             key: upKey,
             tooltip: '増やす',
             icon: const Icon(Icons.add),
-            onPressed: value < kMaxAttendanceRuleCount
+            onPressed: enabled && value < kMaxAttendanceRuleCount
                 ? () => onChanged(value + 1)
                 : null,
           ),
           const SizedBox(width: 12),
           Expanded(
             child: Text('回の$beforeで$after', style: theme.textTheme.bodyLarge),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 遅刻・早退の上限分数（5分刻みボタン＋数値タップで1分単位入力）の1行
+class _MinuteLimitRow extends StatelessWidget {
+  const _MinuteLimitRow({
+    required this.title,
+    required this.description,
+    required this.minutes,
+    required this.valueKey,
+    required this.downKey,
+    required this.upKey,
+    required this.onChanged,
+    required this.onTapValue,
+    this.enabled = true,
+  });
+
+  static const int _step = 5;
+
+  final String title;
+  final String description;
+  final int minutes;
+  final Key valueKey;
+  final Key downKey;
+  final Key upKey;
+  final ValueChanged<int> onChanged;
+  final VoidCallback onTapValue;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(title, style: theme.textTheme.titleSmall),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              IconButton.outlined(
+                key: downKey,
+                tooltip: '$_step分減らす',
+                icon: const Icon(Icons.remove),
+                onPressed: enabled && minutes > kMinAttendanceNoticeLimitMinutes
+                    ? () => onChanged(
+                        (minutes - _step).clamp(
+                          kMinAttendanceNoticeLimitMinutes,
+                          kMaxAttendanceNoticeLimitMinutes,
+                        ),
+                      )
+                    : null,
+              ),
+              const SizedBox(width: 4),
+              TextButton(
+                key: valueKey,
+                onPressed: enabled ? onTapValue : null,
+                child: Text(
+                  '$minutes分',
+                  style: theme.textTheme.titleLarge,
+                ),
+              ),
+              const SizedBox(width: 4),
+              IconButton.outlined(
+                key: upKey,
+                tooltip: '$_step分増やす',
+                icon: const Icon(Icons.add),
+                onPressed: enabled && minutes < kMaxAttendanceNoticeLimitMinutes
+                    ? () => onChanged(
+                        (minutes + _step).clamp(
+                          kMinAttendanceNoticeLimitMinutes,
+                          kMaxAttendanceNoticeLimitMinutes,
+                        ),
+                      )
+                    : null,
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            description,
+            style: theme.textTheme.bodyMedium,
           ),
         ],
       ),

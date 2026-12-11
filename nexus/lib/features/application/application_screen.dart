@@ -8,6 +8,7 @@ import 'application.dart';
 import 'application_detail_dialog.dart';
 import 'application_mono.dart';
 import 'application_repository.dart';
+import 'attendance_notice_sync.dart';
 import 'classroom_status_screen.dart';
 
 // モノトーン配色（application_mono.dart と共通）
@@ -186,10 +187,20 @@ class _ApplicationScreenState extends State<ApplicationScreen> {
     if (!approve && reason == null) return;
     try {
       if (approve) {
-        await widget.repository.approve(
+        final syncedCount = await widget.repository.approve(
           applicationId: application.id,
           reviewerUserId: reviewer.id,
         );
+        if (mounted &&
+            syncedCount != null &&
+            kAttendanceNoticeTypes.contains(application.type)) {
+          final message = syncedCount > 0
+              ? '承認しました（出席管理に$syncedCount件反映）'
+              : '承認しました（対象日の時間割・所属クラスが見つからないため出席管理には未反映です）';
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(message)),
+          );
+        }
       } else {
         await widget.repository.reject(
           applicationId: application.id,
@@ -1111,7 +1122,13 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
       switch (_type) {
         case 'absence':
           payload['absenceDate'] = requiredValue(_absenceDate, '欠席日');
-          payload['absenceDays'] = requiredValue(_absenceDays, '欠席日数');
+          final rawAbsenceDays = requiredValue(_absenceDays, '欠席日数');
+          if (tryParseAbsenceDays(rawAbsenceDays) == null) {
+            throw const FormatException(
+              '欠席日数は1〜$kMaxAbsenceSyncDaysの整数で入力してください',
+            );
+          }
+          payload['absenceDays'] = rawAbsenceDays;
           payload['reason'] = requiredValue(_reason, '理由');
         case 'late':
           payload['lateDate'] = requiredValue(_lateDate, '遅刻日');
