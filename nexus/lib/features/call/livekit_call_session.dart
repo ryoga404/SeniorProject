@@ -451,6 +451,11 @@ class LiveKitCallSession extends CallMediaSession {
     _cancelRequested = false;
     _isConnecting = true;
     _isConnected = false;
+    if (!kIsWeb &&
+        (defaultTargetPlatform == TargetPlatform.iOS ||
+            defaultTargetPlatform == TargetPlatform.android)) {
+      _isSpeakerOn = initialKind.isVideo;
+    }
     _route = CallTransportRoute.unknown;
     _quality = CallConnectionQuality.unknown;
     _metrics = const CallConnectionMetrics();

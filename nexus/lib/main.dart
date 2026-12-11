@@ -264,6 +264,7 @@ Future<void> main() async {
     repository: callRepository,
     sessionFactory: LiveKitCallSession.new,
     session: session,
+    pollInterval: _pollInterval,
   );
 
   WidgetsBinding.instance.addObserver(
