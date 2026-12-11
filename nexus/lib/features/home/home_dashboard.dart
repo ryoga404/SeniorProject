@@ -9,6 +9,7 @@ import '../chat/chat_center.dart';
 import '../class_room/class_room.dart';
 import '../class_room/class_room_post_widgets.dart';
 import '../class_room/class_room_repository.dart';
+import '../notification/important_colors.dart';
 import '../timetable/timetable_entry.dart';
 
 /// テスト用のキー
@@ -152,7 +153,7 @@ class HomeDashboard extends StatelessWidget {
 
 /// 一覧画面の `MonoPanel` と同じ見た目のカード。上に見出しを出し、中の行は区切り線で分ける。
 ///
-/// [emphasized] のカードは、見出しを黒地に白文字にし、枠も黒くして目立たせる
+/// [emphasized] のカードは、見出しを薄い赤地に濃い赤文字にし、枠も薄い赤にして目立たせる
 class _DashboardCard extends StatelessWidget {
   const _DashboardCard({
     required this.title,
@@ -172,14 +173,14 @@ class _DashboardCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final foreground = emphasized ? Colors.white : kMonoInk;
+    final foreground = emphasized ? kImportantInk : kMonoInk;
     return Material(
       color: Colors.white,
       clipBehavior: Clip.antiAlias,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
         side: BorderSide(
-          color: emphasized ? kMonoInk : kMonoLine,
+          color: emphasized ? kImportantLine : kMonoLine,
           width: emphasized ? 1.5 : 1,
         ),
       ),
@@ -187,7 +188,7 @@ class _DashboardCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Container(
-            color: emphasized ? kMonoInk : null,
+            color: emphasized ? kImportantSoft : null,
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
             child: Row(
               children: [
@@ -211,7 +212,7 @@ class _DashboardCard extends StatelessWidget {
                     countLabel!,
                     style: TextStyle(
                       fontSize: 13,
-                      color: emphasized ? Colors.white70 : kMonoGrey,
+                      color: emphasized ? kImportantInk : kMonoGrey,
                     ),
                   ),
                 ],

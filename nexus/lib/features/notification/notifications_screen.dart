@@ -4,6 +4,7 @@ import '../application/application_mono.dart';
 import '../shell/app_shell.dart';
 import '../shell/mono_list_widgets.dart';
 import 'app_notification.dart';
+import 'important_colors.dart';
 import 'notification_center.dart';
 import 'system_notifier.dart';
 
@@ -453,6 +454,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
           onTap: () => setState(() => _expanded.add(key)),
           count: group.length,
           unread: group.any((n) => !n.isRead),
+          important: group.any((n) => n.isImportant),
         ),
         _stackEdge(10),
         if (group.length > 2) _stackEdge(20),
@@ -478,8 +480,11 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     VoidCallback? onCollapse,
     int count = 1,
     bool? unread,
+    bool? important,
   }) {
     final showUnread = unread ?? !n.isRead;
+    // まとめた状態では、中に1件でも重要通知があれば重要の色にする
+    final showImportant = important ?? n.isImportant;
     // グループ状態（count > 1）のときは解除（展開）するまで個別削除できないようにする
     final canDeleteIndividually = count == 1;
     final tile = InkWell(
@@ -498,7 +503,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
               width: 40,
               height: 40,
               decoration: BoxDecoration(
-                color: kAppSoft,
+                color: showImportant ? kImportantSoft : kAppSoft,
                 borderRadius: BorderRadius.circular(12),
               ),
               child: Icon(_iconFor(n.kind), color: kAppInk, size: 20),

@@ -1,0 +1,36 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:nexus/features/notification/app_notification.dart';
+import 'package:nexus/features/notification/notification_repository.dart';
+
+void main() {
+  test('一括既読では、重要通知だけ未読のまま残る', () async {
+    final repo = InMemoryNotificationRepository();
+    await repo.addAll(const [
+      NewNotification(
+        userId: 'u1',
+        kind: NotificationKind.classPostCreated,
+        title: '通常',
+        body: '本文',
+      ),
+      NewNotification(
+        userId: 'u1',
+        kind: NotificationKind.classPostCreated,
+        title: '重要',
+        body: '本文',
+        isImportant: true,
+      ),
+    ]);
+
+    await repo.markAllRead('u1');
+
+    final items = await repo.forUser('u1');
+    expect(items.firstWhere((n) => n.title == '通常').isRead, isTrue);
+    expect(items.firstWhere((n) => n.title == '重要').isRead, isFalse);
+    expect(await repo.unreadCount('u1'), 1);
+
+    // 個別には既読にできる
+    final important = items.firstWhere((n) => n.isImportant);
+    await repo.markRead(important.id, userId: 'u1');
+    expect(await repo.unreadCount('u1'), 0);
+  });
+}
