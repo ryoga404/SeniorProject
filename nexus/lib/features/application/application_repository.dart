@@ -153,8 +153,10 @@ abstract interface class ApplicationRepository {
   });
 
   /// 承認する。多段承認では「次の次数」を担当するロールの人だけが承認でき、
-  /// 必要な次数がすべて承認されると承認済みになる。同じ人は2つの次数を続けて承認できない
-  Future<void> approve({
+  /// 必要な次数がすべて承認されると承認済みになる。同じ人は2つの次数を続けて承認できない。
+  ///
+  /// 欠席届・遅刻届・早退届が最終承認された場合は、出席管理へ反映した件数を返す（それ以外は null）。
+  Future<int?> approve({
     required String applicationId,
     required String reviewerUserId,
   });

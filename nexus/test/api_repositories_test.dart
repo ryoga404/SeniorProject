@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:nexus/api/api_academic_config_store.dart';
 import 'package:nexus/api/api_application_repository.dart';
+import 'package:nexus/api/api_attendance_config_store.dart';
 import 'package:nexus/api/api_auth_repository.dart';
 import 'package:nexus/api/api_chat_repository.dart';
 import 'package:nexus/api/api_class_repository.dart';
@@ -21,6 +22,7 @@ import 'package:nexus/features/auth/auth_repository.dart';
 import 'package:nexus/features/auth/user.dart';
 import 'package:nexus/features/chat/chat.dart';
 import 'package:nexus/features/notification/app_notification.dart';
+import 'package:nexus/features/records/attendance_rules.dart';
 import 'package:nexus/features/records/records.dart';
 import 'package:nexus/features/records/records_repository.dart';
 import 'package:nexus/features/school_class/class_repository.dart';
@@ -1119,6 +1121,65 @@ void main() {
       final updated = config.withPeriodCount(6);
       await store.save(updated);
       expect(savedBody, updated.toJson());
+    });
+  });
+
+  group('ApiAttendanceConfigStore & ApiApplicationRepository.approve', () {
+    test('loads and saves shared attendance rules including notice limits', () async {
+      Map<String, dynamic>? savedBody;
+      final mock = MockClient((request) async {
+        if (request.url.path != '/settings/attendance') {
+          return _jsonResponse({}, 404);
+        }
+        if (request.method == 'GET') {
+          return _jsonResponse(const AttendanceRules().toJson());
+        }
+        savedBody = jsonDecode(request.body) as Map<String, dynamic>;
+        return _jsonResponse({'ok': true, ...savedBody!});
+      });
+      final client = ApiClient(
+        baseUrl: 'https://api.example.test',
+        httpClient: mock,
+      );
+      final store = ApiAttendanceConfigStore(client);
+      final loaded = await store.load();
+      expect(loaded.lateLimitMinutes, 30);
+      expect(loaded.earlyLeaveLimitMinutes, 30);
+
+      const next = AttendanceRules(
+        lateEarlyPerShortage: 2,
+        shortagePerAbsence: 4,
+        lateLimitMinutes: 15,
+        earlyLeaveLimitMinutes: 20,
+      );
+      await store.save(next);
+      expect(savedBody, next.toJson());
+    });
+
+    test('parses attendanceSync.updatedCount from approve response', () async {
+      final mock = MockClient((request) async {
+        if (request.url.path == '/applications/app-1/approve') {
+          return _jsonResponse({
+            'ok': true,
+            'attendanceSync': {'updatedCount': 3},
+          });
+        }
+        return _jsonResponse({'ok': true});
+      });
+      final repo = ApiApplicationRepository(
+        ApiClient(baseUrl: 'https://api.example.test', httpClient: mock),
+      );
+      final count = await repo.approve(
+        applicationId: 'app-1',
+        reviewerUserId: 'u-admin',
+      );
+      expect(count, 3);
+
+      final nonNotice = await repo.approve(
+        applicationId: 'app-2',
+        reviewerUserId: 'u-admin',
+      );
+      expect(nonNotice, isNull);
     });
   });
 }

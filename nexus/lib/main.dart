@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import 'api/api_academic_config_store.dart';
 import 'api/api_application_repository.dart';
+import 'api/api_attendance_config_store.dart';
 import 'api/api_auth_repository.dart';
 import 'api/api_chat_repository.dart';
 import 'api/api_class_repository.dart';
@@ -27,6 +28,7 @@ import 'features/auth/session_store.dart';
 import 'features/auth/user.dart';
 import 'features/auth/web_otp_sender.dart';
 import 'features/application/application_repository.dart';
+import 'features/application/attendance_notice_sync.dart';
 import 'features/application/in_memory_application_repository.dart';
 import 'features/chat/chat_center.dart';
 import 'features/class_room/class_room_repository.dart';
@@ -139,8 +141,6 @@ Future<void> main() async {
 
   // 機能の有効／無効は端末に保存されているものを復元する
   final featureSettingsFuture = FeatureSettings.load();
-  // 出席設定（遅刻・早退→欠課、欠課→欠席の換算）も端末に保存されているものを復元する
-  final attendanceSettingsFuture = AttendanceSettings.load();
   // 成績設定（評価段階・評価名・基準点）も端末に保存されているものを復元する
   final gradeSettingsFuture = GradeSettings.load();
 
@@ -148,6 +148,11 @@ Future<void> main() async {
   final apiClient = ApiClient(baseUrl: _apiBaseUrl.trim());
   final savedToken = await sessionStore.loadToken();
   apiClient.setToken(savedToken);
+
+  // 出席設定（換算ルール・遅刻/早退の上限分数）は端末キャッシュを復元し、ログイン後にAWSと同期する
+  final attendanceSettingsFuture = AttendanceSettings.load(
+    store: ApiAttendanceConfigStore(apiClient),
+  );
 
   final classRepository = ApiClassRepository(apiClient);
   final subjectRepository = ApiSubjectRepository(apiClient);
@@ -206,6 +211,7 @@ Future<void> main() async {
 
   final featureSettings = await featureSettingsFuture;
   final attendanceSettings = await attendanceSettingsFuture;
+  AttendanceSettings.shared = attendanceSettings;
   final gradeSettings = await gradeSettingsFuture;
 
   // ログイン中のユーザーの未読数を数え、まだ表示していないものを
@@ -233,13 +239,18 @@ Future<void> main() async {
     _PollingLifecycleObserver(notificationCenter, chatCenter),
   );
 
-  // ログインしたとき（起動時の自動ログインを含む）に、学期・学年の共通設定を読み直す
+  // ログインしたとき（起動時の自動ログインを含む）に、学期・学年・時間割・出席の共通設定を読み直す
   void refreshAcademicSettings() {
     if (session.currentUser != null) {
       unawaited(academicSettings.refresh());
       unawaited(
         timetablePeriodSettings.refresh().catchError((Object error) {
           debugPrint('[起動初期化] 時間割設定の取得に失敗: $error');
+        }),
+      );
+      unawaited(
+        attendanceSettings.refresh().catchError((Object error) {
+          debugPrint('[起動初期化] 出席設定の取得に失敗: $error');
         }),
       );
     }
@@ -369,27 +380,48 @@ class NexusApp extends StatelessWidget {
     // 時間割・クラスルームの通知は、同じ保存先に作る（省略時はメモリ上）
     final notifications =
         notificationRepository ?? InMemoryNotificationRepository();
+    final resolvedPeriodSettings =
+        timetablePeriodSettings ?? TimetablePeriodSettings.shared;
+    final resolvedAttendanceSettings =
+        attendanceSettings ?? AttendanceSettings.shared;
+    final resolvedTimetable =
+        timetableRepository ??
+        InMemoryTimetableRepository(
+          classRepository: classes,
+          subjectRepository: subjectRepository,
+          periodSettings: resolvedPeriodSettings,
+          studentId: () {
+            final user = session?.currentUser;
+            return user != null && user.role.isStudent ? user.id : null;
+          },
+        );
+    final resolvedRecords =
+        academicRecordsRepository ?? InMemoryAcademicRecordsRepository();
     return NexusApp._(
       key: key,
       subjectRepository: subjectRepository,
-      timetableRepository:
-          timetableRepository ??
-          InMemoryTimetableRepository(
-            classRepository: classes,
-            subjectRepository: subjectRepository,
-            periodSettings:
-                timetablePeriodSettings ?? TimetablePeriodSettings.shared,
-            studentId: () {
-              final user = session?.currentUser;
-              return user != null && user.role.isStudent ? user.id : null;
-            },
-          ),
+      timetableRepository: resolvedTimetable,
       classRepository: classes,
       classRoomRepository: rooms,
       applicationRepository:
-          applicationRepository ?? InMemoryApplicationRepository(),
-      academicRecordsRepository:
-          academicRecordsRepository ?? InMemoryAcademicRecordsRepository(),
+          applicationRepository ??
+          InMemoryApplicationRepository(
+            onApproved: (approved, reviewerUserId) {
+              if (!kAttendanceNoticeTypes.contains(approved.type)) {
+                return Future.value(null);
+              }
+              return syncApprovedAttendanceNotice(
+                application: approved,
+                reviewerUserId: reviewerUserId,
+                classRoomRepository: rooms,
+                timetableRepository: resolvedTimetable,
+                recordsRepository: resolvedRecords,
+                periodConfig: resolvedPeriodSettings.config,
+                attendanceRules: resolvedAttendanceSettings.rules,
+              );
+            },
+          ),
+      academicRecordsRepository: resolvedRecords,
       localFileService: localFileService,
       imagePicker: imagePicker,
       canEditTimetable: canEditTimetable,

@@ -1740,6 +1740,242 @@ class ApplicationAndRecordsRoutesTest(unittest.TestCase):
         self.assertIn("INSERT INTO grade_records", executed[0][0])
         self.assertEqual(executed[0][1]["term"], "term3")
 
+    def test_approve_early_leave_reflects_threshold_and_skips_cancelled_and_protects_excused(self) -> None:
+        admin = {"user_id": "u-admin", "role": "admin"}
+        app_row = {
+            "application_id": "app-el-1",
+            "type_id": "early_leave",
+            "applicant_user_id": "u-stu",
+            "class_id": "C1",
+            "status": "pending",
+            "approved_steps": 0,
+            "required_steps": 1,
+            "route_version": 1,
+            "revision": 1,
+        }
+        upserts: list[dict[str, Any]] = []
+        existing_statuses = {("C1", "u-stu", "2026-12-11", "S5", 5): "excused"}
+
+        def fake_query_one(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
+            p = params or {}
+            if "FROM applications WHERE" in sql:
+                return app_row
+            if "FROM approval_route_steps" in sql:
+                return {"role_id": "admin"}
+            if "FROM application_approvals" in sql:
+                return None
+            if "FROM attendance_notices" in sql:
+                return {
+                    "target_date": "2026-12-11",
+                    "notice_time": "14:00",
+                    "reason_detail": "通院",
+                }
+            if "FROM app_config" in sql:
+                if p.get("key") == settings_routes.ATTENDANCE_CONFIG_KEY:
+                    return {
+                        "value": json.dumps(
+                            {
+                                "lateEarlyPerShortage": 3,
+                                "shortagePerAbsence": 3,
+                                "lateLimitMinutes": 30,
+                                "earlyLeaveLimitMinutes": 30,
+                            }
+                        )
+                    }
+                return None
+            return None
+
+        def fake_query(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
+            if "FROM application_extra_fields" in sql:
+                return []
+            if "FROM class_members" in sql:
+                return [{"class_id": "C1"}]
+            if "FROM timetable_entries" in sql:
+                return [
+                    {"period": 1, "subject_id": "S1", "notice": ""},
+                    {"period": 2, "subject_id": "S2", "notice": ""},
+                    {"period": 3, "subject_id": "S3", "notice": ""},  # 13:00-14:30 -> 14:00 is end-30 => earlyLeave
+                    {"period": 4, "subject_id": "S4", "notice": "【状態:休講】"},  # cancelled -> skip
+                    {"period": 5, "subject_id": "S5", "notice": ""},  # 16:20-17:50 -> shortage (blocked by excused)
+                ]
+            return []
+
+        def fake_exec(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None) -> int:
+            if "INSERT INTO attendance_records" in sql and params is not None:
+                self.assertIn("WHERE attendance_records.status <> 'excused'", sql)
+                key = (params["cid"], params["sid"], params["d"], params["sub"], int(params["p"]))
+                if existing_statuses.get(key) == "excused":
+                    return 0
+                upserts.append(dict(params))
+            return 1
+
+        with mock.patch.object(db, "transaction", _fake_tx), \
+             mock.patch.object(db, "query_one", side_effect=fake_query_one), \
+             mock.patch.object(db, "query", side_effect=fake_query), \
+             mock.patch.object(db, "execute", side_effect=fake_exec):
+            status, payload = application_routes.handle(
+                "POST", "/applications/app-el-1/approve", {}, {}, admin
+            )  # type: ignore[misc]
+
+        self.assertEqual(status, 200)
+        self.assertEqual(payload, {"ok": True, "attendanceSync": {"updatedCount": 2}})
+        by_period = {u["p"]: (u["sub"], u["st"], u["note"], u["rec"]) for u in upserts}
+        self.assertEqual(
+            by_period,
+            {
+                0: ("HR", "earlyLeave", "早退届承認（退室 14:00）: 通院", "u-admin"),
+                3: ("S3", "earlyLeave", "早退届承認（退室 14:00）: 通院", "u-admin"),
+            },
+        )
+
+    def test_approve_late_respects_custom_threshold_and_period_boundaries(self) -> None:
+        teacher = {"user_id": "u-teacher", "role": "teacher"}
+        app_row = {
+            "application_id": "app-late-1",
+            "type_id": "late",
+            "applicant_user_id": "u-stu",
+            "class_id": "C1",
+            "status": "pending",
+            "approved_steps": 0,
+            "required_steps": 1,
+            "route_version": 1,
+            "revision": 1,
+        }
+
+        def run_case(arrival: str, late_limit: int) -> dict[int, str]:
+            upserts: dict[int, str] = {}
+
+            def fake_query_one(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
+                p = params or {}
+                if "FROM applications WHERE" in sql:
+                    return app_row
+                if "FROM approval_route_steps" in sql:
+                    return {"role_id": "teacher"}
+                if "FROM application_approvals" in sql:
+                    return None
+                if "FROM attendance_notices" in sql:
+                    return {"target_date": "2026-12-11", "notice_time": arrival, "reason_detail": "電車遅延"}
+                if "FROM app_config" in sql and p.get("key") == settings_routes.ATTENDANCE_CONFIG_KEY:
+                    return {
+                        "value": json.dumps(
+                            {
+                                "lateEarlyPerShortage": 3,
+                                "shortagePerAbsence": 3,
+                                "lateLimitMinutes": late_limit,
+                                "earlyLeaveLimitMinutes": 20,
+                            }
+                        )
+                    }
+                return None
+
+            def fake_query(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
+                if "FROM class_members" in sql:
+                    return [{"class_id": "C1"}]
+                if "FROM timetable_entries" in sql:
+                    return [
+                        {"period": 1, "subject_id": "S1", "notice": ""},  # 09:00-10:30
+                        {"period": 2, "subject_id": "S2", "notice": ""},  # 10:40-12:10
+                        {"period": 3, "subject_id": "S3", "notice": ""},  # 13:00-14:30
+                    ]
+                return []
+
+            def fake_exec(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None) -> int:
+                if "INSERT INTO attendance_records" in sql and params is not None:
+                    upserts[int(params["p"])] = params["st"]
+                return 1
+
+            with mock.patch.object(db, "transaction", _fake_tx), \
+                 mock.patch.object(db, "query_one", side_effect=fake_query_one), \
+                 mock.patch.object(db, "query", side_effect=fake_query), \
+                 mock.patch.object(db, "execute", side_effect=fake_exec):
+                application_routes.handle("POST", "/applications/app-late-1/approve", {}, {}, teacher)
+            return upserts
+
+        # Limit = 15 min: 09:15 is late for P1; 09:16 becomes shortage for P1
+        self.assertEqual(run_case("09:15", 15), {0: "late", 1: "late"})
+        self.assertEqual(run_case("09:16", 15), {0: "late", 1: "shortage"})
+        # 10:50: P1 ended -> shortage; P2 started 10:40 -> +10 <= 15 => late; P3 untouched
+        self.assertEqual(run_case("10:50", 15), {0: "late", 1: "shortage", 2: "late"})
+        # 08:55 before P1 start: HR only
+        self.assertEqual(run_case("08:55", 15), {0: "late"})
+
+    def test_approve_absence_multi_day_and_multi_step_only_syncs_on_final_approval(self) -> None:
+        teacher = {"user_id": "u-teacher", "role": "teacher"}
+        admin = {"user_id": "u-admin", "role": "admin"}
+        upserts: list[tuple[str, int, str, str]] = []
+
+        def make_row(approved_steps: int) -> dict[str, Any]:
+            return {
+                "application_id": "app-abs-1",
+                "type_id": "absence",
+                "applicant_user_id": "u-stu",
+                "class_id": "C1",
+                "status": "pending",
+                "approved_steps": approved_steps,
+                "required_steps": 2,
+                "route_version": 1,
+                "revision": 1,
+            }
+
+        def run_step(caller: dict[str, Any], approved_steps: int) -> dict[str, Any]:
+            row = make_row(approved_steps)
+
+            def fake_query_one(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
+                if "FROM applications WHERE" in sql:
+                    return row
+                if "FROM approval_route_steps" in sql:
+                    return {"role_id": caller["role"]}
+                if "FROM application_approvals" in sql:
+                    return None
+                if "FROM attendance_notices" in sql:
+                    return {"target_date": "2026-12-11", "reason_detail": "体調不良"}
+                return None
+
+            def fake_query(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
+                p = params or {}
+                if "FROM application_extra_fields" in sql:
+                    return [{"field_key": "absenceDays", "field_value": "2日間"}]
+                if "FROM class_members" in sql:
+                    return [{"class_id": "C1"}]
+                if "FROM timetable_entries" in sql:
+                    if p.get("d") == "2026-12-11":
+                        return [{"period": 1, "subject_id": "S1", "notice": ""}]
+                    if p.get("d") == "2026-12-12":
+                        return [{"period": 2, "subject_id": "S2", "notice": ""}]
+                return []
+
+            def fake_exec(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None) -> int:
+                if "INSERT INTO attendance_records" in sql and params is not None:
+                    upserts.append((params["d"], int(params["p"]), params["sub"], params["st"]))
+                return 1
+
+            with mock.patch.object(db, "transaction", _fake_tx), \
+                 mock.patch.object(db, "query_one", side_effect=fake_query_one), \
+                 mock.patch.object(db, "query", side_effect=fake_query), \
+                 mock.patch.object(db, "execute", side_effect=fake_exec):
+                _, payload = application_routes.handle(
+                    "POST", "/applications/app-abs-1/approve", {}, {}, caller
+                )  # type: ignore[misc]
+            return payload
+
+        # Step 1 of 2: must NOT sync attendance yet
+        res1 = run_step(teacher, 0)
+        self.assertEqual(res1, {"ok": True})
+        self.assertEqual(upserts, [])
+
+        # Step 2 of 2: final approval syncs both days (HR + scheduled entries)
+        res2 = run_step(admin, 1)
+        self.assertEqual(res2, {"ok": True, "attendanceSync": {"updatedCount": 4}})
+        self.assertEqual(
+            upserts,
+            [
+                ("2026-12-11", 0, "HR", "absent"),
+                ("2026-12-11", 1, "S1", "absent"),
+                ("2026-12-12", 0, "HR", "absent"),
+                ("2026-12-12", 2, "S2", "absent"),
+            ],
+        )
+
 
 class SettingsRoutesTest(unittest.TestCase):
     def test_get_and_put_academic_settings_and_permissions(self) -> None:
@@ -1998,6 +2234,87 @@ class SettingsRoutesTest(unittest.TestCase):
             res_get2 = handler.lambda_handler(_make_event("GET", "/settings/timetable", token=token), None)
             self.assertEqual(res_get2["statusCode"], 200)
             self.assertEqual(len(json.loads(res_get2["body"])["periods"]), 6)
+
+    def test_attendance_settings_defaults_admin_only_put_validation_and_e2e(self) -> None:
+        admin = {"user_id": "u-admin", "role": "admin"}
+        teacher = {"user_id": "u-teacher", "role": "teacher"}
+        student = {"user_id": "u-student", "role": "student"}
+        stored: dict[str, str] = {}
+
+        def fake_query_one(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
+            if "FROM users" in sql:
+                return {"user_id": "u-admin", "role": "admin", "active_session_id": "sid-1"}
+            if "FROM app_config" in sql:
+                val = stored.get((params or {}).get("key", ""))
+                return {"value": val} if val is not None else None
+            return None
+
+        def fake_exec(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None) -> int:
+            assert params is not None
+            stored[params["key"]] = params["val"]
+            return 1
+
+        # 1. Defaults when unsaved
+        with mock.patch.object(db, "query_one", side_effect=fake_query_one):
+            st, body = settings_routes.handle("GET", "/settings/attendance", {}, {}, student)  # type: ignore[misc]
+        self.assertEqual(st, 200)
+        self.assertEqual(
+            body,
+            {
+                "lateEarlyPerShortage": 3,
+                "shortagePerAbsence": 3,
+                "lateLimitMinutes": 30,
+                "earlyLeaveLimitMinutes": 30,
+            },
+        )
+
+        # 2. Non-admin cannot PUT
+        valid_body = {
+            "lateEarlyPerShortage": 2,
+            "shortagePerAbsence": 4,
+            "lateLimitMinutes": 15,
+            "earlyLeaveLimitMinutes": 20,
+        }
+        for non_admin in (teacher, student):
+            with self.assertRaises(ApiError) as ctx_403:
+                settings_routes.handle("PUT", "/settings/attendance", valid_body, {}, non_admin)
+            self.assertEqual(ctx_403.exception.status_code, 403)
+            self.assertEqual(ctx_403.exception.code, "SETTINGS_PERMISSION_DENIED")
+
+        # 3. Validation rejects invalid payloads
+        invalid_cases = [
+            {**valid_body, "lateEarlyPerShortage": 0},
+            {**valid_body, "shortagePerAbsence": 100},
+            {**valid_body, "lateLimitMinutes": -1},
+            {**valid_body, "lateLimitMinutes": 181},
+            {**valid_body, "earlyLeaveLimitMinutes": -1},
+            {**valid_body, "earlyLeaveLimitMinutes": True},
+        ]
+        for bad in invalid_cases:
+            with self.assertRaises(ApiError) as ctx_400:
+                settings_routes.handle("PUT", "/settings/attendance", bad, {}, admin)
+            self.assertEqual(ctx_400.exception.status_code, 400)
+            self.assertEqual(ctx_400.exception.code, "INVALID_ATTENDANCE_CONFIG")
+
+        # 4. E2E PUT/GET through lambda_handler (and 401 unauthenticated)
+        with mock.patch.object(db, "close_conn"):
+            res_unauth = handler.lambda_handler(_make_event("GET", "/settings/attendance"), None)
+        self.assertEqual(res_unauth["statusCode"], 401)
+
+        token = auth_jwt.encode_jwt("u-admin", "admin", session_id="sid-1")
+        with mock.patch.object(db, "query_one", side_effect=fake_query_one), \
+             mock.patch.object(db, "execute", side_effect=fake_exec), \
+             mock.patch.object(db, "close_conn"):
+            res_put = handler.lambda_handler(
+                _make_event("PUT", "/settings/attendance", body=valid_body, token=token),
+                None,
+            )
+            self.assertEqual(res_put["statusCode"], 200)
+            self.assertEqual(json.loads(res_put["body"]), {"ok": True, **valid_body})
+
+            res_get = handler.lambda_handler(_make_event("GET", "/settings/attendance", token=token), None)
+            self.assertEqual(res_get["statusCode"], 200)
+            self.assertEqual(json.loads(res_get["body"]), valid_body)
 
 
 class PrivateVpcAuthAndAdminInvokeTest(unittest.TestCase):

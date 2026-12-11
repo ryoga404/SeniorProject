@@ -5,37 +5,133 @@ import 'records.dart';
 const int kMinAttendanceRuleCount = 1;
 const int kMaxAttendanceRuleCount = 99;
 
+/// 遅刻・早退の上限時間（分）の下限・上限
+const int kMinAttendanceNoticeLimitMinutes = 0;
+const int kMaxAttendanceNoticeLimitMinutes = 180;
+
 /// 既定値
 const int kDefaultLateEarlyPerShortage = 3;
 const int kDefaultShortagePerAbsence = 3;
+const int kDefaultLateLimitMinutes = 30;
+const int kDefaultEarlyLeaveLimitMinutes = 30;
 
 /// 科目ごとの「評価不可になる欠席日数」の上限
 const int kMaxAbsenceLimit = 99;
 
-/// 出席の換算ルール（管理者が出席設定で決める）。
+/// 出席の換算ルールと届け出自動反映の基準（管理者が出席設定で決める）。
 ///
 /// - [lateEarlyPerShortage]: 遅刻・早退を合わせてこの回数で、1欠課とみなす
 /// - [shortagePerAbsence]: 欠課がこの回数で、1欠席とみなす
+/// - [lateLimitMinutes]: 授業開始からこの分数までの入室は遅刻、それを超えると欠課
+/// - [earlyLeaveLimitMinutes]: 授業終了のこの分数前以降の退室は早退、それより前は欠課
 ///
 /// 公欠（[AttendanceStatus.excused]）はどちらにも数えない。
 class AttendanceRules {
   const AttendanceRules({
     this.lateEarlyPerShortage = kDefaultLateEarlyPerShortage,
     this.shortagePerAbsence = kDefaultShortagePerAbsence,
+    this.lateLimitMinutes = kDefaultLateLimitMinutes,
+    this.earlyLeaveLimitMinutes = kDefaultEarlyLeaveLimitMinutes,
   }) : assert(lateEarlyPerShortage >= kMinAttendanceRuleCount),
-       assert(shortagePerAbsence >= kMinAttendanceRuleCount);
+       assert(shortagePerAbsence >= kMinAttendanceRuleCount),
+       assert(
+         lateLimitMinutes >= kMinAttendanceNoticeLimitMinutes &&
+             lateLimitMinutes <= kMaxAttendanceNoticeLimitMinutes,
+       ),
+       assert(
+         earlyLeaveLimitMinutes >= kMinAttendanceNoticeLimitMinutes &&
+             earlyLeaveLimitMinutes <= kMaxAttendanceNoticeLimitMinutes,
+       );
 
   final int lateEarlyPerShortage;
   final int shortagePerAbsence;
+  final int lateLimitMinutes;
+  final int earlyLeaveLimitMinutes;
+
+  AttendanceRules copyWith({
+    int? lateEarlyPerShortage,
+    int? shortagePerAbsence,
+    int? lateLimitMinutes,
+    int? earlyLeaveLimitMinutes,
+  }) => AttendanceRules(
+    lateEarlyPerShortage: lateEarlyPerShortage ?? this.lateEarlyPerShortage,
+    shortagePerAbsence: shortagePerAbsence ?? this.shortagePerAbsence,
+    lateLimitMinutes: lateLimitMinutes ?? this.lateLimitMinutes,
+    earlyLeaveLimitMinutes:
+        earlyLeaveLimitMinutes ?? this.earlyLeaveLimitMinutes,
+  );
+
+  Map<String, Object> toJson() => {
+    'lateEarlyPerShortage': lateEarlyPerShortage,
+    'shortagePerAbsence': shortagePerAbsence,
+    'lateLimitMinutes': lateLimitMinutes,
+    'earlyLeaveLimitMinutes': earlyLeaveLimitMinutes,
+  };
+
+  static AttendanceRules? tryParse(Object? raw) {
+    if (raw is! Map) return null;
+    int? readInt(String key, int min, int max, {int? fallback}) {
+      final value = raw[key];
+      if (value == null) return fallback;
+      if (value is! num || value is double && value != value.truncateToDouble()) {
+        return null;
+      }
+      final parsed = value.toInt();
+      if (parsed < min || parsed > max) return null;
+      return parsed;
+    }
+
+    final lateEarly = readInt(
+      'lateEarlyPerShortage',
+      kMinAttendanceRuleCount,
+      kMaxAttendanceRuleCount,
+    );
+    final shortage = readInt(
+      'shortagePerAbsence',
+      kMinAttendanceRuleCount,
+      kMaxAttendanceRuleCount,
+    );
+    final lateLimit = readInt(
+      'lateLimitMinutes',
+      kMinAttendanceNoticeLimitMinutes,
+      kMaxAttendanceNoticeLimitMinutes,
+      fallback: kDefaultLateLimitMinutes,
+    );
+    final earlyLimit = readInt(
+      'earlyLeaveLimitMinutes',
+      kMinAttendanceNoticeLimitMinutes,
+      kMaxAttendanceNoticeLimitMinutes,
+      fallback: kDefaultEarlyLeaveLimitMinutes,
+    );
+    if (lateEarly == null ||
+        shortage == null ||
+        lateLimit == null ||
+        earlyLimit == null) {
+      return null;
+    }
+    return AttendanceRules(
+      lateEarlyPerShortage: lateEarly,
+      shortagePerAbsence: shortage,
+      lateLimitMinutes: lateLimit,
+      earlyLeaveLimitMinutes: earlyLimit,
+    );
+  }
 
   @override
   bool operator ==(Object other) =>
       other is AttendanceRules &&
       other.lateEarlyPerShortage == lateEarlyPerShortage &&
-      other.shortagePerAbsence == shortagePerAbsence;
+      other.shortagePerAbsence == shortagePerAbsence &&
+      other.lateLimitMinutes == lateLimitMinutes &&
+      other.earlyLeaveLimitMinutes == earlyLeaveLimitMinutes;
 
   @override
-  int get hashCode => Object.hash(lateEarlyPerShortage, shortagePerAbsence);
+  int get hashCode => Object.hash(
+    lateEarlyPerShortage,
+    shortagePerAbsence,
+    lateLimitMinutes,
+    earlyLeaveLimitMinutes,
+  );
 }
 
 /// 1人の学生の、1つの科目（または全体）の出席の集計。
