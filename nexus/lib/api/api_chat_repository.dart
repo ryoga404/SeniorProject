@@ -299,6 +299,25 @@ class ApiChatRepository implements ChatRepository {
   }
 
   @override
+  Future<Map<String, int>> readPositions(
+    String roomId, {
+    required String userId,
+  }) async {
+    try {
+      final data = await _client.getJson(
+        '/chat/rooms/${Uri.encodeComponent(roomId)}/reads',
+      );
+      final reads = data['reads'] as Map<String, dynamic>? ?? const {};
+      return {
+        for (final entry in reads.entries)
+          entry.key: (entry.value as num?)?.toInt() ?? 0,
+      };
+    } on ApiException catch (e) {
+      _rethrowChat(e);
+    }
+  }
+
+  @override
   Future<int> unreadTotal(String userId) async {
     try {
       final data = await _client.getJson('/chat/unread-total');

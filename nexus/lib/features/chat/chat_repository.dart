@@ -116,6 +116,16 @@ abstract class ChatRepository {
   /// 参加者でなければ [ChatRoomAccessException]
   Future<void> markRead({required String roomId, required String userId});
 
+  /// [roomId] の参加者ごとの「最後に読んだメッセージID」（ユーザーID → メッセージID）。
+  /// 既読マーク（目のマーク）用。自分を含む。参加者でなければ [ChatRoomAccessException]。
+  ///
+  /// 既定では空（既読の情報を持たない実装では、既読マークは出ない）
+  Future<Map<String, int>> readPositions(
+    String roomId, {
+    required String userId,
+  }) async =>
+      const {};
+
   /// [userId] の未読メッセージ（他の人が送ったもの）の合計
   Future<int> unreadTotal(String userId);
 
@@ -460,6 +470,17 @@ class InMemoryChatRepository implements ChatRepository {
       _lastRead[key] = latest;
       _signal.changed();
     }
+  }
+
+  @override
+  Future<Map<String, int>> readPositions(
+    String roomId, {
+    required String userId,
+  }) async {
+    final info = _requireMember(roomId, userId);
+    return {
+      for (final id in info.memberIds) id: _lastRead[_key(roomId, id)] ?? 0,
+    };
   }
 
   @override

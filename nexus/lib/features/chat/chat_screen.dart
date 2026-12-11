@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_web_file_selector/flutter_web_file_selector.dart';
@@ -56,6 +57,11 @@ Key chatMessageKey(int messageId) => ValueKey('chat_message_$messageId');
 Key chatMessageMenuKey(int messageId) => ValueKey('chat_message_menu_$messageId');
 Key chatImageKey(int messageId) => ValueKey('chat_image_$messageId');
 Key chatFileKey(int messageId) => ValueKey('chat_file_$messageId');
+
+/// 自分のメッセージの横に出る既読マーク（目のマーク）と、タップして開く既読者のポップアップ
+Key chatReadMarkKey(int messageId) => ValueKey('chat_read_$messageId');
+const Key kChatReadersDialogKey = ValueKey('chat_readers_dialog');
+Key chatReaderTileKey(String userId) => ValueKey('chat_reader_$userId');
 
 /// ファイルの大きさの表示（例: 512 B / 1.5 KB / 3.2 MB）
 String _formatBytes(int bytes) {
@@ -811,6 +817,10 @@ class _ChatConversationState extends State<_ChatConversation> {
   /// ここまでに見た、いちばん新しい編集・取り消しの時刻。これより後の変更だけを取りに行く
   DateTime _editMark = DateTime.fromMillisecondsSinceEpoch(0);
 
+  /// 参加者ごとの「最後に読んだメッセージID」（ユーザーID → メッセージID）。既読マーク（目）用
+  Map<String, int> _reads = const {};
+  bool _loadingReads = false;
+
   int get _lastId => _messages.isEmpty ? 0 : _messages.last.id;
 
   @override
@@ -819,16 +829,20 @@ class _ChatConversationState extends State<_ChatConversation> {
     widget.chat.setActiveRoom(widget.roomId);
     widget.chat.repository.changes.addListener(_loadNew);
     widget.chat.repository.changes.addListener(_loadRoom);
+    widget.chat.repository.changes.addListener(_loadReads);
     final interval = widget.pollInterval;
     if (interval != null) {
       _timer = Timer.periodic(interval, (_) {
         _loadNew();
         // グループ名・メンバー・アイコンの変更（他の端末からのものも）を拾う
         _loadRoom();
+        // 相手が読んだかどうか（既読マーク）を拾う
+        _loadReads();
       });
     }
     _loadRoom();
     _loadNew();
+    _loadReads();
   }
 
   @override
@@ -836,10 +850,81 @@ class _ChatConversationState extends State<_ChatConversation> {
     _timer?.cancel();
     widget.chat.repository.changes.removeListener(_loadNew);
     widget.chat.repository.changes.removeListener(_loadRoom);
+    widget.chat.repository.changes.removeListener(_loadReads);
     widget.chat.clearActiveRoom(widget.roomId);
     _controller.dispose();
     _focusNode.dispose();
     super.dispose();
+  }
+
+  /// 参加者ごとの既読位置を読む。読めなくても、既読マークが出ないだけでチャットは使える
+  Future<void> _loadReads() async {
+    if (_loadingReads || !mounted) return;
+    _loadingReads = true;
+    try {
+      final reads = await widget.chat.repository.readPositions(
+        widget.roomId,
+        userId: widget.user.id,
+      );
+      if (!mounted) return;
+      if (!mapEquals(reads, _reads)) setState(() => _reads = reads);
+    } catch (_) {
+      // 既読マークが出ないだけ
+    } finally {
+      _loadingReads = false;
+    }
+  }
+
+  /// [message]（自分が送ったもの）を読んだ人のユーザーID。自分は含めない。
+  /// 参加者の並び順（会話の情報があれば）で返す
+  List<String> _readersOf(ChatMessage message) {
+    if (message.isDeleted) return const [];
+    final order = _info?.memberIds ?? _reads.keys.toList();
+    return [
+      for (final id in order)
+        if (id != widget.user.id && (_reads[id] ?? 0) >= message.id) id,
+    ];
+  }
+
+  /// 既読者の一覧をポップアップで見せる
+  Future<void> _showReaders(List<String> readerIds) {
+    return showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        key: kChatReadersDialogKey,
+        title: Text('既読 ${readerIds.length}人'),
+        content: SizedBox(
+          width: 320,
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              for (final id in readerIds)
+                ListTile(
+                  key: chatReaderTileKey(id),
+                  contentPadding: EdgeInsets.zero,
+                  leading: UserAvatar(
+                    userId: id,
+                    name: widget.userOf(id)?.displayName ?? 'ユーザー',
+                    cache: widget.icons,
+                    radius: 18,
+                  ),
+                  title: Text(
+                    widget.userOf(id)?.displayName ?? 'ユーザー',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('閉じる'),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _loadRoom() async {
@@ -1457,6 +1542,8 @@ class _ChatConversationState extends State<_ChatConversation> {
         final older = i + 1 < newestFirst.length ? newestFirst[i + 1] : null;
         final startsDay = older == null || !_sameDay(older.sentAt, message.sentAt);
         final mine = message.senderId == widget.user.id;
+        // 自分のメッセージを読んだ人（グループでも、1人以上いれば目のマークを出す）
+        final readers = mine ? _readersOf(message) : const <String>[];
         return Column(
           children: [
             if (startsDay) _DayDivider(label: _dayLabel(message.sentAt)),
@@ -1464,6 +1551,11 @@ class _ChatConversationState extends State<_ChatConversation> {
               key: chatMessageKey(message.id),
               message: message,
               mine: mine,
+              readCount: readers.length,
+              // タップで既読者を見られるのはグループだけ（1対1は相手が読んだとわかればよい）
+              onShowReaders: readers.isNotEmpty && (_info?.isGroup ?? false)
+                  ? () => _showReaders(readers)
+                  : null,
               // グループでは、他の人のメッセージに発言者の名前を出す
               senderName: (_info?.isGroup ?? false) && !mine
                   ? (widget.userOf(message.senderId)?.displayName ?? 'ユーザー')
@@ -1779,10 +1871,18 @@ class _MessageBubble extends StatelessWidget {
     this.highlighted = false,
     this.onEdit,
     this.onWithdraw,
+    this.readCount = 0,
+    this.onShowReaders,
   });
 
   final ChatMessage message;
   final bool mine;
+
+  /// このメッセージを読んだ人数（自分を除く）。1人以上で、横に目のマークを出す
+  final int readCount;
+
+  /// 目のマークをタップしたとき（グループで既読者を見る）。null ならタップできない目だけ出す
+  final VoidCallback? onShowReaders;
 
   /// ファイルつきのメッセージで、タップして保存するとき。ファイルが無ければ null
   final VoidCallback? onOpenFile;
@@ -1943,6 +2043,11 @@ class _MessageBubble extends StatelessWidget {
                         ],
                       ),
                     ),
+                  if (mine && !message.isDeleted && readCount > 0)
+                    _ReadMark(
+                      key: chatReadMarkKey(message.id),
+                      onTap: onShowReaders,
+                    ),
                   Flexible(child: interactiveBubble),
                 ],
               ),
@@ -1994,6 +2099,34 @@ class _MessageBubble extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// 既読マーク（目のマーク）。自分のメッセージの横に出る。
+/// [onTap] があれば（グループ）押せて、既読者のポップアップを開く
+class _ReadMark extends StatelessWidget {
+  const _ReadMark({super.key, this.onTap});
+
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = Theme.of(context).colorScheme.primary;
+    final icon = Icon(Icons.visibility_outlined, size: 18, color: color);
+    if (onTap == null) {
+      return Tooltip(
+        message: '既読',
+        child: Padding(padding: const EdgeInsets.all(6), child: icon),
+      );
+    }
+    return Tooltip(
+      message: '既読者を見る',
+      child: InkResponse(
+        onTap: onTap,
+        radius: 20,
+        child: Padding(padding: const EdgeInsets.all(6), child: icon),
       ),
     );
   }
