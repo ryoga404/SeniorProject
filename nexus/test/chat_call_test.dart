@@ -68,11 +68,17 @@ class _FakeSignalTransport implements CallSignalTransport {
 
 class _FakeMediaSession extends CallMediaSession {
   _FakeMediaSession({
-    this.initialRemotes = const [],
+    List<CallParticipantView> initialRemotes = const [],
     bool initialSpeaker = true,
-  }) : _speaker = initialSpeaker;
+  }) : _remotes = List.of(initialRemotes),
+       _speaker = initialSpeaker;
 
-  final List<CallParticipantView> initialRemotes;
+  List<CallParticipantView> _remotes;
+
+  void setRemotes(List<CallParticipantView> remotes) {
+    _remotes = List.of(remotes);
+    notifyListeners();
+  }
 
   bool _connected = false;
   bool _mic = true;
@@ -139,7 +145,7 @@ class _FakeMediaSession extends CallMediaSession {
             isScreenShareEnabled: _screen,
             isSpeaking: false,
           ),
-        ...initialRemotes,
+        ..._remotes,
       ];
 
   @override
@@ -800,6 +806,196 @@ void main() {
     expect(find.textContaining('00:'), findsOneWidget);
 
     await callCenter.leaveCurrentCall();
+    callCenter.dispose();
+    callRepo.dispose();
+  });
+
+  test('1対1発信中は呼び出し音が鳴り、相手接続で止まる（グループでは鳴らない）', () async {
+    final session = await _signedInSession(_u1);
+    final me = session.currentUser!;
+    final transport = _FakeSignalTransport();
+    final groupId = 'G:ringback-group';
+    final callRepo = InMemoryCallRepository(
+      currentUserId: () => me.id,
+      userNames: {me.id: me.displayName, _u2.id: _u2.displayName},
+      groupRoomIds: {groupId},
+      roomNames: {groupId: 'ゼミ'},
+    );
+    final ringbackEvents = <String>[];
+    final pushService = CallPushService(
+      onStartRinging: () {},
+      onStopRinging: () {},
+      onStartRingback: () => ringbackEvents.add('start'),
+      onStopRingback: () => ringbackEvents.add('stop'),
+    );
+    final callCenter = CallCenter(
+      repository: callRepo,
+      sessionFactory: () => _FakeMediaSession(initialSpeaker: false),
+      session: session,
+      transport: transport,
+      pushService: pushService,
+    );
+
+    final started = await callCenter.startOrJoinCall(
+      roomId: 'D:${me.id}:${_u2.id}',
+      kind: CallKind.audio,
+    );
+    expect(ringbackEvents, ['start']);
+
+    // 相手が参加すると即座に呼び出し音が止まる
+    transport.emit(
+      CallSignalEvent(
+        type: 'call.updated',
+        call: started.copyWith(participantIds: [me.id, _u2.id]),
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(ringbackEvents, ['start', 'stop']);
+
+    await callCenter.leaveCurrentCall();
+
+    // グループ通話の発信では呼び出し音は鳴らない
+    ringbackEvents.clear();
+    await callCenter.startOrJoinCall(roomId: groupId, kind: CallKind.audio);
+    expect(ringbackEvents, isEmpty);
+
+    await callCenter.leaveCurrentCall();
+    callCenter.dispose();
+    callRepo.dispose();
+  });
+
+  testWidgets('ログイン復元完了前に届いたロック画面応答アクションも破棄されずログイン後に自動参加する', (
+    tester,
+  ) async {
+    final authRepo = InMemoryAuthRepository();
+    final session = AuthSession(authRepo);
+    await session.initialize();
+
+    final transport = _FakeSignalTransport();
+    final callerId = 'caller-prelogin';
+    final callRepo = InMemoryCallRepository(
+      currentUserId: () => session.currentUser?.id ?? '',
+      userNames: {callerId: _u1.displayName},
+    );
+    final pushService = CallPushService(
+      onStartRinging: () {},
+      onStopRinging: () {},
+    );
+    final callCenter = CallCenter(
+      repository: callRepo,
+      sessionFactory: () => _FakeMediaSession(initialSpeaker: false),
+      session: session,
+      transport: transport,
+      pushService: pushService,
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: IncomingCallOverlay(
+          callCenter: callCenter,
+          child: const Scaffold(body: Center(child: Text('ホーム'))),
+        ),
+      ),
+    );
+
+    // まだログイン前（userId == null）のタイミングでネイティブ応答が届く
+    const roomId = 'D:caller-prelogin:target';
+    callRepo.seedActiveCall(
+      ActiveCallInfo(
+        callId: 'call:prelogin1',
+        roomId: roomId,
+        kind: CallKind.audio,
+        startedBy: callerId,
+        startedByName: _u1.displayName,
+        startedAt: DateTime.now(),
+        participantIds: [callerId],
+        roomKind: 'direct',
+        roomName: '',
+      ),
+    );
+    pushService.emitCallAction(
+      const NativeCallAction(
+        action: 'accept',
+        callId: 'call:prelogin1',
+        roomId: roomId,
+        kind: CallKind.audio,
+      ),
+    );
+    await tester.pump();
+    expect(callCenter.pendingAutoAccept, isNotNull);
+    // ログイン完了するまでは参加しない
+    expect(callCenter.isInCall, isFalse);
+
+    // ログイン完了すると保留していた応答アクションで自動参加して CallScreen が開く
+    await tester.runAsync(() => session.setUpAdmin(_u2.email, 'Password123!'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(callCenter.isInCall, isTrue);
+    expect(find.byKey(kCallScreenKey), findsOneWidget);
+
+    await callCenter.leaveCurrentCall();
+    callCenter.dispose();
+    callRepo.dispose();
+  });
+
+  testWidgets('1対1通話で相手が切断されても直後に「相手の接続を待っています」は出ず、未復帰で自動終了する', (
+    tester,
+  ) async {
+    final session = await _signedInSession(_u1);
+    final me = session.currentUser!;
+    final transport = _FakeSignalTransport();
+    final roomId = 'D:${me.id}:${_u2.id}';
+    final callRepo = InMemoryCallRepository(
+      currentUserId: () => me.id,
+      userNames: {me.id: me.displayName, _u2.id: _u2.displayName},
+    );
+    late _FakeMediaSession media;
+    final callCenter = CallCenter(
+      repository: callRepo,
+      sessionFactory: () {
+        media = _FakeMediaSession(
+          initialSpeaker: false,
+          initialRemotes: [
+            CallParticipantView(
+              identity: _u2.id,
+              displayName: _u2.displayName,
+              isLocal: false,
+              isAudioEnabled: true,
+              isVideoEnabled: false,
+              isScreenShareEnabled: false,
+              isSpeaking: false,
+            ),
+          ],
+        );
+        return media;
+      },
+      session: session,
+      transport: transport,
+      peerDisconnectTimeout: const Duration(milliseconds: 200),
+    );
+
+    await callCenter.startOrJoinCall(roomId: roomId, kind: CallKind.audio);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: CallScreen(callCenter: callCenter),
+      ),
+    );
+    await tester.pump();
+    expect(callCenter.peerConnectedAt, isNotNull);
+
+    // 相手がアプリ強制終了などで LiveKit から切断
+    media.setRemotes(const []);
+    await tester.pump();
+
+    expect(find.text('相手の接続を待っています…'), findsNothing);
+    expect(find.text('通話終了を確認しています…'), findsOneWidget);
+
+    // タイムアウト経過後に自動終了する
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(callCenter.isInCall, isFalse);
+
     callCenter.dispose();
     callRepo.dispose();
   });

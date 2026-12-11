@@ -208,14 +208,19 @@ class IncomingCallService : Service() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
 
-            val answerIntent = Intent(context, IncomingCallActionReceiver::class.java).apply {
-                action = IncomingCallActionReceiver.ACTION_ANSWER
+            // Android 12+ の通知トランポリン規制を回避するため、
+            // 「応答」ボタンは BroadcastReceiver 経由ではなく MainActivity を直接起動する
+            val answerIntent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(MainActivity.EXTRA_CALL_ACTION, "accept")
                 putExtra(EXTRA_CALL_ID, callId)
                 putExtra(EXTRA_ROOM_ID, roomId)
                 putExtra(EXTRA_KIND, kind)
                 putExtra(EXTRA_CALLER_NAME, callerName)
             }
-            val answerPendingIntent = PendingIntent.getBroadcast(
+            val answerPendingIntent = PendingIntent.getActivity(
                 context,
                 REQ_ANSWER,
                 answerIntent,

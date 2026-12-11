@@ -29,9 +29,12 @@ class IncomingCallActivity : Activity() {
     private var kind: String = "audio"
     private var callerName: String = "着信"
     private var receiverRegistered = false
+    private var isAccepting = false
 
     private val closeReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
+            // 自分自身の応答操作で IncomingCallService.stop() を呼んだ際の自滅を防ぐ
+            if (isAccepting) return
             finishSafely()
         }
     }
@@ -238,6 +241,8 @@ class IncomingCallActivity : Activity() {
     }
 
     private fun handleAccept() {
+        if (isAccepting) return
+        isAccepting = true
         IncomingCallService.stop(this, callId)
         val payload = mapOf(
             "action" to "accept",
@@ -258,7 +263,7 @@ class IncomingCallActivity : Activity() {
                 putExtra(IncomingCallService.EXTRA_KIND, kind)
             }
             startActivity(intent)
-            finishSafely()
+            finish()
         }
 
         val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager

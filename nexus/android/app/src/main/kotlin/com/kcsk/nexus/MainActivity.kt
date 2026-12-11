@@ -45,6 +45,14 @@ class MainActivity : FlutterActivity() {
                     CallRingtonePlayer.stop()
                     result.success(null)
                 }
+                "startRingback" -> {
+                    CallRingtonePlayer.startRingback()
+                    result.success(null)
+                }
+                "stopRingback" -> {
+                    CallRingtonePlayer.stopRingback()
+                    result.success(null)
+                }
                 else -> result.notImplemented()
             }
         }
@@ -60,13 +68,22 @@ class MainActivity : FlutterActivity() {
                     CallPushState.saveApiConfig(this, baseUrl, authToken)
                     result.success(null)
                 }
+                "setActiveCallRoom" -> {
+                    val roomId = call.argument<String>("roomId")
+                    CallPushState.activeCallRoomId = roomId?.takeIf { it.isNotBlank() }
+                    result.success(null)
+                }
                 "reportCallConnected" -> {
                     CallRingtonePlayer.stop()
                     result.success(null)
                 }
                 "reportCallEnded" -> {
                     val callId = call.argument<String>("callId")
+                    CallRingtonePlayer.stopRingback()
                     IncomingCallService.stop(this, callId)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                        setShowWhenLocked(false)
+                    }
                     result.success(null)
                 }
                 "canUseFullScreenIntent" -> {
@@ -109,6 +126,12 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        val activeRoom = CallPushState.activeCallRoomId
+        if (!activeRoom.isNullOrBlank()) {
+            CallPushState.activeCallRoomId = null
+            CallPushState.sendLeaveHttpAsync(this, activeRoom)
+        }
+        CallRingtonePlayer.stopRingback()
         if (activePushChannel === pushChannel) {
             activePushChannel = null
         }
@@ -124,19 +147,26 @@ class MainActivity : FlutterActivity() {
         intent.removeExtra(EXTRA_CALL_ACTION)
         if (roomId.isBlank()) return
 
+        if (action == "accept") {
+            IncomingCallService.stop(this, callId)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                setShowWhenLocked(true)
+                setTurnScreenOn(true)
+            }
+        }
+
         val payload = mapOf(
             "action" to action,
             "callId" to callId,
             "roomId" to roomId,
             "kind" to kind,
         )
+        // Flutter 側がまだ初期化前でも取りこぼさないよう常に pending にも保存しておく
+        CallPushState.setPendingAction(payload)
         if (notifyFlutter && pushChannel != null) {
-            CallPushState.consumePendingAction()
             mainHandler.post {
                 pushChannel?.invokeMethod("onCallAction", payload)
             }
-        } else {
-            CallPushState.setPendingAction(payload)
         }
     }
 

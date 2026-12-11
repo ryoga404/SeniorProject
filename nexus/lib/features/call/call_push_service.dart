@@ -13,6 +13,8 @@ class CallPushService {
     MethodChannel? ringtoneChannel,
     this.onStartRinging,
     this.onStopRinging,
+    this.onStartRingback,
+    this.onStopRingback,
     this.onReportCallEnded,
     this.initialRegistrationLoader,
     this.pendingActionLoader,
@@ -40,6 +42,8 @@ class CallPushService {
   // テスト用フック
   final VoidCallback? onStartRinging;
   final VoidCallback? onStopRinging;
+  final VoidCallback? onStartRingback;
+  final VoidCallback? onStopRingback;
   final void Function(String callId)? onReportCallEnded;
   final Future<PushRegistration?> Function()? initialRegistrationLoader;
   final Future<NativeCallAction?> Function()? pendingActionLoader;
@@ -56,9 +60,11 @@ class CallPushService {
       StreamController<Map<String, String>>.broadcast();
 
   bool _ringing = false;
+  bool _ringback = false;
   bool _disposed = false;
 
   bool get isRinging => _ringing;
+  bool get isRingbackPlaying => _ringback;
   Stream<PushRegistration> get tokenRefreshes => _tokenRefreshController.stream;
   Stream<NativeCallAction> get callActions => _callActionController.stream;
   Stream<Map<String, String>> get foregroundPushes =>
@@ -156,6 +162,17 @@ class CallPushService {
     } catch (e) {
       debugPrint('[通話Push] API 設定の同期に失敗: $e');
     }
+  }
+
+  Future<void> setActiveCallRoom(String? roomId) async {
+    if (!_isMobileNative) return;
+    try {
+      await _pushChannel.invokeMethod<void>('setActiveCallRoom', {
+        'roomId': roomId ?? '',
+      });
+    } on MissingPluginException {
+      // ignore
+    } catch (_) {}
   }
 
   Future<void> reportCallConnected(String callId) async {
@@ -296,8 +313,49 @@ class CallPushService {
     );
   }
 
+  void startRingback() {
+    if (_ringback || _disposed) return;
+    _ringback = true;
+    final hook = onStartRingback;
+    if (hook != null) {
+      hook();
+      return;
+    }
+    if (!_isMobileNative) return;
+    unawaited(
+      _ringtoneChannel.invokeMethod<void>('startRingback').catchError((
+        Object e,
+      ) {
+        if (e is! MissingPluginException) {
+          debugPrint('[通話] 呼び出し音の再生に失敗: $e');
+        }
+      }),
+    );
+  }
+
+  void stopRingback() {
+    if (!_ringback) return;
+    _ringback = false;
+    final hook = onStopRingback;
+    if (hook != null) {
+      hook();
+      return;
+    }
+    if (!_isMobileNative) return;
+    unawaited(
+      _ringtoneChannel.invokeMethod<void>('stopRingback').catchError((
+        Object e,
+      ) {
+        if (e is! MissingPluginException) {
+          debugPrint('[通話] 呼び出し音の停止に失敗: $e');
+        }
+      }),
+    );
+  }
+
   void dispose() {
     stopRinging();
+    stopRingback();
     _disposed = true;
     if (_isMobileNative && onStartRinging == null) {
       _pushChannel.setMethodCallHandler(null);

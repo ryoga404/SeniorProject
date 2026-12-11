@@ -44,12 +44,15 @@ class LiveKitCallSession extends CallMediaSession {
   num? _prevVideoBytes;
   num? _prevVideoTs;
 
-  static const _kNormalCaptureParams = lk.VideoParametersPresets.h360_169;
-  static const _kLowBandwidthCaptureParams = lk.VideoParametersPresets.h180_169;
+  // 多くの Android 端末カメラは 640x360 非対応で 640x480(4:3) にフォールバックするため、
+  // ほぼ全機種で 16:9 ネイティブ対応の 1280x720 でキャプチャし、
+  // エンコーダの scaleResolutionDownBy で通常 360p(2.0x) / 省データ 180p(4.0x) へ統一する。
+  static const _kCaptureParams = lk.VideoParametersPresets.h720_169;
 
-  lk.VideoParameters get _activeCaptureParams => _isLowBandwidthMode
-      ? _kLowBandwidthCaptureParams
-      : _kNormalCaptureParams;
+  lk.VideoParameters get _activeCaptureParams => _kCaptureParams;
+
+  lk.VideoQuality get _targetRemoteQuality =>
+      _isLowBandwidthMode ? lk.VideoQuality.LOW : lk.VideoQuality.MEDIUM;
 
   @override
   bool get isConnected => _isConnected;
@@ -274,15 +277,20 @@ class LiveKitCallSession extends CallMediaSession {
       ..on<lk.TrackSubscribedEvent>((event) {
         if (event.track is lk.RemoteAudioTrack) {
           applyAudioJitterBufferHint(event.track.receiver, targetMs: 50);
-        } else if (event.track is lk.RemoteVideoTrack && _isLowBandwidthMode) {
-          unawaited(event.publication.setVideoQuality(lk.VideoQuality.LOW));
+        } else if (event.track is lk.RemoteVideoTrack) {
+          unawaited(event.publication.setVideoQuality(_targetRemoteQuality));
         }
         _notify();
       })
       ..on<lk.TrackUnsubscribedEvent>((_) => _notify())
       ..on<lk.TrackMutedEvent>((_) => _notify())
       ..on<lk.TrackUnmutedEvent>((_) => _notify())
-      ..on<lk.LocalTrackPublishedEvent>((_) => _notify())
+      ..on<lk.LocalTrackPublishedEvent>((event) {
+        if (event.publication.source == lk.TrackSource.camera) {
+          unawaited(_applyLocalVideoEncodingCap());
+        }
+        _notify();
+      })
       ..on<lk.LocalTrackUnpublishedEvent>((_) => _notify());
 
     await room.connect(
@@ -542,13 +550,16 @@ class LiveKitCallSession extends CallMediaSession {
         singlePeerConnection: true,
       );
 
-      // すでにルームにいた相手音声トラックへもジッターバッファヒントを適用
+      // すでにルームにいた相手音声・映像トラックへも設定を適用
       for (final remote in room.remoteParticipants.values) {
         for (final pub in remote.audioTrackPublications) {
           final track = pub.track;
           if (track is lk.RemoteAudioTrack) {
             applyAudioJitterBufferHint(track.receiver, targetMs: 50);
           }
+        }
+        for (final pub in remote.videoTrackPublications) {
+          unawaited(pub.setVideoQuality(_targetRemoteQuality));
         }
       }
 
@@ -579,6 +590,7 @@ class LiveKitCallSession extends CallMediaSession {
               params: _activeCaptureParams,
             ),
           );
+          await _applyLocalVideoEncodingCap();
         } catch (e) {
           _errorMessage = 'カメラの使用が許可されていません（音声通話として続行します）';
           debugPrint('[LiveKit] カメラ有効化失敗: $e');
@@ -627,6 +639,9 @@ class LiveKitCallSession extends CallMediaSession {
               )
             : null,
       );
+      if (enable) {
+        await _applyLocalVideoEncodingCap();
+      }
       _errorMessage = null;
     } catch (_) {
       _errorMessage = 'カメラの切り替えに失敗しました（端末の権限を確認してください）';
@@ -648,6 +663,7 @@ class LiveKitCallSession extends CallMediaSession {
     try {
       await track.setCameraPosition(nextPosition);
       _cameraPosition = nextPosition;
+      await _applyLocalVideoEncodingCap();
       _errorMessage = null;
     } catch (e) {
       _errorMessage = 'カメラの切り替えに失敗しました';
@@ -680,15 +696,49 @@ class LiveKitCallSession extends CallMediaSession {
     _notify();
   }
 
+  Future<void> _applyLocalVideoEncodingCap() async {
+    final local = _room?.localParticipant;
+    if (local == null) return;
+    final pub = local.getTrackPublicationBySource(lk.TrackSource.camera);
+    final track = pub?.track;
+    if (track is! lk.LocalVideoTrack) return;
+    final sender = track.sender;
+    if (sender == null) return;
+    try {
+      final params = sender.parameters;
+      final encodings = params.encodings;
+      if (encodings == null || encodings.isEmpty) return;
+
+      // 720p(16:9) キャプチャから通常時は 2.0 倍縮小(360p)、省データ時は 4.0 倍縮小(180p) に統一
+      final double minScale = _isLowBandwidthMode ? 4.0 : 2.0;
+      final int maxBitrate = _isLowBandwidthMode ? 160000 : 450000;
+      final int maxFps = _isLowBandwidthMode ? 15 : 30;
+
+      for (final enc in encodings) {
+        final rid = enc.rid;
+        if (rid == 'q') {
+          enc.scaleResolutionDownBy = 4.0;
+          enc.maxBitrate = 160000;
+          enc.maxFramerate = 15;
+        } else {
+          enc.scaleResolutionDownBy = minScale;
+          enc.maxBitrate = maxBitrate;
+          enc.maxFramerate = maxFps;
+        }
+      }
+      await sender.setParameters(params);
+    } catch (e) {
+      debugPrint('[LiveKit] 送信解像度上限の適用に失敗: $e');
+    }
+  }
+
   @override
   Future<void> toggleLowBandwidthMode() async {
     _isLowBandwidthMode = !_isLowBandwidthMode;
     final room = _room;
     if (room != null && _isConnected) {
-      // 相手の映像受信画質を LOW / HIGH へ切り替え
-      final targetQuality = _isLowBandwidthMode
-          ? lk.VideoQuality.LOW
-          : lk.VideoQuality.HIGH;
+      // 相手の映像受信画質を LOW(180p) / MEDIUM(360p) へ切り替え
+      final targetQuality = _targetRemoteQuality;
       for (final remote in room.remoteParticipants.values) {
         for (final pub in remote.videoTrackPublications) {
           try {
@@ -696,26 +746,8 @@ class LiveKitCallSession extends CallMediaSession {
           } catch (_) {}
         }
       }
-      // 自分のカメラが ON の場合は restartTrack で送信解像度も即座に反映
-      final local = room.localParticipant;
-      final localCamPub = local?.getTrackPublicationBySource(
-        lk.TrackSource.camera,
-      );
-      final localCamTrack = localCamPub?.track;
-      if (local != null &&
-          local.isCameraEnabled() &&
-          localCamTrack is lk.LocalVideoTrack) {
-        try {
-          await localCamTrack.restartTrack(
-            lk.CameraCaptureOptions(
-              cameraPosition: _cameraPosition,
-              params: _activeCaptureParams,
-            ),
-          );
-        } catch (e) {
-          debugPrint('[LiveKit] 省データ送信解像度の再起動に失敗: $e');
-        }
-      }
+      // 自分のカメラが ON の場合は送信エンコード倍率も即座に 180p / 360p へ切り替え
+      await _applyLocalVideoEncodingCap();
     }
     _notify();
   }

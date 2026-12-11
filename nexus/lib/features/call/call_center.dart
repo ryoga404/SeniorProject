@@ -93,6 +93,7 @@ class CallCenter extends ChangeNotifier {
     this.disconnectedPollInterval = const Duration(seconds: 5),
     this.incomingRingTimeout = const Duration(seconds: 45),
     this.heartbeatInterval = const Duration(seconds: 30),
+    this.peerDisconnectTimeout = const Duration(seconds: 8),
   }) : _session = session,
        _proximityController = proximityController ?? CallProximityController(),
        _pushService = pushService ?? CallPushService() {
@@ -120,6 +121,7 @@ class CallCenter extends ChangeNotifier {
   final Duration disconnectedPollInterval;
   final Duration incomingRingTimeout;
   final Duration heartbeatInterval;
+  final Duration peerDisconnectTimeout;
 
   final AuthSession? _session;
   final CallProximityController _proximityController;
@@ -137,9 +139,11 @@ class CallCenter extends ChangeNotifier {
 
   final Map<String, ActiveCallInfo> _activeCallsByRoom = {};
   final Set<String> _handledIncomingCallIds = {};
+  final Set<String> _consumedNativeAcceptCallIds = {};
   ActiveCallInfo? _incomingCall;
   ActiveCallInfo? _currentCall;
   DateTime? _peerConnectedAt;
+  DateTime? _peerDisconnectedAt;
   CallMediaSession? _currentMedia;
   CallKind _currentInitialKind = CallKind.audio;
   String? _lastNoticeMessage;
@@ -152,12 +156,15 @@ class CallCenter extends ChangeNotifier {
   Timer? _incomingTimer;
   Timer? _heartbeatTimer;
   Timer? _pollTimer;
+  Timer? _peerDisconnectTimer;
 
   String? get userId => _userId;
   ActiveCallInfo? get incomingCall => _incomingCall;
   ActiveCallInfo? get currentCall => _currentCall;
   /// 1対1通話で相手と繋がった時刻（未接続の間は null）。
   DateTime? get peerConnectedAt => _peerConnectedAt;
+  /// 1対1通話で接続後に相手が LiveKit から切断された時刻（再接続または終了待ち中）。
+  DateTime? get peerDisconnectedAt => _peerDisconnectedAt;
   CallMediaSession? get currentMedia => _currentMedia;
   bool get isInCall => _currentCall != null;
   bool get isJoining => _joining;
@@ -170,8 +177,12 @@ class CallCenter extends ChangeNotifier {
       !_fullScreenNoticeDismissed;
 
   NativeCallAction? takePendingAutoAccept() {
+    if (_userId == null) return null;
     final action = _pendingAutoAccept;
     _pendingAutoAccept = null;
+    if (action != null && action.callId.isNotEmpty) {
+      _consumedNativeAcceptCallIds.add(action.callId);
+    }
     return action;
   }
 
@@ -283,15 +294,20 @@ class CallCenter extends ChangeNotifier {
   }
 
   Future<void> _checkPendingNativeAction() async {
-    if (_disposed || _userId == null || !kCallFeatureEnabled) return;
+    if (_disposed || !kCallFeatureEnabled) return;
     final action = await _pushService.consumePendingAction();
     if (_disposed || action == null) return;
     _onNativeCallAction(action);
   }
 
   void _onNativeCallAction(NativeCallAction action) {
-    if (_disposed || _userId == null || !kCallFeatureEnabled) return;
+    if (_disposed || !kCallFeatureEnabled) return;
     if (action.isAccept) {
+      if (action.callId.isNotEmpty &&
+          (_consumedNativeAcceptCallIds.contains(action.callId) ||
+              _currentCall?.callId == action.callId)) {
+        return;
+      }
       if (action.callId.isNotEmpty) {
         _handledIncomingCallIds.add(action.callId);
       }
@@ -420,8 +436,17 @@ class CallCenter extends ChangeNotifier {
         if (_incomingCall?.roomId == roomId) {
           _dismissIncoming();
         }
+        if (_currentCall?.roomId == roomId) {
+          _lastNoticeMessage ??= '相手が通話を終了しました';
+          unawaited(_teardownMediaOnly());
+        }
       } else {
         _activeCallsByRoom[roomId] = active;
+        if (_currentCall?.callId == active.callId) {
+          _currentCall = active;
+          _updatePeerConnectedState();
+          _syncRingbackTone();
+        }
         _maybeShowIncomingFromSync(active);
       }
       notifyListeners();
@@ -454,6 +479,7 @@ class CallCenter extends ChangeNotifier {
         if (_currentCall?.callId == call.callId) {
           _currentCall = call;
           _updatePeerConnectedState();
+          _syncRingbackTone();
         }
         if (_incomingCall?.callId == call.callId) {
           _incomingCall = call;
@@ -521,9 +547,89 @@ class CallCenter extends ChangeNotifier {
 
   void _onMediaChanged() {
     _syncProximityLock();
-    if (_updatePeerConnectedState() && !_disposed) {
+    var changed = _updatePeerConnectedState();
+    _syncRingbackTone();
+    if (_syncPeerDisconnectState()) {
+      changed = true;
+    }
+    if (changed && !_disposed) {
       notifyListeners();
     }
+  }
+
+  void _syncRingbackTone() {
+    final call = _currentCall;
+    final shouldPlay =
+        !_disposed &&
+        call != null &&
+        !call.isGroup &&
+        call.startedBy == _userId &&
+        _peerConnectedAt == null;
+    if (shouldPlay) {
+      _pushService.startRingback();
+    } else {
+      _pushService.stopRingback();
+    }
+  }
+
+  bool _syncPeerDisconnectState() {
+    final call = _currentCall;
+    final media = _currentMedia;
+    if (_disposed ||
+        call == null ||
+        call.isGroup ||
+        media == null ||
+        _peerConnectedAt == null ||
+        !media.isConnected) {
+      if (_peerDisconnectedAt != null) {
+        _peerDisconnectTimer?.cancel();
+        _peerDisconnectTimer = null;
+        _peerDisconnectedAt = null;
+        return true;
+      }
+      return false;
+    }
+
+    final hasRemote = media.participants.any((p) => !p.isLocal);
+    if (hasRemote) {
+      if (_peerDisconnectedAt != null) {
+        _peerDisconnectTimer?.cancel();
+        _peerDisconnectTimer = null;
+        _peerDisconnectedAt = null;
+        return true;
+      }
+      return false;
+    }
+
+    if (_peerDisconnectedAt == null) {
+      _peerDisconnectedAt = DateTime.now();
+      final targetCallId = call.callId;
+      final targetRoomId = call.roomId;
+      // call.ended WebSocket の取りこぼし／遅延に備え、即座にサーバー状態も確認する
+      unawaited(refreshRoomCall(targetRoomId));
+      _peerDisconnectTimer?.cancel();
+      _peerDisconnectTimer = Timer(peerDisconnectTimeout, () {
+        unawaited(_handlePeerDisconnectTimeout(targetCallId, targetRoomId));
+      });
+      return true;
+    }
+    return false;
+  }
+
+  Future<void> _handlePeerDisconnectTimeout(
+    String callId,
+    String roomId,
+  ) async {
+    if (_disposed || _currentCall?.callId != callId) return;
+    final hasRemote =
+        _currentMedia?.participants.any((p) => !p.isLocal) ?? false;
+    if (hasRemote) {
+      _peerDisconnectedAt = null;
+      notifyListeners();
+      return;
+    }
+    _lastNoticeMessage ??= '相手との接続が切れました';
+    await leaveCurrentCall();
   }
 
   bool _updatePeerConnectedState() {
@@ -598,14 +704,20 @@ class CallCenter extends ChangeNotifier {
       final media = sessionFactory();
       final initialKind = result.startedNew ? kind : result.call.kind;
       _handledIncomingCallIds.add(result.call.callId);
+      _consumedNativeAcceptCallIds.add(result.call.callId);
       _stopPoll();
       _currentCall = result.call;
       _peerConnectedAt = null;
+      _peerDisconnectedAt = null;
+      _peerDisconnectTimer?.cancel();
+      _peerDisconnectTimer = null;
       _currentInitialKind = initialKind;
       _activeCallsByRoom[roomId] = result.call;
       _attachMedia(media);
       _updatePeerConnectedState();
+      _syncRingbackTone();
       _startHeartbeat(roomId);
+      unawaited(_pushService.setActiveCallRoom(roomId));
       unawaited(_pushService.reportCallConnected(result.call.callId));
       notifyListeners();
 
@@ -721,9 +833,11 @@ class CallCenter extends ChangeNotifier {
   Future<void> leaveCurrentCall() async {
     final active = _currentCall;
     if (active == null) return;
+    // 相手へ call.ended を最短で届けるため、メディア切断と並列に leave API を送る
+    final leaveFuture = repository.leaveCall(active.roomId);
     await _teardownMediaOnly();
     try {
-      final ended = await repository.leaveCall(active.roomId);
+      final ended = await leaveFuture;
       if (ended) {
         _activeCallsByRoom.remove(active.roomId);
       } else {
@@ -738,14 +852,19 @@ class CallCenter extends ChangeNotifier {
   Future<void> _teardownMediaOnly() async {
     _heartbeatTimer?.cancel();
     _heartbeatTimer = null;
+    _peerDisconnectTimer?.cancel();
+    _peerDisconnectTimer = null;
     final endedCallId = _currentCall?.callId;
     final media = _currentMedia;
     _detachMedia();
     _currentMedia = null;
     _currentCall = null;
     _peerConnectedAt = null;
+    _peerDisconnectedAt = null;
     _syncProximityLock();
     _pushService.stopRinging();
+    _pushService.stopRingback();
+    unawaited(_pushService.setActiveCallRoom(null));
     if (endedCallId != null && endedCallId.isNotEmpty) {
       unawaited(_pushService.reportCallEnded(endedCallId));
     }
@@ -782,6 +901,7 @@ class CallCenter extends ChangeNotifier {
     _session?.removeListener(_onSessionChanged);
     _incomingTimer?.cancel();
     _heartbeatTimer?.cancel();
+    _peerDisconnectTimer?.cancel();
     _stopPoll();
     unawaited(_signalSub?.cancel());
     unawaited(_tokenRefreshSub?.cancel());
@@ -792,6 +912,7 @@ class CallCenter extends ChangeNotifier {
     _detachMedia();
     _currentMedia = null;
     _proximityController.dispose();
+    unawaited(_pushService.setActiveCallRoom(null));
     _pushService.dispose();
     if (media != null) {
       unawaited(media.disconnect().catchError((_) {}));

@@ -43,8 +43,12 @@ class CallScreen extends StatefulWidget {
 }
 
 class _CallScreenState extends State<CallScreen> {
+  static const Duration _peerDisconnectGrace = Duration(milliseconds: 2500);
+
   bool _popped = false;
+  bool _ending = false;
   bool _hadRemoteParticipant = false;
+  Timer? _disconnectGraceTimer;
 
   @override
   void initState() {
@@ -54,6 +58,7 @@ class _CallScreenState extends State<CallScreen> {
 
   @override
   void dispose() {
+    _disconnectGraceTimer?.cancel();
     widget.callCenter.removeListener(_onCallCenterChanged);
     super.dispose();
   }
@@ -64,12 +69,34 @@ class _CallScreenState extends State<CallScreen> {
       _popped = true;
       Navigator.of(context).pop();
     } else {
+      _syncDisconnectGraceTimer();
       setState(() {});
     }
   }
 
+  void _syncDisconnectGraceTimer() {
+    final disconnectedAt = widget.callCenter.peerDisconnectedAt;
+    if (disconnectedAt == null) {
+      _disconnectGraceTimer?.cancel();
+      _disconnectGraceTimer = null;
+      return;
+    }
+    final remaining =
+        _peerDisconnectGrace - DateTime.now().difference(disconnectedAt);
+    if (remaining <= Duration.zero) {
+      _disconnectGraceTimer?.cancel();
+      _disconnectGraceTimer = null;
+      return;
+    }
+    _disconnectGraceTimer ??= Timer(remaining, () {
+      _disconnectGraceTimer = null;
+      if (mounted) setState(() {});
+    });
+  }
+
   Future<void> _hangUp() async {
-    if (_popped) return;
+    if (_popped || _ending) return;
+    setState(() => _ending = true);
     _popped = true;
     await widget.callCenter.leaveCurrentCall();
     if (mounted) {
@@ -372,6 +399,34 @@ class _CallScreenState extends State<CallScreen> {
     CallMediaSession media,
     List<CallParticipantView> participants,
   ) {
+    // 自分が終了ボタンを押した直後は「相手の接続を待っています」を出さずに終了表示にする
+    if (_ending) {
+      return const Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              width: 48,
+              height: 48,
+              child: CircularProgressIndicator(
+                strokeWidth: 3,
+                color: Color(0xFF7986CB),
+              ),
+            ),
+            SizedBox(height: 18),
+            Text(
+              '通話を終了しています…',
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 16,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
     // 接続中（通常接続または TURN リレーフォールバック中）
     if (media.isConnecting) {
       return Center(
@@ -489,11 +544,19 @@ class _CallScreenState extends State<CallScreen> {
     // （相手が実際に終了ボタンを押した場合はサーバーからの call.ended で即座に画面が閉じる）
     if (remotes.isEmpty) {
       final local = locals.isNotEmpty ? locals.first : null;
+      final disconnectedAt = widget.callCenter.peerDisconnectedAt;
+      final inDisconnectGrace =
+          !call.isGroup &&
+          _hadRemoteParticipant &&
+          (disconnectedAt == null ||
+              DateTime.now().difference(disconnectedAt) < _peerDisconnectGrace);
       final waitingLabel = call.isGroup
           ? (_hadRemoteParticipant
               ? '他の参加者が退出しました（参加待ち）'
               : 'メンバーの参加を待っています…')
-          : (_hadRemoteParticipant ? '相手の接続を待っています…' : '相手を呼び出しています…');
+          : (_hadRemoteParticipant
+              ? (inDisconnectGrace ? '通話終了を確認しています…' : '相手の再接続を待っています…')
+              : '相手を呼び出しています…');
       return Stack(
         children: [
           Center(
