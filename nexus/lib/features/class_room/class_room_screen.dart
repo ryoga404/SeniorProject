@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_web_file_selector/flutter_web_file_selector.dart';
 
 import '../auth/auth_repository.dart';
 import '../auth/image_picker_service.dart';
@@ -989,13 +990,18 @@ class _PostComposeDialogState extends State<_PostComposeDialog> {
   }
 
   Future<void> _pickImage() async {
+    await _attachImage(widget.imagePicker.pickImage);
+  }
+
+  /// [pick] で選ばれた画像を添付する（選び方は端末ごとに違うので、呼び出し側が渡す）
+  Future<void> _attachImage(Future<PickedLocalFile?> Function() pick) async {
     if (!_canAddImage) return;
     setState(() {
       _picking = true;
       _imageError = null;
     });
     try {
-      final picked = await widget.imagePicker.pickImage();
+      final picked = await pick();
       if (picked == null) return;
       // 大きいファイルは、読み込む前にサイズで弾く
       if (picked.size > kMaxPostImageBytes) {
@@ -1013,6 +1019,39 @@ class _PostComposeDialogState extends State<_PostComposeDialog> {
     } finally {
       if (mounted) setState(() => _picking = false);
     }
+  }
+
+  /// 「画像を添付」ボタン。
+  ///
+  /// iPhone の Safari では file_picker のメニューが謎の丸で出てしまうので、
+  /// ボタンの位置に出る WebFileSelector で選ぶ（押せないときは包まない）。チャットと同じ対処
+  Widget _buildImageButton() {
+    final canAdd = _canAddImage;
+    final iosWeb = WebFileSelector.isIOSWeb && canAdd;
+    final button = TextButton.icon(
+      key: kClassImageButtonKey,
+      // iOS の Web では下の WebFileSelector がタップを受けて選択を開くので、押せる見た目にするだけ
+      onPressed: !canAdd ? null : (iosWeb ? () {} : _pickImage),
+      icon: const Icon(Icons.image_outlined),
+      label: Text(
+        '画像を添付（${_existingIds.length + _added.length}/$kMaxPostImages）',
+      ),
+    );
+    if (!iosWeb) return button;
+    return WebFileSelector(
+      accept: 'image/*',
+      multiple: false,
+      onData: (files) => _attachImage(() async {
+        if (files.isEmpty) return null;
+        final file = files.first;
+        return PickedLocalFile(
+          name: file.name,
+          size: await file.length(),
+          readBytes: file.readAsBytes,
+        );
+      }),
+      child: button,
+    );
   }
 
   /// タグの選択肢。選んでいるものは黒地に白文字
@@ -1223,14 +1262,7 @@ class _PostComposeDialogState extends State<_PostComposeDialog> {
             const SizedBox(height: 8),
             Align(
               alignment: Alignment.centerLeft,
-              child: TextButton.icon(
-                key: kClassImageButtonKey,
-                onPressed: _canAddImage ? _pickImage : null,
-                icon: const Icon(Icons.image_outlined),
-                label: Text(
-                  '画像を添付（${_existingIds.length + _added.length}/$kMaxPostImages）',
-                ),
-              ),
+              child: _buildImageButton(),
             ),
             if (_imageError != null)
               Padding(
