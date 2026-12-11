@@ -156,6 +156,19 @@ class _ChatScreenState extends State<ChatScreen> {
   Timer? _timer;
   bool _loadingRooms = false;
 
+  /// 会話画面のキー。GlobalKey にすることで、画面幅が変わって配置が切り替わっても、
+  /// 入力中の文章や添付などを保ったまま移せる。会話を切り替えると作り直す
+  GlobalKey? _conversationKey;
+  String? _conversationKeyRoomId;
+
+  Key _conversationKeyFor(String roomId) {
+    if (_conversationKeyRoomId != roomId) {
+      _conversationKeyRoomId = roomId;
+      _conversationKey = GlobalKey();
+    }
+    return _conversationKey!;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -296,7 +309,7 @@ class _ChatScreenState extends State<ChatScreen> {
         final conversation = selected == null
             ? null
             : _ChatConversation(
-                key: ValueKey(selected),
+                key: _conversationKeyFor(selected),
                 chat: widget.chat,
                 callCenter: widget.callCenter,
                 user: widget.user,

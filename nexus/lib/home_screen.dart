@@ -269,8 +269,9 @@ class _HomeScreenState extends State<HomeScreen> {
       GlobalKey<ScaffoldState>();
   late final _HomeRouteObserver _observer = _HomeRouteObserver(_onReturnedHome);
 
-  /// 狭い画面（単一シェル）で現在表示しているトップレベル画面（ホーム時は null）
-  Widget? _mobileScreen;
+  /// 現在表示しているトップレベル画面（ホーム時は null）。広い画面と狭い画面で共有する。
+  /// GlobalKey を持つので、画面幅が変わってレイアウトが切り替わっても状態ごと引き継がれる
+  Widget? _activeScreen;
   String _mobileTitle = 'NEXUS';
 
   /// サイドバーで選択中の項目（下線付き）。ホームなら [_homeSelected]、機能なら [_currentFeature]、
@@ -365,6 +366,8 @@ class _HomeScreenState extends State<HomeScreen> {
         _notificationsSelected = false;
         _chatSelected = false;
         _settingsSection = null;
+        _activeScreen = null;
+        _mobileTitle = 'NEXUS';
       });
       _loadToday();
     });
@@ -607,10 +610,22 @@ class _HomeScreenState extends State<HomeScreen> {
     SettingsSection? settingsSection,
     String? title,
   }) async {
-    final featureScreen = Builder(
-      builder: (context) =>
-          Theme(data: monoScreenTheme(Theme.of(context)), child: screen),
+    final featureScreen = KeyedSubtree(
+      key: GlobalKey(),
+      child: Builder(
+        builder: (context) =>
+            Theme(data: monoScreenTheme(Theme.of(context)), child: screen),
+      ),
     );
+    final resolvedTitle =
+        title ??
+        (settingsSection != null
+            ? '設定 ・ ${settingsSection.label}'
+            : notifications
+            ? '通知'
+            : chat
+            ? 'チャット'
+            : current?.label ?? 'NEXUS');
     // 設定の項目を開いたら「設定」を、その他の機能を開いたら「その他機能」を開いておく
     // （どちらか1つだけ開くので、もう一方は閉じる）
     final menu = settingsSection != null
@@ -628,6 +643,8 @@ class _HomeScreenState extends State<HomeScreen> {
         _notificationsSelected = notifications;
         _chatSelected = chat;
         _settingsSection = settingsSection;
+        _activeScreen = featureScreen;
+        _mobileTitle = resolvedTitle;
       });
       // 重ねていくのではなく、ホーム以外を入れ替える（戻るとホーム）
       unawaited(
@@ -640,15 +657,6 @@ class _HomeScreenState extends State<HomeScreen> {
     }
     // 詳細画面などがルート上に積まれていれば戻してから単一シェルの中身を切り替える
     Navigator.of(context).popUntil((route) => route.isFirst);
-    final resolvedTitle =
-        title ??
-        (settingsSection != null
-            ? '設定 ・ ${settingsSection.label}'
-            : notifications
-            ? '通知'
-            : chat
-            ? 'チャット'
-            : current?.label ?? 'NEXUS');
     setState(() {
       _moreOpen = false;
       _homeSelected = false;
@@ -656,7 +664,7 @@ class _HomeScreenState extends State<HomeScreen> {
       _notificationsSelected = notifications;
       _chatSelected = chat;
       _settingsSection = settingsSection;
-      _mobileScreen = featureScreen;
+      _activeScreen = featureScreen;
       _mobileTitle = resolvedTitle;
     });
   }
@@ -674,7 +682,7 @@ class _HomeScreenState extends State<HomeScreen> {
         _notificationsSelected = false;
         _chatSelected = false;
         _settingsSection = null;
-        _mobileScreen = null;
+        _activeScreen = null;
         _mobileTitle = 'NEXUS';
       });
       unawaited(_loadToday());
@@ -1384,6 +1392,8 @@ class _HomeScreenState extends State<HomeScreen> {
         final features = _settings.enabledFeatures;
 
         if (wide) {
+          // 「その他」メニューは狭い画面だけのもの
+          _moreOpen = false;
           final sidebar = _buildSidebar(
             user,
             features,
@@ -1408,8 +1418,11 @@ class _HomeScreenState extends State<HomeScreen> {
                   child: Navigator(
                     key: _contentKey,
                     observers: [_observer],
-                    onGenerateRoute: (_) =>
-                        _plainRoute(_buildHomeContent(showTitle: true)),
+                    // 狭い画面から広げたときは、開いていた画面をホームの上に載せ直す
+                    onGenerateInitialRoutes: (_, __) => [
+                      _plainRoute(_buildHomeContent(showTitle: true)),
+                      if (_activeScreen != null) _plainRoute(_activeScreen!),
+                    ],
                   ),
                 ),
               ],
@@ -1449,7 +1462,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     child: MobileShellHost(
                       embedded: true,
                       child:
-                          _mobileScreen ?? _buildHomeContent(showTitle: false),
+                          _activeScreen ?? _buildHomeContent(showTitle: false),
                     ),
                   ),
                   Positioned.fill(child: _buildMoreMenu(user, features)),
