@@ -631,6 +631,37 @@ class NexusApp extends StatelessWidget {
                 listenable: auth,
                 builder: (context, _) {
                   if (!auth.ready) {
+                    if (auth.initError != null) {
+                      return Scaffold(
+                        body: Center(
+                          child: Padding(
+                            padding: const EdgeInsets.all(24),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Text('サーバーに接続できませんでした'),
+                                const SizedBox(height: 12),
+                                FilledButton(
+                                  onPressed: () {
+                                    unawaited(
+                                      auth.initialize().catchError((
+                                        Object e,
+                                        StackTrace stack,
+                                      ) {
+                                        debugPrint(
+                                          '[起動初期化] セッション再初期化に失敗: $e\n$stack',
+                                        );
+                                      }),
+                                    );
+                                  },
+                                  child: const Text('再試行'),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      );
+                    }
                     return const Scaffold(body: Center(child: _LoadingLetters()));
                   }
                   // ログインしていない間はログイン画面（ユーザーがいないときは初期管理者の作成）

@@ -35,6 +35,7 @@ class AuthSession extends ChangeNotifier {
   AppUser? _currentUser;
   bool _ready = false;
   bool _needsSetup = false;
+  String? _initError;
 
   /// ログイン中のユーザー。ログアウト中は null
   AppUser? get currentUser => _currentUser;
@@ -45,12 +46,25 @@ class AuthSession extends ChangeNotifier {
   /// ユーザーが1人もいない（初期管理者の作成が必要）
   bool get needsSetup => _needsSetup;
 
+  /// [initialize] に失敗したときのエラー内容。正常または初期化中なら null
+  String? get initError => _initError;
+
   /// 起動時に1回呼ぶ。ユーザーがいるかを調べ、覚えているログイン状態があれば復元する
   Future<void> initialize() async {
-    _needsSetup = !await repository.hasUsers();
-    if (!_needsSetup) _currentUser = await _restoreUser();
-    _ready = true;
-    notifyListeners();
+    if (_initError != null) {
+      _initError = null;
+      notifyListeners();
+    }
+    try {
+      _needsSetup = !await repository.hasUsers();
+      if (!_needsSetup) _currentUser = await _restoreUser();
+      _ready = true;
+      notifyListeners();
+    } catch (e) {
+      _initError = e.toString();
+      notifyListeners();
+      rethrow;
+    }
   }
 
   /// 覚えているユーザーIDから、ログイン中のユーザーを復元する。

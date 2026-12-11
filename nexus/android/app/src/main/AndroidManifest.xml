@@ -1,4 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- リリース版 APK で AWS API / WebSocket / LiveKit へ通信するために必須 -->
+    <uses-permission android:name="android.permission.INTERNET"/>
     <!-- 通知を出す権限。Android 13（API 33）以降は宣言だけでは不十分で、アプリが実行時に許可を求める
          （NotificationCenter → LocalSystemNotifier.requestPermission）。この宣言が無いと許可ダイアログ自体が出ない -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
