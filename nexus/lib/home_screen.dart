@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
-import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 
 import 'features/auth/auth_session.dart';
@@ -716,17 +716,18 @@ class _HomeScreenState extends State<HomeScreen> {
     return max;
   }
 
-  static bool get _isDesktopOrWeb =>
-      kIsWeb ||
-      (defaultTargetPlatform != TargetPlatform.android &&
-          defaultTargetPlatform != TargetPlatform.iOS);
+  /// PC クライアント（PC ネイティブアプリおよび PC ブラウザ）か。
+  /// スマホアプリや iPhone / Android のモバイルブラウザでは false になる。
+  static bool get _isDesktopClient =>
+      defaultTargetPlatform != TargetPlatform.android &&
+      defaultTargetPlatform != TargetPlatform.iOS;
 
   /// サイドバーの「設定」アコーディオンに並べる項目。このロールで使えるものだけ。
   /// テーマカラー・チャット設定は全ユーザー共通で、各端末内だけに保存する。
   List<SettingsSection> _settingsSections(AppUser? user) {
     final isAdmin = user == null || user.role.isAdmin;
     return [
-      if (widget.chatSettings != null && _isDesktopOrWeb) SettingsSection.chat,
+      if (widget.chatSettings != null && _isDesktopClient) SettingsSection.chat,
       if (widget.themeColorSettings != null) SettingsSection.themeColor,
       if (!(user?.role.isStudent ?? false)) SettingsSection.features,
       if (isAdmin) ...[
@@ -750,7 +751,7 @@ class _HomeScreenState extends State<HomeScreen> {
       SettingsScreen(
         section: section,
         settings: _settings,
-        chatSettings: _isDesktopOrWeb ? widget.chatSettings : null,
+        chatSettings: _isDesktopClient ? widget.chatSettings : null,
         themeColorSettings: widget.themeColorSettings,
         attendanceSettings: isAdmin ? _attendanceSettings : null,
         gradeSettings: isAdmin ? _gradeSettings : null,
