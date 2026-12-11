@@ -14,6 +14,7 @@ _VALID_NOTIFICATION_EVENTS = frozenset({
     "timetable_added",
     "timetable_updated",
     "chat_message",
+    "chat_call",
     "class_post_created",
     "class_post_edited",
     "class_post_comment",

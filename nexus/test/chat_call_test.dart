@@ -1,0 +1,464 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:nexus/features/auth/auth_repository.dart';
+import 'package:nexus/features/auth/auth_session.dart';
+import 'package:nexus/features/auth/user.dart';
+import 'package:nexus/features/call/call_center.dart';
+import 'package:nexus/features/call/call_models.dart';
+import 'package:nexus/features/call/call_repository.dart';
+import 'package:nexus/features/call/call_screen.dart';
+import 'package:nexus/features/call/call_ws_client.dart';
+import 'package:nexus/features/call/incoming_call_overlay.dart';
+import 'package:nexus/features/chat/chat.dart';
+import 'package:nexus/features/chat/chat_center.dart';
+import 'package:nexus/features/chat/chat_repository.dart';
+import 'package:nexus/features/chat/chat_screen.dart';
+import 'package:nexus/features/notification/notification_repository.dart';
+
+const _u1 = AppUser(
+  id: 'u1',
+  email: 'u1@example.com',
+  role: UserRole.student,
+  displayName: '田中 太郎',
+);
+
+const _u2 = AppUser(
+  id: 'u2',
+  email: 'u2@example.com',
+  role: UserRole.student,
+  displayName: '佐藤 花子',
+);
+
+const _u3 = AppUser(
+  id: 'u3',
+  email: 'u3@example.com',
+  role: UserRole.teacher,
+  displayName: '鈴木 先生',
+);
+
+class _FakeSignalTransport implements CallSignalTransport {
+  final StreamController<CallSignalEvent> _controller =
+      StreamController<CallSignalEvent>.broadcast();
+  bool started = false;
+
+  @override
+  Stream<CallSignalEvent> get events => _controller.stream;
+
+  @override
+  bool get isConnected => started;
+
+  void emit(CallSignalEvent event) => _controller.add(event);
+
+  @override
+  void start() => started = true;
+
+  @override
+  void stop() => started = false;
+
+  @override
+  void dispose() {
+    started = false;
+    unawaited(_controller.close());
+  }
+}
+
+class _FakeMediaSession extends CallMediaSession {
+  _FakeMediaSession({this.initialRemotes = const []});
+
+  final List<CallParticipantView> initialRemotes;
+
+  bool _connected = false;
+  bool _mic = true;
+  bool _cam = false;
+  bool _screen = false;
+  bool _speaker = true;
+  String _localId = '';
+  String _localName = '';
+
+  @override
+  bool get isConnected => _connected;
+
+  @override
+  bool get isConnecting => false;
+
+  @override
+  bool get isMicrophoneEnabled => _mic;
+
+  @override
+  bool get isCameraEnabled => _cam;
+
+  @override
+  bool get isScreenShareEnabled => _screen;
+
+  @override
+  bool get isSpeakerOn => _speaker;
+
+  @override
+  bool get canSwitchCamera => false;
+
+  @override
+  bool get canShareScreen => true;
+
+  @override
+  String? get statusMessage => null;
+
+  @override
+  String? get errorMessage => null;
+
+  @override
+  List<CallParticipantView> get participants => [
+        if (_connected)
+          CallParticipantView(
+            identity: _localId,
+            displayName: _localName,
+            isLocal: true,
+            isAudioEnabled: _mic,
+            isVideoEnabled: _cam,
+            isScreenShareEnabled: _screen,
+            isSpeaking: false,
+          ),
+        ...initialRemotes,
+      ];
+
+  @override
+  Future<void> connect({
+    required String url,
+    required String token,
+    required CallKind initialKind,
+    required String localIdentity,
+    required String localDisplayName,
+  }) async {
+    _localId = localIdentity;
+    _localName = localDisplayName;
+    _mic = true;
+    _cam = initialKind.isVideo;
+    _connected = true;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> toggleMicrophone() async {
+    _mic = !_mic;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> toggleCamera() async {
+    _cam = !_cam;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> switchCamera() async {}
+
+  @override
+  Future<void> toggleScreenShare() async {
+    _screen = !_screen;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> toggleSpeaker() async {
+    _speaker = !_speaker;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> disconnect() async {
+    _connected = false;
+    notifyListeners();
+  }
+}
+
+Future<AuthSession> _signedInSession(AppUser user) async {
+  final authRepo = InMemoryAuthRepository();
+  final session = AuthSession(authRepo);
+  await session.initialize();
+  await session.setUpAdmin(user.email, 'Password123!');
+  return session;
+}
+
+void main() {
+  testWidgets('チャット画面からビデオ通話を開始・マイク/カメラ切替・終了できる', (tester) async {
+    final session = await _signedInSession(_u1);
+    final me = session.currentUser!;
+    final chatRepo = InMemoryChatRepository();
+    final roomId = await chatRepo.openDirectRoom(
+      userId: me.id,
+      partnerId: _u2.id,
+    );
+    final chatCenter = ChatCenter(
+      repository: chatRepo,
+      notifications: InMemoryNotificationRepository(),
+      session: session,
+    );
+
+    final transport = _FakeSignalTransport();
+    late _FakeMediaSession media;
+    final callRepo = InMemoryCallRepository(
+      currentUserId: () => me.id,
+      userNames: {me.id: me.displayName, _u2.id: _u2.displayName},
+    );
+    final callCenter = CallCenter(
+      repository: callRepo,
+      sessionFactory: () {
+        media = _FakeMediaSession();
+        return media;
+      },
+      session: session,
+      transport: transport,
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ChatScreen(
+          chat: chatCenter,
+          callCenter: callCenter,
+          user: me,
+          initialRoomId: roomId,
+          loadUsers: () async => [me, _u2],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(kChatVoiceCallButtonKey), findsOneWidget);
+    expect(find.byKey(kChatVideoCallButtonKey), findsOneWidget);
+
+    await tester.tap(find.byKey(kChatVideoCallButtonKey));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.byKey(kCallScreenKey), findsOneWidget);
+    expect(media.isMicrophoneEnabled, isTrue);
+    expect(media.isCameraEnabled, isTrue);
+
+    await tester.tap(find.byKey(kCallMicToggleKey));
+    await tester.pump();
+    expect(media.isMicrophoneEnabled, isFalse);
+
+    await tester.tap(find.byKey(kCallCameraToggleKey));
+    await tester.pump();
+    expect(media.isCameraEnabled, isFalse);
+
+    await tester.tap(find.byKey(kCallScreenShareToggleKey));
+    await tester.pump();
+    expect(media.isScreenShareEnabled, isTrue);
+
+    await tester.tap(find.byKey(kCallEndButtonKey));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(kCallScreenKey), findsNothing);
+    expect(callCenter.isInCall, isFalse);
+
+    callCenter.dispose();
+    chatCenter.dispose();
+    callRepo.dispose();
+  });
+
+  testWidgets('WebSocket 着信イベントで別画面でも着信ポップアップが出て応答・拒否できる', (tester) async {
+    final session = await _signedInSession(_u2);
+    final me = session.currentUser!;
+    final transport = _FakeSignalTransport();
+    final callerId = 'caller-other';
+    final callRepo = InMemoryCallRepository(
+      currentUserId: () => me.id,
+      userNames: {callerId: _u1.displayName, me.id: me.displayName},
+    );
+    final callCenter = CallCenter(
+      repository: callRepo,
+      sessionFactory: () => _FakeMediaSession(
+        initialRemotes: [
+          CallParticipantView(
+            identity: callerId,
+            displayName: '田中 太郎',
+            isLocal: false,
+            isAudioEnabled: true,
+            isVideoEnabled: false,
+            isScreenShareEnabled: false,
+            isSpeaking: true,
+          ),
+        ],
+      ),
+      session: session,
+      transport: transport,
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: IncomingCallOverlay(
+          callCenter: callCenter,
+          child: const Scaffold(body: Center(child: Text('時間割画面'))),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    final incoming = ActiveCallInfo(
+      callId: 'call:incoming1',
+      roomId: directRoomId(callerId, me.id),
+      kind: CallKind.audio,
+      startedBy: callerId,
+      startedByName: _u1.displayName,
+      startedAt: DateTime.now(),
+      participantIds: [callerId],
+      roomKind: 'direct',
+      roomName: '',
+    );
+    callRepo.seedActiveCall(incoming);
+
+    // 1. 着信イベントを受信するとポップアップ表示 → 拒否で消える
+    transport.emit(CallSignalEvent(type: 'call.incoming', call: incoming));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byKey(kIncomingCallPopupKey), findsOneWidget);
+    expect(find.text('田中 太郎'), findsOneWidget);
+
+    await tester.tap(find.byKey(kIncomingCallDeclineKey));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byKey(kIncomingCallPopupKey), findsNothing);
+
+    // 2. 再度着信 → call.ended が届くと自動消去される
+    callRepo.seedActiveCall(incoming);
+    transport.emit(CallSignalEvent(type: 'call.incoming', call: incoming));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byKey(kIncomingCallPopupKey), findsOneWidget);
+
+    transport.emit(
+      CallSignalEvent(
+        type: 'call.ended',
+        callId: incoming.callId,
+        roomId: incoming.roomId,
+        reason: 'cancelled',
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    expect(find.byKey(kIncomingCallPopupKey), findsNothing);
+
+    // 3. 再度着信 → 応答タップで CallScreen に遷移
+    callRepo.seedActiveCall(incoming);
+    transport.emit(CallSignalEvent(type: 'call.incoming', call: incoming));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byKey(kIncomingCallAcceptKey), findsOneWidget);
+
+    await tester.tap(find.byKey(kIncomingCallAcceptKey));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byKey(kCallScreenKey), findsOneWidget);
+    expect(callCenter.isInCall, isTrue);
+
+    await tester.tap(find.byKey(kCallEndButtonKey));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    callCenter.dispose();
+    callRepo.dispose();
+  });
+
+  testWidgets('グループチャットで通話中バナーから途中参加し、3人グリッドが表示される', (tester) async {
+    final session = await _signedInSession(_u3);
+    final me = session.currentUser!;
+    final chatRepo = InMemoryChatRepository();
+    final groupId = await chatRepo.createGroupRoom(
+      creatorId: _u1.id,
+      name: '卒研ゼミ',
+      memberIds: [_u1.id, _u2.id, me.id],
+    );
+    final chatCenter = ChatCenter(
+      repository: chatRepo,
+      notifications: InMemoryNotificationRepository(),
+      session: session,
+    );
+
+    final transport = _FakeSignalTransport();
+    final callRepo = InMemoryCallRepository(
+      currentUserId: () => me.id,
+      userNames: {
+        _u1.id: _u1.displayName,
+        _u2.id: _u2.displayName,
+        me.id: me.displayName,
+      },
+      roomNames: {groupId: '卒研ゼミ'},
+      groupRoomIds: {groupId},
+    );
+    callRepo.seedActiveCall(
+      ActiveCallInfo(
+        callId: 'call:grp1',
+        roomId: groupId,
+        kind: CallKind.video,
+        startedBy: _u1.id,
+        startedByName: _u1.displayName,
+        startedAt: DateTime.now(),
+        participantIds: const ['u1', 'u2'],
+        roomKind: 'group',
+        roomName: '卒研ゼミ',
+      ),
+    );
+
+    final callCenter = CallCenter(
+      repository: callRepo,
+      sessionFactory: () => _FakeMediaSession(
+        initialRemotes: const [
+          CallParticipantView(
+            identity: 'u1',
+            displayName: '田中 太郎',
+            isLocal: false,
+            isAudioEnabled: true,
+            isVideoEnabled: true,
+            isScreenShareEnabled: false,
+            isSpeaking: true,
+          ),
+          CallParticipantView(
+            identity: 'u2',
+            displayName: '佐藤 花子',
+            isLocal: false,
+            isAudioEnabled: true,
+            isVideoEnabled: false,
+            isScreenShareEnabled: false,
+            isSpeaking: false,
+          ),
+        ],
+      ),
+      session: session,
+      transport: transport,
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ChatScreen(
+          chat: chatCenter,
+          callCenter: callCenter,
+          user: me,
+          initialRoomId: groupId,
+          loadUsers: () async => [_u1, _u2, me],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(kChatActiveCallBannerKey), findsOneWidget);
+    expect(find.textContaining('ビデオ通話が進行中（2人参加中）'), findsOneWidget);
+
+    await tester.tap(find.byKey(kChatActiveCallJoinKey));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(kCallScreenKey), findsOneWidget);
+    expect(find.byKey(callParticipantTileKey('u1')), findsOneWidget);
+    expect(find.byKey(callParticipantTileKey('u2')), findsOneWidget);
+    expect(find.byKey(callParticipantTileKey(me.id)), findsOneWidget);
+    expect(find.text('3人'), findsOneWidget);
+
+    await tester.tap(find.byKey(kCallEndButtonKey));
+    await tester.pumpAndSettle();
+
+    callCenter.dispose();
+    chatCenter.dispose();
+    callRepo.dispose();
+  });
+}

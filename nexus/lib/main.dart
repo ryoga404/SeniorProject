@@ -8,6 +8,7 @@ import 'api/api_academic_config_store.dart';
 import 'api/api_application_repository.dart';
 import 'api/api_attendance_config_store.dart';
 import 'api/api_auth_repository.dart';
+import 'api/api_call_repository.dart';
 import 'api/api_chat_repository.dart';
 import 'api/api_class_repository.dart';
 import 'api/api_class_room_repository.dart';
@@ -30,6 +31,8 @@ import 'features/auth/web_otp_sender.dart';
 import 'features/application/application_repository.dart';
 import 'features/application/attendance_notice_sync.dart';
 import 'features/application/in_memory_application_repository.dart';
+import 'features/call/call_center.dart';
+import 'features/call/livekit_call_session.dart';
 import 'features/chat/chat_center.dart';
 import 'features/class_room/class_room_repository.dart';
 import 'features/class_room/local_file_service.dart';
@@ -121,10 +124,15 @@ final GlobalKey<ScaffoldMessengerState> _messengerKey =
 /// アプリがバックグラウンドへ移った際にポーリングを一時停止し、
 /// Aurora Serverless の自動一時停止（0 ACU）を妨げないようにする。
 class _PollingLifecycleObserver with WidgetsBindingObserver {
-  _PollingLifecycleObserver(this.notificationCenter, this.chatCenter);
+  _PollingLifecycleObserver(
+    this.notificationCenter,
+    this.chatCenter,
+    this.callCenter,
+  );
 
   final NotificationCenter notificationCenter;
   final ChatCenter chatCenter;
+  final CallCenter callCenter;
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
@@ -134,6 +142,7 @@ class _PollingLifecycleObserver with WidgetsBindingObserver {
         state == AppLifecycleState.detached;
     notificationCenter.setPollingPaused(paused);
     chatCenter.setPollingPaused(paused);
+    callCenter.setLifecyclePaused(paused);
   }
 }
 
@@ -196,6 +205,7 @@ Future<void> main() async {
   };
   final notificationRepository = ApiNotificationRepository(apiClient);
   final chatRepository = ApiChatRepository(apiClient);
+  final callRepository = ApiCallRepository(apiClient);
   final applicationRepository = ApiApplicationRepository(apiClient);
   final academicRecordsRepository = ApiAcademicRecordsRepository(apiClient);
   final timetablePeriodSettings = TimetablePeriodSettings(
@@ -238,8 +248,15 @@ Future<void> main() async {
     pollInterval: _pollInterval,
   );
 
+  // チャット通話（1対1・グループ）と WebSocket リアルタイム着信を管理する窓口
+  final callCenter = CallCenter(
+    repository: callRepository,
+    sessionFactory: LiveKitCallSession.new,
+    session: session,
+  );
+
   WidgetsBinding.instance.addObserver(
-    _PollingLifecycleObserver(notificationCenter, chatCenter),
+    _PollingLifecycleObserver(notificationCenter, chatCenter, callCenter),
   );
 
   // ログインしたとき（起動時の自動ログインを含む）に、学期・学年・時間割・出席の共通設定を読み直す
@@ -284,6 +301,7 @@ Future<void> main() async {
       notificationRepository: notificationRepository,
       notificationCenter: notificationCenter,
       chatCenter: chatCenter,
+      callCenter: callCenter,
       applicationRepository: applicationRepository,
       academicRecordsRepository: academicRecordsRepository,
       subjectRepository: subjectRepository,
@@ -381,6 +399,7 @@ class NexusApp extends StatelessWidget {
     NotificationRepository? notificationRepository,
     NotificationCenter? notificationCenter,
     ChatCenter? chatCenter,
+    CallCenter? callCenter,
     GlobalKey<ScaffoldMessengerState>? scaffoldMessengerKey,
   }) {
     final classes = classRepository ?? InMemoryClassRepository();
@@ -446,6 +465,7 @@ class NexusApp extends StatelessWidget {
       session: session,
       notificationCenter: notificationCenter,
       chatCenter: chatCenter,
+      callCenter: callCenter,
       scaffoldMessengerKey: scaffoldMessengerKey,
       // 時間割を追加・更新したとき、そのクラスのメンバーへの通知を作る
       timetableNotifier: TimetableChangeNotifier(
@@ -483,6 +503,7 @@ class NexusApp extends StatelessWidget {
     required this.session,
     required this.notificationCenter,
     required this.chatCenter,
+    required this.callCenter,
     required this.scaffoldMessengerKey,
     required this.timetableNotifier,
     required this.classRoomNotifier,
@@ -536,6 +557,9 @@ class NexusApp extends StatelessWidget {
   /// チャット（1対1のテキスト）。省略するとサイドバーの「チャット」は何も起きない。
   final ChatCenter? chatCenter;
 
+  /// チャット通話（1対1・グループ）と WebSocket リアルタイム着信ポップアップの窓口
+  final CallCenter? callCenter;
+
   /// アプリ全体で SnackBar を出すためのキー（別端末ログイン通知など）
   final GlobalKey<ScaffoldMessengerState>? scaffoldMessengerKey;
 
@@ -567,6 +591,7 @@ class NexusApp extends StatelessWidget {
         session: session,
         notificationCenter: notificationCenter,
         chatCenter: chatCenter,
+        callCenter: callCenter,
         timetableNotifier: timetableNotifier,
         classRoomNotifier: classRoomNotifier,
       ),

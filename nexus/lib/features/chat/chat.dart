@@ -422,6 +422,7 @@ class ChatMessage {
     this.fileName,
     this.fileSize = 0,
     this.deletedAt,
+    this.messageType = 'text',
   });
 
   /// メッセージID。連番なので、新しいものほど大きい
@@ -433,6 +434,11 @@ class ChatMessage {
   /// 本文。画像だけのメッセージでは空文字
   final String body;
   final DateTime sentAt;
+
+  /// メッセージ種別（`'text'` / `'file'` / `'system'`）
+  final String messageType;
+
+  bool get isSystem => messageType == 'system';
 
   /// 画像が添えられているか
   final bool hasImage;
@@ -469,6 +475,7 @@ class ChatMessage {
         fileName: fileName,
         fileSize: fileSize,
         deletedAt: deletedAt,
+        messageType: messageType,
       );
 
   /// 送信を取り消した状態。本文と添付を表示しない
@@ -497,7 +504,8 @@ class ChatMessage {
           other.editedAt == editedAt &&
           other.fileName == fileName &&
           other.fileSize == fileSize &&
-          other.deletedAt == deletedAt;
+          other.deletedAt == deletedAt &&
+          other.messageType == messageType;
 
   @override
   int get hashCode => Object.hash(
@@ -511,6 +519,7 @@ class ChatMessage {
         fileName,
         fileSize,
         deletedAt,
+        messageType,
       );
 }
 

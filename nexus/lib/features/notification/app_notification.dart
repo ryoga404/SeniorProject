@@ -9,6 +9,9 @@ enum NotificationKind {
   /// チャットでメッセージが届いた（[AppNotification.refId] が会話のルームID）
   chatMessage('chat_message'),
 
+  /// チャットで音声／ビデオ通話の着信があった（[AppNotification.refId] が会話のルームID）
+  chatCall('chat_call'),
+
   /// クラスルームに新しい投稿があった（クラスのメンバー全員へ。[AppNotification.refId] が投稿ID）
   classPostCreated('class_post_created'),
 

@@ -1,8 +1,7 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: >-
-  Nexus graduation-project backend — API Gateway HTTP API, VPC-attached Python 3.13 Lambda
-  connecting to private Aurora PostgreSQL Serverless v2 via TLS + IAM DB auth,
-  Aurora-stored JWT key, and S3 media bucket via free S3 Gateway VPC Endpoint (no NAT Gateway).
+  Nexus backend — HTTP API + VPC Python 3.13 Lambda (Aurora PG Serverless v2 + S3/DynamoDB Gateway VPC Endpoints, no NAT)
+  plus WebSocket API + non-VPC CallWs Lambda + DynamoDB Streams for real-time call signaling.
 
 Metadata:
   AWSToolsMetrics:
@@ -49,6 +48,17 @@ Parameters:
     Type: CommaDelimitedList
     Default: '*'
     Description: Comma-separated allowed CORS origins for HTTP API and S3 presigned uploads.
+  VpcId:
+    Type: String
+    Default: ''
+    Description: Optional VPC ID for creating the free DynamoDB Gateway VPC Endpoint (leave empty to skip).
+  PrivateRouteTableIds:
+    Type: CommaDelimitedList
+    Default: ''
+    Description: Comma-separated private route table IDs attached to the DynamoDB Gateway VPC Endpoint.
+
+Conditions:
+  HasDynamoDbEndpointConfig: !Not [!Equals [!Ref VpcId, '']]
 
 Resources:
   MediaBucket:
@@ -166,6 +176,13 @@ Resources:
                 Action:
                   - s3:ListBucket
                 Resource: !GetAtt MediaBucket.Arn
+              - Sid: CallSignalingDynamoWrite
+                Effect: Allow
+                Action:
+                  - dynamodb:PutItem
+                Resource:
+                  - !GetAtt WsStateTable.Arn
+                  - !GetAtt CallEventsTable.Arn
 
   ApiLambdaFunction:
     Type: AWS::Lambda::Function
@@ -197,6 +214,9 @@ Resources:
           DB_NAME: !Ref DbName
           MEDIA_BUCKET: !Ref MediaBucket
           ALLOW_DEV_EMAIL_LOGIN: !Ref AllowDevEmailLogin
+          WS_STATE_TABLE: !Ref WsStateTable
+          CALL_EVENTS_TABLE: !Ref CallEventsTable
+          WS_API_URL: !Sub 'wss://${WsApi}.execute-api.${AWS::Region}.amazonaws.com/prod'
       Code:
         ZipFile: |
           import json
@@ -270,10 +290,259 @@ Resources:
       Principal: apigateway.amazonaws.com
       SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${HttpApi}/*'
 
+  DynamoDbVpcEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Condition: HasDynamoDbEndpointConfig
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: 'free DynamoDB Gateway VPC Endpoint lets private VPC ApiLambdaFunction write WS tickets and call events with zero NAT Gateway cost'
+        must:
+          - 'VpcEndpointType must stay Gateway ($0/hr)'
+    Properties:
+      VpcId: !Ref VpcId
+      ServiceName: !Sub 'com.amazonaws.${AWS::Region}.dynamodb'
+      VpcEndpointType: Gateway
+      RouteTableIds: !Ref PrivateRouteTableIds
+
+  WsStateTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: 'stores ephemeral WebSocket connection IDs and 60s one-time auth tickets with TTL; Delete policy matches demo teardown'
+        must:
+          - 'keep PAY_PER_REQUEST billing and TTL enabled so idle cost stays $0'
+          - 'keep user_id-index GSI for fan-out lookup of all active user devices'
+    Properties:
+      TableName: !Sub '${AWS::StackName}-ws-state'
+      BillingMode: PAY_PER_REQUEST
+      SSESpecification:
+        SSEEnabled: true
+      AttributeDefinitions:
+        - AttributeName: pk
+          AttributeType: S
+        - AttributeName: user_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: pk
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: user_id-index
+          KeySchema:
+            - AttributeName: user_id
+              KeyType: HASH
+            - AttributeName: pk
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+      TimeToLiveSpecification:
+        AttributeName: expires_at
+        Enabled: true
+
+  CallEventsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: 'short-lived (5m TTL) call signaling event outbox bridging VPC ApiLambdaFunction to non-VPC CallWsFunction via DynamoDB Streams'
+        must:
+          - 'keep StreamSpecification NEW_IMAGE enabled for CallEventsStreamMapping'
+    Properties:
+      TableName: !Sub '${AWS::StackName}-call-events'
+      BillingMode: PAY_PER_REQUEST
+      SSESpecification:
+        SSEEnabled: true
+      AttributeDefinitions:
+        - AttributeName: event_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: event_id
+          KeyType: HASH
+      StreamSpecification:
+        StreamViewType: NEW_IMAGE
+      TimeToLiveSpecification:
+        AttributeName: expires_at
+        Enabled: true
+
+  CallWsLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: 'caps CallWsFunction CloudWatch Logs retention at 14 days to minimize storage cost'
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-call-ws'
+      RetentionInDays: 14
+
+  CallWsRole:
+    Type: AWS::IAM::Role
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: 'least-privilege role for non-VPC CallWsFunction covering WsStateTable, CallEventsTable stream, and @connections push'
+        must:
+          - 'scope execute-api:ManageConnections strictly to WsApi prod stage'
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: NexusCallWsAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: WsStateReadWrite
+                Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:DeleteItem
+                  - dynamodb:Query
+                Resource:
+                  - !GetAtt WsStateTable.Arn
+                  - !Sub '${WsStateTable.Arn}/index/*'
+              - Sid: CallEventsStreamRead
+                Effect: Allow
+                Action:
+                  - dynamodb:DescribeStream
+                  - dynamodb:GetRecords
+                  - dynamodb:GetShardIterator
+                  - dynamodb:ListStreams
+                Resource: !GetAtt CallEventsTable.StreamArn
+              - Sid: WsManageConnections
+                Effect: Allow
+                Action:
+                  - execute-api:ManageConnections
+                Resource: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${WsApi}/prod/POST/@connections/*'
+
+  CallWsFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: CallWsLogGroup
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: 'non-VPC Python 3.13 arm64 Lambda handling WebSocket $connect/$disconnect/$default and pushing DynamoDB Stream call events without NAT Gateway or waking Aurora'
+        must:
+          - 'keep outside VPC so post_to_connection works with zero NAT or Interface VPC Endpoint cost'
+    Properties:
+      FunctionName: !Sub '${AWS::StackName}-call-ws'
+      Runtime: python3.13
+      Architectures: [arm64]
+      Handler: ws_handler.lambda_handler
+      Role: !GetAtt CallWsRole.Arn
+      MemorySize: 256
+      Timeout: 15
+      Environment:
+        Variables:
+          WS_STATE_TABLE: !Ref WsStateTable
+          WS_MANAGEMENT_ENDPOINT: !Sub 'https://${WsApi}.execute-api.${AWS::Region}.amazonaws.com/prod'
+      Code:
+        ZipFile: |
+          import json
+          def lambda_handler(event, context):
+              return {"statusCode": 200, "body": json.dumps({"status": "bootstrap"})}
+
+  CallEventsStreamMapping:
+    Type: AWS::Lambda::EventSourceMapping
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: 'triggers CallWsFunction only on INSERT into CallEventsTable so TTL deletions never invoke Lambda'
+        must:
+          - 'keep INSERT filter criteria to avoid wasted invocations on TTL expiration'
+    Properties:
+      EventSourceArn: !GetAtt CallEventsTable.StreamArn
+      FunctionName: !Ref CallWsFunction
+      StartingPosition: LATEST
+      BatchSize: 10
+      MaximumRetryAttempts: 2
+      BisectBatchOnFunctionError: true
+      FilterCriteria:
+        Filters:
+          - Pattern: '{"eventName": ["INSERT"]}'
+
+  WsApi:
+    Type: AWS::ApiGatewayV2::Api
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: 'WebSocket API for real-time incoming call popups and call state updates without polling Aurora'
+    Properties:
+      Name: !Sub '${AWS::StackName}-ws-api'
+      ProtocolType: WEBSOCKET
+      RouteSelectionExpression: '$request.body.action'
+
+  WsApiIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref WsApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub 'arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${CallWsFunction.Arn}/invocations'
+
+  WsConnectRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref WsApi
+      RouteKey: '$connect'
+      Target: !Sub 'integrations/${WsApiIntegration}'
+
+  WsDisconnectRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref WsApi
+      RouteKey: '$disconnect'
+      Target: !Sub 'integrations/${WsApiIntegration}'
+
+  WsDefaultRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref WsApi
+      RouteKey: '$default'
+      Target: !Sub 'integrations/${WsApiIntegration}'
+
+  WsApiDeployment:
+    Type: AWS::ApiGatewayV2::Deployment
+    DependsOn:
+      - WsConnectRoute
+      - WsDisconnectRoute
+      - WsDefaultRoute
+    Properties:
+      ApiId: !Ref WsApi
+
+  WsApiStage:
+    Type: AWS::ApiGatewayV2::Stage
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: 'prod WebSocket stage with conservative throttle limits for Free Plan safety'
+    Properties:
+      ApiId: !Ref WsApi
+      StageName: prod
+      DeploymentId: !Ref WsApiDeployment
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 50
+        ThrottlingRateLimit: 25
+
+  WsApiInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref CallWsFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${WsApi}/*'
+
 Outputs:
   ApiEndpoint:
     Description: Base HTTPS URL for Flutter --dart-define=API_BASE_URL=...
     Value: !GetAtt HttpApi.ApiEndpoint
+  WsApiEndpoint:
+    Description: WebSocket WSS URL returned automatically by POST /chat/ws-ticket
+    Value: !Sub 'wss://${WsApi}.execute-api.${AWS::Region}.amazonaws.com/prod'
   DbEndpoint:
     Description: Private Aurora PostgreSQL writer endpoint hostname
     Value: !Ref DbEndpoint
@@ -284,5 +553,8 @@ Outputs:
     Description: S3 bucket name for icons, attachments, and class files
     Value: !Ref MediaBucket
   LambdaFunctionName:
-    Description: Lambda function name for code deployments
+    Description: HTTP API Lambda function name for code deployments
     Value: !Ref ApiLambdaFunction
+  CallWsFunctionName:
+    Description: WebSocket signaling Lambda function name for code deployments
+    Value: !Ref CallWsFunction

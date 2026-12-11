@@ -478,6 +478,7 @@ class ApiChatRepository implements ChatRepository {
       fileSize: (map['fileSize'] as num?)?.toInt() ?? 0,
       editedAt: editedAt == null ? null : parseApiDateTime(editedAt),
       deletedAt: deletedAt == null ? null : parseApiDateTime(deletedAt),
+      messageType: (map['messageType'] as String?) ?? 'text',
     );
   }
 

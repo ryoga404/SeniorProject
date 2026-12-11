@@ -21,6 +21,8 @@ import 'features/class_room/class_room.dart';
 import 'features/class_room/class_room_repository.dart';
 import 'features/class_room/class_room_screen.dart';
 import 'features/class_room/local_file_service.dart';
+import 'features/call/call_center.dart';
+import 'features/call/incoming_call_overlay.dart';
 import 'features/chat/chat.dart' show ChatException;
 import 'features/chat/chat_center.dart';
 import 'features/chat/chat_screen.dart';
@@ -102,6 +104,7 @@ class HomeScreen extends StatefulWidget {
     this.notificationCenter,
     this.timetableNotifier,
     this.chatCenter,
+    this.callCenter,
     this.classRoomNotifier,
   });
 
@@ -159,6 +162,9 @@ class HomeScreen extends StatefulWidget {
   /// チャット（1対1のテキスト）。サイドバーの「チャット」の未読バッジと、チャット画面に使う。
   /// 省略するか、ログインしていないときは、「チャット」を押しても何も起きない
   final ChatCenter? chatCenter;
+
+  /// チャット通話（1対1・グループ）とリアルタイム着信ポップアップの窓口
+  final CallCenter? callCenter;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -796,6 +802,7 @@ class _HomeScreenState extends State<HomeScreen> {
     _push(
       ChatScreen(
         chat: chat,
+        callCenter: widget.callCenter,
         user: user,
         loadUsers: session.repository.allUsers,
         loadProfile: session.repository.profile,
@@ -1350,7 +1357,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final user = widget.session?.currentUser;
     final wide = MediaQuery.sizeOf(context).width >= _kWideBreakpoint;
 
-    return ListenableBuilder(
+    final body = ListenableBuilder(
       // 機能の有効・無効と、通知・チャットの未読数のどれが変わっても作り直す
       listenable: Listenable.merge([
         _settings,
@@ -1433,6 +1440,14 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         );
       },
+    );
+
+    final callCenter = widget.callCenter;
+    if (callCenter == null) return body;
+    return IncomingCallOverlay(
+      callCenter: callCenter,
+      icons: widget.session?.icons,
+      child: body,
     );
   }
 }

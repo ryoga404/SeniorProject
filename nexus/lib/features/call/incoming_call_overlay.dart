@@ -1,0 +1,292 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../auth/user_avatar.dart';
+import 'call_center.dart';
+import 'call_models.dart';
+import 'call_screen.dart';
+
+/// テスト用のキー
+const Key kIncomingCallPopupKey = ValueKey('incoming_call_popup');
+const Key kIncomingCallAcceptKey = ValueKey('incoming_call_accept');
+const Key kIncomingCallDeclineKey = ValueKey('incoming_call_decline');
+
+/// WebSocket 経由で着信が届いたときに、どのタブを開いていても最前面へ出す着信ポップアップ。
+///
+/// 「応答（参加）」を押すと [CallScreen] を開いて通話へ参加し、
+/// 「拒否」を押すとポップアップを閉じてサーバーへ通知する。
+class IncomingCallOverlay extends StatefulWidget {
+  const IncomingCallOverlay({
+    super.key,
+    required this.callCenter,
+    required this.child,
+    this.icons,
+  });
+
+  final CallCenter callCenter;
+  final Widget child;
+  final UserIconCache? icons;
+
+  @override
+  State<IncomingCallOverlay> createState() => _IncomingCallOverlayState();
+}
+
+class _IncomingCallOverlayState extends State<IncomingCallOverlay>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _pulseController = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1100),
+  )..repeat(reverse: true);
+
+  bool _accepting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.callCenter.addListener(_onCallCenterChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant IncomingCallOverlay oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.callCenter != widget.callCenter) {
+      oldWidget.callCenter.removeListener(_onCallCenterChanged);
+      widget.callCenter.addListener(_onCallCenterChanged);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.callCenter.removeListener(_onCallCenterChanged);
+    _pulseController.dispose();
+    super.dispose();
+  }
+
+  void _onCallCenterChanged() {
+    if (!mounted) return;
+    final notice = widget.callCenter.lastNoticeMessage;
+    if (notice != null) {
+      widget.callCenter.clearNoticeMessage();
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text(notice)),
+      );
+    }
+    setState(() {});
+  }
+
+  Future<void> _accept(ActiveCallInfo call) async {
+    if (_accepting) return;
+    setState(() => _accepting = true);
+    try {
+      final joined = await widget.callCenter.acceptIncomingCall();
+      if (!mounted || joined == null) return;
+      unawaited(
+        Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            fullscreenDialog: true,
+            builder: (_) => CallScreen(
+              callCenter: widget.callCenter,
+              icons: widget.icons,
+            ),
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text('通話への参加に失敗しました: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _accepting = false);
+    }
+  }
+
+  Future<void> _decline() async {
+    await widget.callCenter.declineIncomingCall();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final incoming = widget.callCenter.incomingCall;
+    return Stack(
+      children: [
+        widget.child,
+        if (incoming != null)
+          Positioned(
+            top: 12,
+            left: 12,
+            right: 12,
+            child: SafeArea(
+              bottom: false,
+              child: Align(
+                alignment: Alignment.topCenter,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 440),
+                  child: _IncomingCallCard(
+                    key: kIncomingCallPopupKey,
+                    call: incoming,
+                    icons: widget.icons,
+                    pulse: _pulseController,
+                    accepting: _accepting,
+                    onAccept: () => _accept(incoming),
+                    onDecline: _decline,
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _IncomingCallCard extends StatelessWidget {
+  const _IncomingCallCard({
+    super.key,
+    required this.call,
+    required this.pulse,
+    required this.accepting,
+    required this.onAccept,
+    required this.onDecline,
+    this.icons,
+  });
+
+  final ActiveCallInfo call;
+  final Animation<double> pulse;
+  final bool accepting;
+  final VoidCallback onAccept;
+  final VoidCallback onDecline;
+  final UserIconCache? icons;
+
+  @override
+  Widget build(BuildContext context) {
+    final subtitle = call.isGroup
+        ? '${call.startedByName}がグループ${call.kind.label}を開始しました'
+        : '${call.kind.label}の着信';
+    return Material(
+      elevation: 10,
+      borderRadius: BorderRadius.circular(18),
+      color: const Color(0xFF181C28),
+      shadowColor: Colors.black54,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                AnimatedBuilder(
+                  animation: pulse,
+                  builder: (_, child) => Container(
+                    padding: const EdgeInsets.all(3),
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: const Color(0xFF66BB6A).withValues(
+                          alpha: 0.35 + pulse.value * 0.65,
+                        ),
+                        width: 2.5,
+                      ),
+                    ),
+                    child: child,
+                  ),
+                  child: UserAvatar(
+                    userId: call.startedBy,
+                    name: call.displayTitle,
+                    cache: icons,
+                    radius: 22,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        call.displayTitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Row(
+                        children: [
+                          Icon(
+                            call.kind.isVideo ? Icons.videocam : Icons.call,
+                            size: 14,
+                            color: const Color(0xFF81C784),
+                          ),
+                          const SizedBox(width: 4),
+                          Expanded(
+                            child: Text(
+                              subtitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: Colors.white.withValues(alpha: 0.78),
+                                fontSize: 13,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    key: kIncomingCallDeclineKey,
+                    onPressed: accepting ? null : onDecline,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFFEF9A9A),
+                      side: const BorderSide(color: Color(0xFFEF5350)),
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                    ),
+                    icon: const Icon(Icons.call_end, size: 18),
+                    label: const Text('拒否'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: FilledButton.icon(
+                    key: kIncomingCallAcceptKey,
+                    onPressed: accepting ? null : onAccept,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: const Color(0xFF2E7D32),
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                    ),
+                    icon: accepting
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : Icon(
+                            call.kind.isVideo ? Icons.videocam : Icons.call,
+                            size: 18,
+                          ),
+                    label: Text(call.isGroup ? '参加' : '応答'),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

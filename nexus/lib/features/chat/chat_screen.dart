@@ -10,6 +10,9 @@ import '../auth/user.dart';
 import '../auth/user_avatar.dart';
 import '../auth/user_profile_dialog.dart';
 import '../application/application_mono.dart';
+import '../call/call_center.dart';
+import '../call/call_models.dart';
+import '../call/call_screen.dart';
 import '../class_room/file_preview.dart';
 import '../class_room/local_file_service.dart';
 import '../shell/app_shell.dart';
@@ -29,6 +32,10 @@ const Key kChatSendKey = ValueKey('chat_send');
 const Key kChatSearchKey = ValueKey('chat_search');
 const Key kChatBackKey = ValueKey('chat_back');
 const Key kChatRoomMenuKey = ValueKey('chat_room_menu');
+const Key kChatVoiceCallButtonKey = ValueKey('chat_voice_call_button');
+const Key kChatVideoCallButtonKey = ValueKey('chat_video_call_button');
+const Key kChatActiveCallBannerKey = ValueKey('chat_active_call_banner');
+const Key kChatActiveCallJoinKey = ValueKey('chat_active_call_join');
 const Key kChatHideMenuItemKey = ValueKey('chat_hide_menu_item');
 const Key kChatHideConfirmKey = ValueKey('chat_hide_confirm');
 const Key kChatImageButtonKey = ValueKey('chat_image_button');
@@ -93,6 +100,7 @@ class ChatScreen extends StatefulWidget {
     required this.chat,
     required this.user,
     required this.loadUsers,
+    this.callCenter,
     this.loadProfile,
     this.icons,
     this.initialRoomId,
@@ -102,6 +110,9 @@ class ChatScreen extends StatefulWidget {
   });
 
   final ChatCenter chat;
+
+  /// 音声／ビデオ通話の窓口（省略すると通話ボタン・通話中バナーは出ない）
+  final CallCenter? callCenter;
 
   /// 画像以外のファイルを選んで送る・受け取ったファイルを保存する端末側の窓口（テストでは偽物に差し替える）
   final LocalFileService fileService;
@@ -280,6 +291,7 @@ class _ChatScreenState extends State<ChatScreen> {
             : _ChatConversation(
                 key: ValueKey(selected),
                 chat: widget.chat,
+                callCenter: widget.callCenter,
                 user: widget.user,
                 roomId: selected,
                 resolveRoom: _resolveRoom,
@@ -739,6 +751,7 @@ class _ChatConversation extends StatefulWidget {
     required this.fileService,
     required this.loadUsers,
     required this.onHide,
+    this.callCenter,
     this.loadProfile,
     this.icons,
     this.pollInterval,
@@ -749,6 +762,7 @@ class _ChatConversation extends StatefulWidget {
   final LocalFileService fileService;
 
   final ChatCenter chat;
+  final CallCenter? callCenter;
   final AppUser user;
   final String roomId;
 
@@ -827,6 +841,7 @@ class _ChatConversationState extends State<_ChatConversation> {
   void initState() {
     super.initState();
     widget.chat.setActiveRoom(widget.roomId);
+    unawaited(widget.callCenter?.refreshRoomCall(widget.roomId));
     widget.chat.repository.changes.addListener(_loadNew);
     widget.chat.repository.changes.addListener(_loadRoom);
     widget.chat.repository.changes.addListener(_loadReads);
@@ -1341,6 +1356,7 @@ class _ChatConversationState extends State<_ChatConversation> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _buildHeader(),
+        if (widget.callCenter != null) _buildActiveCallBanner(widget.callCenter!),
         const Divider(height: 1),
         Expanded(child: _buildMessages()),
         const Divider(height: 1),
@@ -1399,6 +1415,87 @@ class _ChatConversationState extends State<_ChatConversation> {
       icons: widget.icons,
     );
     if (left && mounted) widget.onLeft?.call();
+  }
+
+  /// ルームから音声／ビデオ通話を開始・参加し、通話画面を開く。
+  Future<void> _startCall(CallKind kind, {String? titleOverride}) async {
+    final center = widget.callCenter;
+    if (center == null) return;
+    try {
+      await center.startOrJoinCall(roomId: widget.roomId, kind: kind);
+      if (!mounted) return;
+      unawaited(
+        Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            fullscreenDialog: true,
+            builder: (_) => CallScreen(
+              callCenter: center,
+              icons: widget.icons,
+              titleOverride: titleOverride,
+            ),
+          ),
+        ),
+      );
+    } on CallException catch (e) {
+      _showMessage(e.message);
+    } catch (e) {
+      _showMessage('通話を開始できませんでした: $e');
+    }
+  }
+
+  Widget _buildActiveCallBanner(CallCenter center) {
+    return ListenableBuilder(
+      listenable: center,
+      builder: (context, _) {
+        final active = center.activeCallForRoom(widget.roomId);
+        if (active == null) return const SizedBox.shrink();
+        final inThisCall = center.currentCall?.callId == active.callId;
+        final count = active.participantIds.length;
+        return Material(
+          key: kChatActiveCallBannerKey,
+          color: const Color(0xFFE8F5E9),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            child: Row(
+              children: [
+                Icon(
+                  active.kind.isVideo ? Icons.videocam : Icons.call,
+                  size: 18,
+                  color: const Color(0xFF2E7D32),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '${active.kind.label}が進行中（$count人参加中）',
+                    style: const TextStyle(
+                      color: Color(0xFF1B5E20),
+                      fontWeight: FontWeight.w600,
+                      fontSize: 13,
+                    ),
+                  ),
+                ),
+                FilledButton(
+                  key: kChatActiveCallJoinKey,
+                  onPressed: center.isJoining
+                      ? null
+                      : () => _startCall(active.kind),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFF2E7D32),
+                    foregroundColor: Colors.white,
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 6,
+                    ),
+                  ),
+                  child: Text(inThisCall ? '通話へ戻る' : '参加する'),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
   }
 
   Widget _buildHeader() {
@@ -1502,6 +1599,20 @@ class _ChatConversationState extends State<_ChatConversation> {
                   )
                 : titleContent,
           ),
+          if (widget.callCenter != null) ...[
+            IconButton(
+              key: kChatVoiceCallButtonKey,
+              tooltip: '音声通話',
+              icon: const Icon(Icons.call_outlined),
+              onPressed: () => _startCall(CallKind.audio, titleOverride: name),
+            ),
+            IconButton(
+              key: kChatVideoCallButtonKey,
+              tooltip: 'ビデオ通話',
+              icon: const Icon(Icons.videocam_outlined),
+              onPressed: () => _startCall(CallKind.video, titleOverride: name),
+            ),
+          ],
           PopupMenuButton<String>(
             key: kChatRoomMenuKey,
             tooltip: 'チャットのメニュー',
@@ -1542,6 +1653,38 @@ class _ChatConversationState extends State<_ChatConversation> {
         final older = i + 1 < newestFirst.length ? newestFirst[i + 1] : null;
         final startsDay = older == null || !_sameDay(older.sentAt, message.sentAt);
         final mine = message.senderId == widget.user.id;
+        if (message.isSystem) {
+          return Column(
+            children: [
+              if (startsDay) _DayDivider(label: _dayLabel(message.sentAt)),
+              Padding(
+                key: chatMessageKey(message.id),
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Center(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Theme.of(context)
+                          .colorScheme
+                          .surfaceContainerHighest
+                          .withValues(alpha: 0.7),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Text(
+                      message.body,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          );
+        }
         // 自分のメッセージを読んだ人（グループでも、1人以上いれば目のマークを出す）
         final readers = mine ? _readersOf(message) : const <String>[];
         return Column(

@@ -27,7 +27,13 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>カメラ映像を空間表示のために使用します。</string>
+	<string>空間表示やチャットでのビデオ通話のためにカメラを使用します。</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>チャットでの音声通話・ビデオ通話のためにマイクを使用します。</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+	</array>
 	<key>NSMotionUsageDescription</key>
 	<string>端末の姿勢に合わせて空間表示を調整するために使用します。</string>
 	<key>UIApplicationSceneManifest</key>
