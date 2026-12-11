@@ -662,6 +662,58 @@ class SubjectAndTimetableRoutesTest(unittest.TestCase):
         self.assertEqual(ctx.exception.status_code, 400)
         self.assertEqual(ctx.exception.code, "INVALID_TIMETABLE_PERIOD")
 
+    def test_timetable_period_validation_uses_configured_period_count(self) -> None:
+        caller = {"user_id": "u-teacher", "role": "teacher"}
+        stored_config: dict[str, str] = {}
+
+        def fake_query_one(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
+            p = params or {}
+            if "FROM app_config" in sql:
+                val = stored_config.get(p.get("key", ""))
+                return {"value": val} if val is not None else None
+            if "FROM subjects" in sql:
+                return {"subject_id": p["sid"]}
+            if "FROM classes" in sql:
+                return {"class_id": p["cid"]}
+            return None
+
+        base_entry = {
+            "classId": "C1",
+            "date": "2026-10-05",
+            "subjectId": "NW",
+            "subjectName": "ネットワーク",
+        }
+        with mock.patch.object(db, "transaction", _fake_tx), \
+             mock.patch.object(db, "query_one", side_effect=fake_query_one), \
+             mock.patch.object(db, "execute", return_value=1):
+            # Default config (5 periods) rejects period 6 and reports periodCount=5
+            with self.assertRaises(ApiError) as ctx_default:
+                timetable_routes.handle("PUT", "/timetable/entries", {**base_entry, "period": 6}, {}, caller)
+            self.assertEqual(ctx_default.exception.status_code, 400)
+            self.assertEqual(ctx_default.exception.code, "INVALID_TIMETABLE_PERIOD")
+            self.assertEqual(ctx_default.exception.details, {"period": 6, "periodCount": 5})
+
+            # Configured 6 periods allows period 6 and rejects period 7 with periodCount=6
+            stored_config[settings_routes.TIMETABLE_CONFIG_KEY] = json.dumps(
+                {
+                    "periods": [
+                        *settings_routes.DEFAULT_TIMETABLE_PERIODS,
+                        {"period": 6, "startMinute": 1080, "endMinute": 1170},
+                    ]
+                }
+            )
+            status, payload = timetable_routes.handle(
+                "PUT", "/timetable/entries", {**base_entry, "period": 6}, {}, caller
+            )  # type: ignore[misc]
+            self.assertEqual(status, 200)
+            self.assertEqual(payload, {"ok": True})
+
+            with self.assertRaises(ApiError) as ctx_six:
+                timetable_routes.handle("PUT", "/timetable/entries", {**base_entry, "period": 7}, {}, caller)
+            self.assertEqual(ctx_six.exception.status_code, 400)
+            self.assertEqual(ctx_six.exception.code, "INVALID_TIMETABLE_PERIOD")
+            self.assertEqual(ctx_six.exception.details, {"period": 7, "periodCount": 6})
+
     def test_student_personal_timetable_crud_merge_and_lock(self) -> None:
         student = {"user_id": "u-stu1", "role": "student"}
         teacher = {"user_id": "u-teacher", "role": "teacher"}
@@ -1805,6 +1857,147 @@ class SettingsRoutesTest(unittest.TestCase):
         body = json.loads(res["body"])
         self.assertEqual(len(body["terms"]), 2)
         self.assertEqual(body["grades"]["count"], 4)
+
+    def test_timetable_settings_get_defaults_admin_only_put_and_round_trip(self) -> None:
+        admin = {"user_id": "u-admin", "role": "admin"}
+        teacher = {"user_id": "u-teacher", "role": "teacher"}
+        student = {"user_id": "u-student", "role": "student"}
+        store: dict[str, str] = {}
+
+        def fake_query_one(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
+            key = (params or {}).get("key", "")
+            val = store.get(key)
+            return {"value": val} if val is not None else None
+
+        def fake_exec(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None) -> int:
+            assert params is not None
+            store[params["key"]] = params["val"]
+            return 1
+
+        # 1. Before saving, GET returns 200 with the 5-period defaults
+        with mock.patch.object(db, "query_one", side_effect=fake_query_one):
+            get_status, get_payload = settings_routes.handle("GET", "/settings/timetable", {}, {}, student)  # type: ignore[misc]
+        self.assertEqual(get_status, 200)
+        self.assertEqual(len(get_payload["periods"]), 5)
+        self.assertEqual(get_payload["periods"][0], {"period": 1, "startMinute": 540, "endMinute": 630})
+        self.assertEqual(get_payload["periods"][4], {"period": 5, "startMinute": 980, "endMinute": 1070})
+
+        # 2. Non-admin cannot PUT
+        valid_body = {
+            "periods": [
+                {"period": 1, "startMinute": 540, "endMinute": 630},
+                {"period": 2, "startMinute": 640, "endMinute": 730},
+                {"period": 3, "startMinute": 780, "endMinute": 870},
+                {"period": 4, "startMinute": 880, "endMinute": 970},
+                {"period": 5, "startMinute": 980, "endMinute": 1070},
+                {"period": 6, "startMinute": 1080, "endMinute": 1170},
+            ]
+        }
+        for non_admin in (teacher, student):
+            with self.assertRaises(ApiError) as ctx_403:
+                settings_routes.handle("PUT", "/settings/timetable", valid_body, {}, non_admin)
+            self.assertEqual(ctx_403.exception.status_code, 403)
+            self.assertEqual(ctx_403.exception.code, "SETTINGS_PERMISSION_DENIED")
+
+        # 3. Admin saves -> persisted in app_config and readable by any authenticated role
+        with mock.patch.object(db, "execute", side_effect=fake_exec), \
+             mock.patch.object(db, "query_one", side_effect=fake_query_one):
+            put_status, put_payload = settings_routes.handle(
+                "PUT",
+                "/settings/timetable",
+                valid_body,
+                {},
+                admin,
+            )  # type: ignore[misc]
+            self.assertEqual(put_status, 200)
+            self.assertTrue(put_payload["ok"])
+            self.assertEqual(put_payload["periods"], valid_body["periods"])
+
+            get_status2, get_payload2 = settings_routes.handle("GET", "/settings/timetable", {}, {}, student)  # type: ignore[misc]
+            self.assertEqual(get_status2, 200)
+            self.assertEqual(get_payload2, valid_body)
+
+        # 4. Corrupted stored value falls back cleanly to default config
+        store[settings_routes.TIMETABLE_CONFIG_KEY] = "{broken json"
+        with mock.patch.object(db, "query_one", side_effect=fake_query_one):
+            fallback_status, fallback_payload = settings_routes.handle("GET", "/settings/timetable", {}, {}, teacher)  # type: ignore[misc]
+        self.assertEqual(fallback_status, 200)
+        self.assertEqual(len(fallback_payload["periods"]), 5)
+
+    def test_timetable_settings_validation_rejects_invalid_payloads(self) -> None:
+        admin = {"user_id": "u-admin", "role": "admin"}
+        invalid_cases: list[dict[str, Any]] = [
+            {},
+            {"periods": []},
+            {
+                "periods": [
+                    {"period": i, "startMinute": 60 * i, "endMinute": 60 * i + 45}
+                    for i in range(1, 10)
+                ]
+            },
+            {"periods": [{"period": 2, "startMinute": 540, "endMinute": 630}]},
+            {"periods": [{"period": True, "startMinute": 540, "endMinute": 630}]},
+            {"periods": [{"period": 1, "startMinute": -1, "endMinute": 630}]},
+            {"periods": [{"period": 1, "startMinute": 630, "endMinute": 630}]},
+            {"periods": [{"period": 1, "startMinute": 630, "endMinute": 1441}]},
+            {
+                "periods": [
+                    {"period": 1, "startMinute": 540, "endMinute": 630},
+                    {"period": 2, "startMinute": 620, "endMinute": 700},
+                ]
+            },
+        ]
+        for bad in invalid_cases:
+            with self.assertRaises(ApiError) as ctx:
+                settings_routes.handle("PUT", "/settings/timetable", bad, {}, admin)
+            self.assertEqual(ctx.exception.status_code, 400, f"Expected 400 for {bad}")
+            self.assertEqual(ctx.exception.code, "INVALID_TIMETABLE_CONFIG")
+
+    def test_lambda_handler_routes_timetable_settings_end_to_end(self) -> None:
+        token = auth_jwt.encode_jwt("u-admin", "admin", session_id="sid-1")
+        stored: dict[str, str] = {}
+
+        def fake_query_one(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
+            if "FROM users" in sql:
+                return {"user_id": "u-admin", "role": "admin", "active_session_id": "sid-1"}
+            if "FROM app_config" in sql:
+                val = stored.get((params or {}).get("key", ""))
+                return {"value": val} if val is not None else None
+            return None
+
+        def fake_exec(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None) -> int:
+            assert params is not None
+            stored[params["key"]] = params["val"]
+            return 1
+
+        # Unauthenticated request is rejected
+        with mock.patch.object(db, "close_conn"):
+            res_unauth = handler.lambda_handler(_make_event("GET", "/settings/timetable"), None)
+        self.assertEqual(res_unauth["statusCode"], 401)
+
+        with mock.patch.object(db, "query_one", side_effect=fake_query_one), \
+             mock.patch.object(db, "execute", side_effect=fake_exec), \
+             mock.patch.object(db, "close_conn"):
+            res_get = handler.lambda_handler(_make_event("GET", "/settings/timetable", token=token), None)
+            self.assertEqual(res_get["statusCode"], 200)
+            self.assertEqual(len(json.loads(res_get["body"])["periods"]), 5)
+
+            body_six = {
+                "periods": [
+                    *settings_routes.DEFAULT_TIMETABLE_PERIODS,
+                    {"period": 6, "startMinute": 1080, "endMinute": 1170},
+                ]
+            }
+            res_put = handler.lambda_handler(
+                _make_event("PUT", "/settings/timetable", body=body_six, token=token),
+                None,
+            )
+            self.assertEqual(res_put["statusCode"], 200)
+            self.assertEqual(len(json.loads(res_put["body"])["periods"]), 6)
+
+            res_get2 = handler.lambda_handler(_make_event("GET", "/settings/timetable", token=token), None)
+            self.assertEqual(res_get2["statusCode"], 200)
+            self.assertEqual(len(json.loads(res_get2["body"])["periods"]), 6)
 
 
 class PrivateVpcAuthAndAdminInvokeTest(unittest.TestCase):

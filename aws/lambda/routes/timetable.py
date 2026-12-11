@@ -6,9 +6,22 @@ from typing import Any
 
 import db
 from errors import ApiError
+from routes import settings as settings_routes
 from routes.common import is_staff, is_student
 
-MAX_PERIOD = 8
+MAX_PERIOD = settings_routes.MAX_TIMETABLE_PERIODS
+
+
+def _parse_period_int(value: Any) -> int:
+    if isinstance(value, bool):
+        return 0
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        stripped = value.strip()
+        if stripped.lstrip("-").isdigit():
+            return int(stripped)
+    return 0
 
 
 def _entry_json(row: dict[str, Any], *, is_personal: bool = False) -> dict[str, Any]:
@@ -90,7 +103,7 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
             raise ApiError(403, "FORBIDDEN", "時間割を編集する権限がありません")
 
         if method == "PUT":
-            period = int(body.get("period") or 0)
+            period = _parse_period_int(body.get("period"))
             if period < 1 or period > MAX_PERIOD:
                 raise ApiError(400, "INVALID_TIMETABLE_PERIOD", f"時限が不正です: {period}", {"period": period})
             class_id = str(body.get("classId") or "").strip()
@@ -103,6 +116,14 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
             is_exam = bool(body.get("isExam", False))
 
             with db.transaction() as tx:
+                period_count = settings_routes.get_timetable_period_count(tx_id=tx)
+                if period > period_count:
+                    raise ApiError(
+                        400,
+                        "INVALID_TIMETABLE_PERIOD",
+                        f"時限は1〜{period_count}の範囲で指定してください（指定値: {period}）",
+                        {"period": period, "periodCount": period_count},
+                    )
                 if not db.query_one("SELECT subject_id FROM subjects WHERE subject_id = :sid LIMIT 1", {"sid": subject_id}, tx_id=tx):
                     raise ApiError(404, "TIMETABLE_SUBJECT_NOT_FOUND", f"科目「{subject_id}」が見つかりません", {"subjectId": subject_id})
                 if not db.query_one("SELECT class_id FROM classes WHERE class_id = :cid LIMIT 1", {"cid": class_id}, tx_id=tx):
