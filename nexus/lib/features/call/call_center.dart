@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../auth/auth_session.dart';
+import 'call_config.dart';
 import 'call_models.dart';
 import 'call_repository.dart';
 import 'call_ws_client.dart';
@@ -215,10 +216,14 @@ class CallCenter extends ChangeNotifier {
         final call = event.call;
         if (call == null) return;
         _activeCallsByRoom[call.roomId] = call;
-        // 自分が開始した通話、または既に同じ通話に参加中なら着信ポップアップは出さない
-        final alreadyInSame = _currentCall?.callId == call.callId;
-        if (call.startedBy != _userId && !alreadyInSame && !isInCall) {
-          _showIncoming(call);
+        // 通話機能が無効なときは、他の人からの着信ポップアップを出さない
+        // （進行中の通話情報だけは持っておき、バナーの「参加する」はチャット画面側でグレーアウトする）
+        if (kCallFeatureEnabled) {
+          // 自分が開始した通話、または既に同じ通話に参加中なら着信ポップアップは出さない
+          final alreadyInSame = _currentCall?.callId == call.callId;
+          if (call.startedBy != _userId && !alreadyInSame && !isInCall) {
+            _showIncoming(call);
+          }
         }
         notifyListeners();
       case 'call.updated':
@@ -290,6 +295,10 @@ class CallCenter extends ChangeNotifier {
     required String roomId,
     required CallKind kind,
   }) async {
+    // 通話機能が無効なときは、画面を経由しない呼び出しも含めて、開始・参加そのものを拒否する
+    if (!kCallFeatureEnabled) {
+      throw const CallException(kCallFeatureDisabledMessage);
+    }
     final uid = _userId;
     if (uid == null) {
       throw const CallException('通話するにはログインが必要です');
@@ -395,9 +404,15 @@ class CallCenter extends ChangeNotifier {
   }
 
   /// 着信ポップアップに応答して通話へ参加する。
+  ///
+  /// 通話機能が無効なときは着信ポップアップ自体を出さないが、念のためここでも拒否する
   Future<ActiveCallInfo?> acceptIncomingCall() async {
     final incoming = _incomingCall;
     if (incoming == null) return null;
+    if (!kCallFeatureEnabled) {
+      await declineIncomingCall();
+      return null;
+    }
     return startOrJoinCall(roomId: incoming.roomId, kind: incoming.kind);
   }
 

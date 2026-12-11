@@ -11,6 +11,7 @@ import '../auth/user_avatar.dart';
 import '../auth/user_profile_dialog.dart';
 import '../application/application_mono.dart';
 import '../call/call_center.dart';
+import '../call/call_config.dart';
 import '../call/call_models.dart';
 import '../call/call_screen.dart';
 import '../class_room/file_preview.dart';
@@ -1476,7 +1477,7 @@ class _ChatConversationState extends State<_ChatConversation> {
                 ),
                 FilledButton(
                   key: kChatActiveCallJoinKey,
-                  onPressed: center.isJoining
+                  onPressed: center.isJoining || !kCallFeatureEnabled
                       ? null
                       : () => _startCall(active.kind),
                   style: FilledButton.styleFrom(
@@ -1600,17 +1601,23 @@ class _ChatConversationState extends State<_ChatConversation> {
                 : titleContent,
           ),
           if (widget.callCenter != null) ...[
+            // 通話機能が無効（kCallFeatureEnabled が false）のときは、グレーアウトして押せなくする
             IconButton(
               key: kChatVoiceCallButtonKey,
-              tooltip: '音声通話',
+              tooltip: kCallFeatureEnabled ? '音声通話' : kCallFeatureDisabledMessage,
               icon: const Icon(Icons.call_outlined),
-              onPressed: () => _startCall(CallKind.audio, titleOverride: name),
+              onPressed: kCallFeatureEnabled
+                  ? () => _startCall(CallKind.audio, titleOverride: name)
+                  : null,
             ),
             IconButton(
               key: kChatVideoCallButtonKey,
-              tooltip: 'ビデオ通話',
+              tooltip:
+                  kCallFeatureEnabled ? 'ビデオ通話' : kCallFeatureDisabledMessage,
               icon: const Icon(Icons.videocam_outlined),
-              onPressed: () => _startCall(CallKind.video, titleOverride: name),
+              onPressed: kCallFeatureEnabled
+                  ? () => _startCall(CallKind.video, titleOverride: name)
+                  : null,
             ),
           ],
           PopupMenuButton<String>(

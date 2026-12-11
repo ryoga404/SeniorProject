@@ -45,6 +45,7 @@ import 'features/shell/app_shell.dart';
 import 'features/shell/app_sidebar.dart';
 import 'features/shell/mobile_more_menu.dart';
 import 'features/shell/mono_list_widgets.dart';
+import 'features/shell/resizable_sidebar.dart';
 import 'features/subject/course_subject_screen.dart';
 import 'features/subject/subject.dart';
 import 'features/subject/subject_repository.dart';
@@ -1383,7 +1384,11 @@ class _HomeScreenState extends State<HomeScreen> {
             body: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                SizedBox(width: kSidebarWidth, child: sidebar),
+                // 右へは画面幅の6割程度まで（最低でも既定幅は確保する）、左へ狭めると非表示になる
+                ResizableSidebar(
+                  maxWidth: MediaQuery.sizeOf(context).width * 0.6,
+                  child: sidebar,
+                ),
                 Expanded(
                   child: Navigator(
                     key: _contentKey,
