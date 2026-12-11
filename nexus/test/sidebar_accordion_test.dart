@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nexus/features/settings/academic_config.dart';
 import 'package:nexus/features/settings/attendance_settings.dart';
+import 'package:nexus/features/settings/chat_settings.dart';
 import 'package:nexus/features/settings/feature_settings.dart';
 import 'package:nexus/features/settings/grade_settings.dart';
 import 'package:nexus/features/settings/settings_screen.dart';
@@ -146,8 +147,31 @@ void main() {
     test('項目の名前', () {
       expect(
         [for (final s in SettingsSection.values) s.label],
-        ['機能追加', '出席設定', '成績設定', '学期・学年', '時間割', '承認ルート', 'テーマカラー'],
+        ['機能追加', '出席設定', '成績設定', '学期・学年', '時間割', '承認ルート', 'チャット', 'テーマカラー'],
       );
+    });
+
+    testWidgets('全ユーザー向け設定としてチャット送信キーを切り替えられる', (tester) async {
+      final chatSettings = ChatSettings();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: SettingsScreen(
+            settings: FeatureSettings(),
+            chatSettings: chatSettings,
+            showFeatureToggles: false,
+            section: SettingsSection.chat,
+          ),
+        ),
+      );
+
+      expect(chatSettings.sendKey, ChatSendKey.shiftEnter);
+      await tester.tap(find.byKey(const ValueKey('chat_send_key_enter')));
+      await tester.pump();
+      expect(chatSettings.sendKey, ChatSendKey.enter);
+
+      await tester.tap(find.byKey(const ValueKey('chat_send_key_shiftEnter')));
+      await tester.pump();
+      expect(chatSettings.sendKey, ChatSendKey.shiftEnter);
     });
 
     testWidgets('テーマカラーはパレットの丸ボタンだけで選択できる', (tester) async {

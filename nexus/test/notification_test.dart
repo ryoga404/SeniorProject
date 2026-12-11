@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart' show kSecondaryButton;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nexus/features/auth/auth_repository.dart';
@@ -577,6 +578,91 @@ void main() {
       expect(find.text('既読通知'), findsNothing);
       expect(find.text('未読通知'), findsOneWidget);
       expect(center.unreadCount, 1);
+    });
+
+    testWidgets('既読削除ボタンで重要タグの通知は消えず、個別メニューや右クリックで削除できる', (tester) async {
+      await repository.addAll([
+        NewNotification(
+          userId: userId,
+          kind: NotificationKind.classPostCreated,
+          title: '重要なお知らせ',
+          body: '必ず確認してください',
+          classId: 'A',
+          refId: '1',
+          isImportant: true,
+        ),
+        _newFor(userId, title: '通常の既読通知', classId: 'B'),
+      ]);
+      await repository.markAllRead(userId);
+      await open(tester);
+
+      // 既読削除しても重要通知は残る
+      await tester.tap(find.text('既読を削除'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('削除する'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('通常の既読通知'), findsNothing);
+      expect(find.text('重要なお知らせ'), findsOneWidget);
+      expect(find.text('重要'), findsOneWidget);
+
+      // ・・・メニューから手動で個別削除できる
+      final remaining = (await repository.forUser(userId)).single;
+      await tester.tap(find.byKey(ValueKey('notification_menu_${remaining.id}')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('この通知を削除'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('重要なお知らせ'), findsNothing);
+      expect(await repository.forUser(userId), isEmpty);
+    });
+
+    testWidgets('右クリックでも通知を個別削除できる', (tester) async {
+      await repository.addAll([_newFor(userId, title: '右クリック削除対象', classId: 'A')]);
+      final item = (await repository.forUser(userId)).single;
+      await open(tester);
+      expect(center.unreadCount, 1);
+
+      await tester.tap(
+        find.byKey(ValueKey('notification_${item.id}')),
+        buttons: kSecondaryButton,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('この通知を削除'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('右クリック削除対象'), findsNothing);
+      expect(center.unreadCount, 0);
+    });
+
+    testWidgets('グループ状態では個別削除できず、展開して解除すると個別削除できる', (tester) async {
+      await repository.addAll([_newFor(userId, title: '1件目', classId: 'A')]);
+      await repository.addAll([_newFor(userId, title: '2件目', classId: 'A')]);
+      final items = await repository.forUser(userId);
+      final top = items.first;
+      await open(tester);
+
+      // グループ状態では・・・メニューが出ず、右クリックしても削除メニューが出ない
+      expect(find.byKey(ValueKey('notification_menu_${top.id}')), findsNothing);
+      await tester.tap(
+        find.byKey(ValueKey('notification_${top.id}')),
+        buttons: kSecondaryButton,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('この通知を削除'), findsNothing);
+
+      // タップしてグループを解除（展開）すると個別削除できるようになる
+      await tester.tap(find.text('2件目'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(ValueKey('notification_menu_${top.id}')), findsOneWidget);
+
+      await tester.tap(find.byKey(ValueKey('notification_menu_${top.id}')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('この通知を削除'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('2件目'), findsNothing);
+      expect(find.text('1件目'), findsOneWidget);
     });
 
     testWidgets('OSの通知が許可されていないときは、案内を出す', (tester) async {

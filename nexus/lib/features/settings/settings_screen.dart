@@ -12,6 +12,7 @@ import 'academic_config.dart';
 import 'academic_settings_view.dart';
 import 'app_feature.dart';
 import 'attendance_settings.dart';
+import 'chat_settings.dart';
 import 'feature_settings.dart';
 import 'grade_settings.dart';
 import 'timetable_settings_view.dart';
@@ -62,6 +63,7 @@ enum SettingsSection {
   academic('学期・学年'),
   timetable('時間割'),
   approval('承認ルート'),
+  chat('チャット'),
   themeColor('テーマカラー');
 
   const SettingsSection(this.label);
@@ -91,6 +93,7 @@ class SettingsScreen extends StatelessWidget {
     this.gradeSettings,
     this.academicSettings,
     this.timetablePeriodSettings,
+    this.chatSettings,
     this.themeColorSettings,
     this.loadUsedTermIds,
     this.loadMaxUsedGrade,
@@ -134,6 +137,9 @@ class SettingsScreen extends StatelessWidget {
   /// 端末内だけで保存する、全ユーザー向けのテーマカラー設定
   final ThemeColorSettings? themeColorSettings;
 
+  /// 端末内だけで保存する、全ユーザー向けのチャット送信キー設定
+  final ChatSettings? chatSettings;
+
   /// 科目で使われている学期の値。渡すと、使われている学期は削除できない
   final Future<Set<String>> Function()? loadUsedTermIds;
 
@@ -146,6 +152,7 @@ class SettingsScreen extends StatelessWidget {
     final grade = gradeSettings;
     final academic = academicSettings;
     final timetable = timetablePeriodSettings;
+    final chat = chatSettings;
     final themeColors = themeColorSettings;
     final approvalRepository = applicationRepository;
     final approvalActor = approvalActorUserId;
@@ -156,6 +163,7 @@ class SettingsScreen extends StatelessWidget {
         grade == null &&
         academic == null &&
         timetable == null &&
+        chat == null &&
         themeColors == null &&
         !showApprovalRoute) {
       return Scaffold(
@@ -207,6 +215,11 @@ class SettingsScreen extends StatelessWidget {
             actorUserId: approvalActor,
           ),
         ),
+      if (chat != null)
+        (
+          SettingsSection.chat,
+          _ChatSettingsView(settings: chat),
+        ),
       if (themeColors != null)
         (
           SettingsSection.themeColor,
@@ -248,6 +261,64 @@ class SettingsScreen extends StatelessWidget {
                 ],
               )
             : tabView,
+      ),
+    );
+  }
+}
+
+class _ChatSettingsView extends StatelessWidget {
+  const _ChatSettingsView({required this.settings});
+
+  final ChatSettings settings;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return ListenableBuilder(
+      listenable: settings,
+      builder: (context, _) => ListView(
+        padding: const EdgeInsets.all(20),
+        children: [
+          Row(
+            children: [
+              Icon(
+                Icons.chat_bubble_outline,
+                color: theme.colorScheme.onSurface,
+              ),
+              const SizedBox(width: 10),
+              Text('チャット送信キー', style: theme.textTheme.titleMedium),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'PC・Web版でメッセージを送るキーを選びます。この設定はこの端末内だけに保存され、AWSには送信されません。',
+            style: theme.textTheme.bodySmall,
+          ),
+          const SizedBox(height: 16),
+          RadioGroup<ChatSendKey>(
+            groupValue: settings.sendKey,
+            onChanged: (next) async {
+              if (next == null) return;
+              final saved = await settings.setSendKey(next);
+              if (!saved && context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('チャット設定を保存できませんでした')),
+                );
+              }
+            },
+            child: Column(
+              children: [
+                for (final option in ChatSendKey.values)
+                  RadioListTile<ChatSendKey>(
+                    key: ValueKey('chat_send_key_${option.name}'),
+                    value: option,
+                    title: Text(option.label),
+                    subtitle: Text(option.description),
+                  ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }

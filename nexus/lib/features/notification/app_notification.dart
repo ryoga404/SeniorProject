@@ -68,6 +68,7 @@ class AppNotification {
     this.refId,
     this.readAt,
     this.deliveredAt,
+    this.isImportant = false,
   });
 
   final int id;
@@ -88,6 +89,9 @@ class AppNotification {
   final DateTime? readAt;
   final DateTime? deliveredAt;
 
+  /// 「重要」タグの付いた投稿に関する通知か（既読一括削除では残す）
+  final bool isImportant;
+
   bool get isRead => readAt != null;
   bool get isDelivered => deliveredAt != null;
 }
@@ -103,6 +107,7 @@ class NewNotification {
     this.refId,
     this.fromUserId,
     this.applicationId,
+    this.isImportant = false,
   });
 
   final String userId;
@@ -117,4 +122,5 @@ class NewNotification {
   final NotificationKind kind;
   final String title;
   final String body;
+  final bool isImportant;
 }

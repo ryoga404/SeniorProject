@@ -231,6 +231,13 @@ class NotificationCenter extends ChangeNotifier {
     await repository.deleteRead(userId);
   }
 
+  Future<void> delete(int id) async {
+    final userId = _userId;
+    if (userId == null) return;
+    await repository.delete(id, userId: userId);
+    await _reloadUnread(userId);
+  }
+
   /// チャットの会話 [roomId] の通知をまとめて既読にする（会話を開いたときに呼ぶ）
   Future<void> markChatRoomRead(String roomId) async {
     final userId = _userId;

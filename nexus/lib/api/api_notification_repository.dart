@@ -25,6 +25,7 @@ class ApiNotificationRepository implements NotificationRepository {
               if (n.refId != null) 'refId': n.refId,
               if (n.fromUserId != null) 'fromUserId': n.fromUserId,
               if (n.applicationId != null) 'applicationId': n.applicationId,
+              if (n.isImportant) 'isImportant': true,
             },
         ],
       },
@@ -80,6 +81,11 @@ class ApiNotificationRepository implements NotificationRepository {
   }
 
   @override
+  Future<void> delete(int id, {required String userId}) async {
+    await _client.deleteJson('/notifications/$id');
+  }
+
+  @override
   Future<void> markReadByRef(
     String userId, {
     required NotificationKind kind,
@@ -105,6 +111,7 @@ class ApiNotificationRepository implements NotificationRepository {
       createdAt: parseApiDateTime(map['createdAt'] as String),
       readAt: readAt == null ? null : parseApiDateTime(readAt),
       deliveredAt: deliveredAt == null ? null : parseApiDateTime(deliveredAt),
+      isImportant: map['isImportant'] == true,
     );
   }
 }

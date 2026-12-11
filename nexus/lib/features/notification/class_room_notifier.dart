@@ -87,6 +87,7 @@ class ClassRoomNotifier {
           kind: kind,
           title: title,
           body: '「${post.title}」\n${chatPreview(reply.body)}',
+          isImportant: post.tags.contains(ClassPostTag.important),
         ),
       ]);
       return 1;
@@ -118,6 +119,7 @@ class ClassRoomNotifier {
           body: reply == null
               ? 'あなたの投稿「${post.title}」'
               : 'あなたのコメント「${chatPreview(reply.body)}」',
+          isImportant: post.tags.contains(ClassPostTag.important),
         ),
       ]);
       return 1;
@@ -156,6 +158,7 @@ class ClassRoomNotifier {
             kind: kind,
             title: title,
             body: body,
+            isImportant: post.tags.contains(ClassPostTag.important),
           ),
       ]);
       return recipients.length;

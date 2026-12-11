@@ -26,8 +26,11 @@ abstract class NotificationRepository {
   /// [userId] 宛ての通知をすべて既読にする
   Future<void> markAllRead(String userId);
 
-  /// [userId] 宛ての既読通知をすべて削除する
+  /// [userId] 宛ての既読通知をすべて削除する（「重要」タグ付きの通知は残す）
   Future<void> deleteRead(String userId);
+
+  /// [id] の通知を1件削除する（[userId] 本人宛てのものだけが対象）
+  Future<void> delete(int id, {required String userId});
 
   /// [userId] 宛てで、種類が [kind]・対象が [refId] の通知を既読にする。
   /// チャットの会話を開いたとき、その会話の通知をまとめて既読にするのに使う
@@ -62,6 +65,7 @@ class InMemoryNotificationRepository implements NotificationRepository {
           title: n.title,
           body: n.body,
           createdAt: createdAt,
+          isImportant: n.isImportant,
         ),
       );
     }
@@ -115,7 +119,12 @@ class InMemoryNotificationRepository implements NotificationRepository {
 
   @override
   Future<void> deleteRead(String userId) async {
-    _items.removeWhere((n) => n.userId == userId && n.isRead);
+    _items.removeWhere((n) => n.userId == userId && n.isRead && !n.isImportant);
+  }
+
+  @override
+  Future<void> delete(int id, {required String userId}) async {
+    _items.removeWhere((n) => n.id == id && n.userId == userId);
   }
 
   @override
@@ -157,5 +166,6 @@ class InMemoryNotificationRepository implements NotificationRepository {
         createdAt: n.createdAt,
         readAt: readAt ?? n.readAt,
         deliveredAt: deliveredAt ?? n.deliveredAt,
+        isImportant: n.isImportant,
       );
 }

@@ -16,6 +16,7 @@ import '../call/call_models.dart';
 import '../call/call_screen.dart';
 import '../class_room/file_preview.dart';
 import '../class_room/local_file_service.dart';
+import '../settings/chat_settings.dart';
 import '../shell/app_shell.dart';
 import '../shell/mono_list_widgets.dart';
 import 'chat.dart';
@@ -108,9 +109,14 @@ class ChatScreen extends StatefulWidget {
     this.pollInterval,
     this.imagePicker = const FilePickerImagePicker(),
     this.fileService = const FilePickerLocalFileService(),
+    this.chatSettings,
   });
 
   final ChatCenter chat;
+
+  /// チャットの個人設定（メッセージを送るキー）。省略すると既定（Shift+Enter で送信）。
+  /// 画面の狭いスマホ表示では、この設定にかかわらず送信ボタンで送る
+  final ChatSettings? chatSettings;
 
   /// 音声／ビデオ通話の窓口（省略すると通話ボタン・通話中バナーは出ない）
   final CallCenter? callCenter;
@@ -302,6 +308,7 @@ class _ChatScreenState extends State<ChatScreen> {
                 pollInterval: widget.pollInterval,
                 imagePicker: widget.imagePicker,
                 fileService: widget.fileService,
+                chatSettings: widget.chatSettings,
                 loadUsers: widget.loadUsers,
                 onBack:
                     wide ? null : () => setState(() => _selectedRoomId = null),
@@ -758,9 +765,13 @@ class _ChatConversation extends StatefulWidget {
     this.pollInterval,
     this.onBack,
     this.onLeft,
+    this.chatSettings,
   });
 
   final LocalFileService fileService;
+
+  /// メッセージを送るキーの個人設定（省略すると Shift+Enter で送信）
+  final ChatSettings? chatSettings;
 
   final ChatCenter chat;
   final CallCenter? callCenter;
@@ -841,6 +852,7 @@ class _ChatConversationState extends State<_ChatConversation> {
   @override
   void initState() {
     super.initState();
+    widget.chatSettings?.addListener(_onChatSettingsChanged);
     widget.chat.setActiveRoom(widget.roomId);
     unawaited(widget.callCenter?.refreshRoomCall(widget.roomId));
     widget.chat.repository.changes.addListener(_loadNew);
@@ -867,10 +879,16 @@ class _ChatConversationState extends State<_ChatConversation> {
     widget.chat.repository.changes.removeListener(_loadNew);
     widget.chat.repository.changes.removeListener(_loadRoom);
     widget.chat.repository.changes.removeListener(_loadReads);
+    widget.chatSettings?.removeListener(_onChatSettingsChanged);
     widget.chat.clearActiveRoom(widget.roomId);
     _controller.dispose();
     _focusNode.dispose();
     super.dispose();
+  }
+
+  /// 送信キーの設定が変わったとき、入力欄のヒントを更新する
+  void _onChatSettingsChanged() {
+    if (mounted) setState(() {});
   }
 
   /// 参加者ごとの既読位置を読む。読めなくても、既読マークが出ないだけでチャットは使える
@@ -1080,6 +1098,48 @@ class _ChatConversationState extends State<_ChatConversation> {
     } finally {
       if (mounted) setState(() => _sending = false);
     }
+  }
+
+  /// 入力欄で使う送信キー。画面の狭いスマホ表示では設定にかかわらず、以前どおり Shift+Enter
+  /// （外付けキーボード用）のままにする。スマホでは送信ボタンで送るのが基本
+  ChatSendKey _effectiveSendKey() {
+    if (MediaQuery.sizeOf(context).width < _kChatPhoneWidth) {
+      return ChatSendKey.shiftEnter;
+    }
+    return widget.chatSettings?.sendKey ?? ChatSendKey.shiftEnter;
+  }
+
+  /// 入力欄で Enter を押したときの扱い。設定した送信キーの組み合わせなら送信し、
+  /// それ以外は何もせず（[KeyEventResult.ignored]）、あとは入力欄に任せて改行させる。
+  ///
+  /// 日本語入力の変換中（変換の確定の Enter）は、送信せず入力方式に任せる。
+  /// Enter で送信する設定でも、確定のつもりの Enter で送信されてしまわないようにするため
+  KeyEventResult _onInputKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    if (key != LogicalKeyboardKey.enter &&
+        key != LogicalKeyboardKey.numpadEnter) {
+      return KeyEventResult.ignored;
+    }
+    final composing = _controller.value.composing;
+    if (composing.isValid && !composing.isCollapsed) {
+      return KeyEventResult.ignored;
+    }
+    final keyboard = HardwareKeyboard.instance;
+    // Ctrl / Alt / Cmd を併せて押した Enter は、ここでは扱わない
+    if (keyboard.isControlPressed ||
+        keyboard.isAltPressed ||
+        keyboard.isMetaPressed) {
+      return KeyEventResult.ignored;
+    }
+    final shift = keyboard.isShiftPressed;
+    final sendsOnThisPress = switch (_effectiveSendKey()) {
+      ChatSendKey.enter => !shift,
+      ChatSendKey.shiftEnter => shift,
+    };
+    if (!sendsOnThisPress) return KeyEventResult.ignored;
+    unawaited(_send());
+    return KeyEventResult.handled;
   }
 
   void _startEdit(ChatMessage message) {
@@ -1735,8 +1795,9 @@ class _ChatConversationState extends State<_ChatConversation> {
     final editing = _editing != null;
     final hasImage = _pendingImage != null;
     final hasFile = _pendingFile != null;
-    // スマホの幅では、キーボードのショートカット（Shift+Enter）の案内は要らないので出さない
+    // スマホの幅では、キーボードのショートカット（Shift+Enter など）の案内は要らないので出さない
     final isPhone = MediaQuery.sizeOf(context).width < _kChatPhoneWidth;
+    final sendKey = _effectiveSendKey();
     return SafeArea(
       top: false,
       child: Padding(
@@ -1754,12 +1815,12 @@ class _ChatConversationState extends State<_ChatConversation> {
               children: [
                 if (isPhone) _buildToolbar(inline: true),
                 Expanded(
-                  // 改行は Enter、送信は送信ボタンか Shift+Enter（日本語入力の確定の Enter で送信されないように）
-                  child: CallbackShortcuts(
-                    bindings: {
-                      const SingleActivator(LogicalKeyboardKey.enter, shift: true):
-                          _send,
-                    },
+                  // 送信は送信ボタンか、設定した送信キー（Enter または Shift+Enter。もう一方は改行）。
+                  // 日本語入力の変換中の Enter では送信しない（[_onInputKeyEvent]）
+                  child: Focus(
+                    canRequestFocus: false,
+                    skipTraversal: true,
+                    onKeyEvent: _onInputKeyEvent,
                     child: TextField(
                       key: kChatInputKey,
                       controller: _controller,
@@ -1779,12 +1840,12 @@ class _ChatConversationState extends State<_ChatConversation> {
                         hintText: editing
                             ? (isPhone
                                 ? 'メッセージを編集'
-                                : 'メッセージを編集（Shift+Enter で保存）')
+                                : 'メッセージを編集（${sendKey.editHint}）')
                             : hasImage || hasFile
                                 ? '${hasFile ? 'ファイル' : '画像'}に添えるメッセージ（省略できます）'
                                 : (isPhone
                                     ? 'メッセージを入力'
-                                    : 'メッセージを入力（Shift+Enter で送信）'),
+                                    : 'メッセージを入力（${sendKey.inputHint}）'),
                         border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(20),
                         ),

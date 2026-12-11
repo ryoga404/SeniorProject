@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
 
 import 'features/auth/auth_session.dart';
@@ -37,6 +38,7 @@ import 'features/school_class/school_class.dart';
 import 'features/settings/academic_config.dart';
 import 'features/settings/app_feature.dart';
 import 'features/settings/attendance_settings.dart';
+import 'features/settings/chat_settings.dart';
 import 'features/settings/feature_settings.dart';
 import 'features/settings/grade_settings.dart';
 import 'features/settings/settings_screen.dart';
@@ -97,6 +99,7 @@ class HomeScreen extends StatefulWidget {
     this.canEditTimetable = true,
     this.timetableViewer = const TimetableViewer.everyone(),
     this.featureSettings,
+    this.chatSettings,
     this.themeColorSettings,
     this.attendanceSettings,
     this.timetablePeriodSettings,
@@ -135,6 +138,9 @@ class HomeScreen extends StatefulWidget {
 
   /// 端末内だけで保存するテーマカラー設定
   final ThemeColorSettings? themeColorSettings;
+
+  /// 端末内だけで保存するチャット送信キー設定
+  final ChatSettings? chatSettings;
 
   /// 出席設定（遅刻・早退→欠課、欠課→欠席の換算ルール）。管理者の設定画面の「出席設定」タブで変え、
   /// 出席管理・出席・成績の集計と評価不可の判定に使う。省略するとメモリ上の既定値で始める
@@ -710,11 +716,17 @@ class _HomeScreenState extends State<HomeScreen> {
     return max;
   }
 
+  static bool get _isDesktopOrWeb =>
+      kIsWeb ||
+      (defaultTargetPlatform != TargetPlatform.android &&
+          defaultTargetPlatform != TargetPlatform.iOS);
+
   /// サイドバーの「設定」アコーディオンに並べる項目。このロールで使えるものだけ。
-  /// テーマカラーは全ユーザー共通で、各端末内だけに保存する。
+  /// テーマカラー・チャット設定は全ユーザー共通で、各端末内だけに保存する。
   List<SettingsSection> _settingsSections(AppUser? user) {
     final isAdmin = user == null || user.role.isAdmin;
     return [
+      if (widget.chatSettings != null && _isDesktopOrWeb) SettingsSection.chat,
       if (widget.themeColorSettings != null) SettingsSection.themeColor,
       if (!(user?.role.isStudent ?? false)) SettingsSection.features,
       if (isAdmin) ...[
@@ -738,6 +750,7 @@ class _HomeScreenState extends State<HomeScreen> {
       SettingsScreen(
         section: section,
         settings: _settings,
+        chatSettings: _isDesktopOrWeb ? widget.chatSettings : null,
         themeColorSettings: widget.themeColorSettings,
         attendanceSettings: isAdmin ? _attendanceSettings : null,
         gradeSettings: isAdmin ? _gradeSettings : null,
@@ -805,6 +818,7 @@ class _HomeScreenState extends State<HomeScreen> {
         chat: chat,
         callCenter: widget.callCenter,
         user: user,
+        chatSettings: widget.chatSettings,
         loadUsers: session.repository.allUsers,
         loadProfile: session.repository.profile,
         icons: session.icons,
@@ -1465,6 +1479,7 @@ IconData _settingsIcon(SettingsSection section) => switch (section) {
   SettingsSection.academic => CupertinoIcons.calendar,
   SettingsSection.timetable => CupertinoIcons.time,
   SettingsSection.approval => CupertinoIcons.arrow_branch,
+  SettingsSection.chat => CupertinoIcons.chat_bubble_text,
   SettingsSection.themeColor => Icons.palette_outlined,
 };
 

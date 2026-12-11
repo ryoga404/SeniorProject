@@ -45,6 +45,7 @@ import 'features/notification/timetable_change_notifier.dart';
 import 'features/school_class/class_repository.dart';
 import 'features/settings/academic_config.dart';
 import 'features/settings/attendance_settings.dart';
+import 'features/settings/chat_settings.dart';
 import 'features/settings/feature_settings.dart';
 import 'features/settings/grade_settings.dart';
 import 'features/settings/theme_color_settings.dart';
@@ -151,6 +152,7 @@ Future<void> main() async {
 
   // 機能の有効／無効は端末に保存されているものを復元する
   final featureSettingsFuture = FeatureSettings.load();
+  final chatSettingsFuture = ChatSettings.load();
   final themeColorSettingsFuture = ThemeColorSettings.load();
   // 成績設定（評価段階・評価名・基準点）も端末に保存されているものを復元する
   final gradeSettingsFuture = GradeSettings.load();
@@ -222,6 +224,7 @@ Future<void> main() async {
   final initFuture = session.initialize();
 
   final featureSettings = await featureSettingsFuture;
+  final chatSettings = await chatSettingsFuture;
   final themeColorSettings = await themeColorSettingsFuture;
   final attendanceSettings = await attendanceSettingsFuture;
   AttendanceSettings.shared = attendanceSettings;
@@ -292,6 +295,7 @@ Future<void> main() async {
       scaffoldMessengerKey: _messengerKey,
       session: session,
       featureSettings: featureSettings,
+      chatSettings: chatSettings,
       themeColorSettings: themeColorSettings,
       attendanceSettings: attendanceSettings,
       timetablePeriodSettings: timetablePeriodSettings,
@@ -391,6 +395,7 @@ class NexusApp extends StatelessWidget {
     bool canEditTimetable = true,
     TimetableViewer timetableViewer = const TimetableViewer.everyone(),
     FeatureSettings? featureSettings,
+    ChatSettings? chatSettings,
     ThemeColorSettings? themeColorSettings,
     AttendanceSettings? attendanceSettings,
     TimetablePeriodSettings? timetablePeriodSettings,
@@ -413,6 +418,7 @@ class NexusApp extends StatelessWidget {
         timetablePeriodSettings ?? TimetablePeriodSettings.shared;
     final resolvedThemeColorSettings =
         themeColorSettings ?? ThemeColorSettings();
+    final resolvedChatSettings = chatSettings ?? ChatSettings();
     final resolvedAttendanceSettings =
         attendanceSettings ?? AttendanceSettings.shared;
     final resolvedTimetable =
@@ -458,6 +464,7 @@ class NexusApp extends StatelessWidget {
       canEditTimetable: canEditTimetable,
       timetableViewer: timetableViewer,
       featureSettings: featureSettings,
+      chatSettings: resolvedChatSettings,
       themeColorSettings: resolvedThemeColorSettings,
       attendanceSettings: attendanceSettings,
       timetablePeriodSettings: timetablePeriodSettings,
@@ -496,6 +503,7 @@ class NexusApp extends StatelessWidget {
     required this.canEditTimetable,
     required this.timetableViewer,
     required this.featureSettings,
+    required this.chatSettings,
     required this.themeColorSettings,
     required this.attendanceSettings,
     required this.timetablePeriodSettings,
@@ -538,6 +546,9 @@ class NexusApp extends StatelessWidget {
 
   /// 端末内だけで保存するテーマカラー
   final ThemeColorSettings themeColorSettings;
+
+  /// 端末内だけで保存するチャット送信キー設定
+  final ChatSettings chatSettings;
 
   /// 出席設定（換算ルール）。省略するとメモリ上の既定値で動く。管理者の設定画面で変えられる。
   final AttendanceSettings? attendanceSettings;
@@ -584,6 +595,7 @@ class NexusApp extends StatelessWidget {
         canEditTimetable: canEditTimetable,
         timetableViewer: timetableViewer,
         featureSettings: featureSettings,
+        chatSettings: chatSettings,
         themeColorSettings: themeColorSettings,
         attendanceSettings: attendanceSettings,
         timetablePeriodSettings: timetablePeriodSettings,

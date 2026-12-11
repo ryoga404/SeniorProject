@@ -120,7 +120,9 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('既読通知を削除'),
-        content: const Text('既読の通知をすべて削除しますか？この操作は取り消せません。'),
+        content: const Text(
+          '既読の通知を削除しますか？（「重要」タグの付いた通知は残ります）この操作は取り消せません。',
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
@@ -136,6 +138,48 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     if (ok != true) return;
     await widget.center.deleteRead();
     if (mounted) await _load();
+  }
+
+  Future<void> _deleteSingle(AppNotification n) async {
+    await widget.center.delete(n.id);
+    if (mounted) await _load();
+  }
+
+  PopupMenuItem<String> _deleteMenuItem(BuildContext context) {
+    final errorColor = Theme.of(context).colorScheme.error;
+    return PopupMenuItem<String>(
+      value: 'delete',
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.delete_outline, size: 18, color: errorColor),
+          const SizedBox(width: 8),
+          Text('この通知を削除', style: TextStyle(color: errorColor)),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _showContextMenu(
+    BuildContext context,
+    Offset globalPosition,
+    AppNotification n,
+  ) async {
+    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox?;
+    final size = overlay?.size ?? MediaQuery.sizeOf(context);
+    final selected = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromLTRB(
+        globalPosition.dx,
+        globalPosition.dy,
+        size.width - globalPosition.dx,
+        size.height - globalPosition.dy,
+      ),
+      items: [_deleteMenuItem(context)],
+    );
+    if (selected == 'delete' && mounted) {
+      await _deleteSingle(n);
+    }
   }
 
   @override
@@ -436,6 +480,103 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     bool? unread,
   }) {
     final showUnread = unread ?? !n.isRead;
+    // グループ状態（count > 1）のときは解除（展開）するまで個別削除できないようにする
+    final canDeleteIndividually = count == 1;
+    final tile = InkWell(
+      key: ValueKey('notification_${n.id}'),
+      onTap: onTap,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          12,
+          14,
+          (onCollapse != null || canDeleteIndividually) ? 4 : 12,
+          14,
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color: kAppSoft,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Icon(_iconFor(n.kind), color: kAppInk, size: 20),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      if (n.isImportant && count == 1) ...[
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: kAppInk,
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: const Text(
+                            '重要',
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.bold,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                      ],
+                      Expanded(
+                        child: Text(
+                          n.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontWeight:
+                                showUnread ? FontWeight.bold : FontWeight.w500,
+                            color: kAppInk,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    n.body,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 13, color: kAppGrey),
+                  ),
+                  const SizedBox(height: 5),
+                  Text(
+                    count > 1
+                        ? '${_formatTime(n.createdAt)} ・ $count件'
+                        : _formatTime(n.createdAt),
+                    style: const TextStyle(fontSize: 12, color: kAppGrey),
+                  ),
+                ],
+              ),
+            ),
+            if (showUnread) ...[
+              const SizedBox(width: 8),
+              Container(
+                width: 8,
+                height: 8,
+                decoration: const BoxDecoration(
+                  color: kAppInk,
+                  shape: BoxShape.circle,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
     return Material(
       color: Colors.white,
       shape: RoundedRectangleBorder(
@@ -446,84 +587,34 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       child: Row(
         children: [
           Expanded(
-            child: InkWell(
-              key: ValueKey('notification_${n.id}'),
-              onTap: onTap,
-              child: Padding(
-                padding: EdgeInsets.fromLTRB(
-                  12,
-                  14,
-                  onCollapse != null ? 4 : 12,
-                  14,
-                ),
-                child: Row(
-                  children: [
-                    Container(
-                      width: 40,
-                      height: 40,
-                      decoration: BoxDecoration(
-                        color: kAppSoft,
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Icon(_iconFor(n.kind), color: kAppInk, size: 20),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            n.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontWeight:
-                                  showUnread ? FontWeight.bold : FontWeight.w500,
-                              color: kAppInk,
-                            ),
-                          ),
-                          const SizedBox(height: 3),
-                          Text(
-                            n.body,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 13, color: kAppGrey),
-                          ),
-                          const SizedBox(height: 5),
-                          Text(
-                            count > 1
-                                ? '${_formatTime(n.createdAt)} ・ $count件'
-                                : _formatTime(n.createdAt),
-                            style: const TextStyle(fontSize: 12, color: kAppGrey),
-                          ),
-                        ],
-                      ),
-                    ),
-                    if (showUnread) ...[
-                      const SizedBox(width: 8),
-                      Container(
-                        width: 8,
-                        height: 8,
-                        decoration: const BoxDecoration(
-                          color: kAppInk,
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ),
+            child: canDeleteIndividually
+                ? GestureDetector(
+                    behavior: HitTestBehavior.translucent,
+                    onSecondaryTapDown: (details) =>
+                        _showContextMenu(context, details.globalPosition, n),
+                    child: tile,
+                  )
+                : tile,
           ),
           if (onCollapse != null)
+            IconButton(
+              key: ValueKey('notification_collapse_${n.id}'),
+              tooltip: 'まとめる',
+              constraints: const BoxConstraints(minWidth: 40, minHeight: 44),
+              onPressed: onCollapse,
+              icon: const Icon(Icons.unfold_less, size: 20, color: kAppGrey),
+            ),
+          if (canDeleteIndividually)
             Padding(
               padding: const EdgeInsets.only(right: 4),
-              child: IconButton(
-                key: ValueKey('notification_collapse_${n.id}'),
-                tooltip: 'まとめる',
-                constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
-                onPressed: onCollapse,
-                icon: const Icon(Icons.unfold_less, size: 20, color: kAppGrey),
+              child: PopupMenuButton<String>(
+                key: ValueKey('notification_menu_${n.id}'),
+                tooltip: 'メニュー',
+                icon: const Icon(Icons.more_horiz, size: 20, color: kAppGrey),
+                onSelected: (value) {
+                  if (value == 'delete') _deleteSingle(n);
+                },
+                itemBuilder: (context) => [_deleteMenuItem(context)],
               ),
             ),
         ],
