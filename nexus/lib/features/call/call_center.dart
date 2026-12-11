@@ -61,6 +61,7 @@ abstract class CallMediaSession extends ChangeNotifier {
     required CallKind initialKind,
     required String localIdentity,
     required String localDisplayName,
+    bool isGroup = false,
   });
 
   Future<void> toggleMicrophone();
@@ -347,6 +348,7 @@ class CallCenter extends ChangeNotifier {
         initialKind: initialKind,
         localIdentity: uid,
         localDisplayName: _displayName.isNotEmpty ? _displayName : uid,
+        isGroup: result.call.isGroup,
       );
     } catch (e) {
       // CallScreen 上でエラー表示と再接続ボタンを出すため、ここでは例外を握りつぶす
@@ -454,7 +456,17 @@ class CallCenter extends ChangeNotifier {
     _heartbeatTimer?.cancel();
     _heartbeatTimer = Timer.periodic(heartbeatInterval, (_) {
       if (_disposed || _currentCall?.roomId != roomId) return;
-      unawaited(repository.heartbeat(roomId).catchError((_) {}));
+      unawaited(
+        repository.heartbeat(roomId).then((stillActive) {
+          if (_disposed || stillActive) return;
+          if (_currentCall?.roomId == roomId) {
+            _activeCallsByRoom.remove(roomId);
+            _lastNoticeMessage ??= '通話が終了しました';
+            unawaited(_teardownMediaOnly());
+            notifyListeners();
+          }
+        }).catchError((_) {}),
+      );
     });
   }
 

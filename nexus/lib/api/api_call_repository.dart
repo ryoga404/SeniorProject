@@ -78,10 +78,11 @@ class ApiCallRepository implements CallRepository {
   }
 
   @override
-  Future<void> heartbeat(String roomId) async {
+  Future<bool> heartbeat(String roomId) async {
     try {
       final encoded = Uri.encodeComponent(roomId);
-      await _client.postJson('/chat/rooms/$encoded/call/heartbeat');
+      final data = await _client.postJson('/chat/rooms/$encoded/call/heartbeat');
+      return (data['active'] as bool?) ?? false;
     } on ApiException catch (e) {
       _rethrowCall(e);
     }

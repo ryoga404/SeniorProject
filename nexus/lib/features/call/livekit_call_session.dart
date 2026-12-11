@@ -19,7 +19,11 @@ class LiveKitCallSession extends CallMediaSession {
   String? _errorMessage;
   String _localIdentity = '';
   String _localDisplayName = '';
+  bool _isGroup = false;
   bool _cancelRequested = false;
+  Set<String> _lastSpeakingIds = const {};
+
+  static const _kLowLatencyCaptureParams = lk.VideoParametersPresets.h360_169;
 
   @override
   bool get isConnected => _isConnected;
@@ -112,16 +116,39 @@ class LiveKitCallSession extends CallMediaSession {
     );
   }
 
-  lk.Room _createRoom() {
+  lk.Room _createRoom({required bool isGroup}) {
     return lk.Room(
-      roomOptions: const lk.RoomOptions(
+      roomOptions: lk.RoomOptions(
         adaptiveStream: true,
         dynacast: true,
-        defaultCameraCaptureOptions: lk.CameraCaptureOptions(
-          params: lk.VideoParametersPresets.h540_169,
+        defaultAudioCaptureOptions: const lk.AudioCaptureOptions(
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        ),
+        defaultAudioPublishOptions: const lk.AudioPublishOptions(
+          encoding: lk.AudioEncoding(
+            maxBitrate: 24000,
+            bitratePriority: lk.Priority.high,
+          ),
+          dtx: true,
+          red: true,
+        ),
+        defaultCameraCaptureOptions: const lk.CameraCaptureOptions(
+          params: _kLowLatencyCaptureParams,
         ),
         defaultVideoPublishOptions: lk.VideoPublishOptions(
-          simulcast: true,
+          videoCodec: 'vp8',
+          // 1対1通話ではサイマルキャストを無効にして端末CPU・上り帯域の負荷を大幅削減
+          simulcast: isGroup,
+          videoSimulcastLayers: isGroup
+              ? const [
+                  lk.VideoParametersPresets.h180_169,
+                  lk.VideoParametersPresets.h360_169,
+                ]
+              : const [],
+          backupVideoCodec: const lk.BackupVideoCodec(enabled: false),
+          degradationPreference: lk.DegradationPreference.maintainFramerate,
         ),
       ),
     );
@@ -136,7 +163,6 @@ class LiveKitCallSession extends CallMediaSession {
     final room = _room;
     _room = null;
     if (room != null) {
-      room.removeListener(_onRoomChanged);
       try {
         await room.disconnect();
       } catch (_) {}
@@ -144,6 +170,7 @@ class LiveKitCallSession extends CallMediaSession {
         await room.dispose();
       } catch (_) {}
     }
+    _lastSpeakingIds = const {};
   }
 
   Future<void> _connectOnce({
@@ -155,15 +182,19 @@ class LiveKitCallSession extends CallMediaSession {
     await _disposeCurrentRoom();
     if (_disposed || _cancelRequested) return;
 
-    final room = _createRoom();
+    final room = _createRoom(isGroup: _isGroup);
     _room = room;
-    room.addListener(_onRoomChanged);
     _listener = room.createListener()
       ..on<lk.RoomDisconnectedEvent>((_) {
         _isConnected = false;
         _notify();
       })
-      ..on<lk.ActiveSpeakersChangedEvent>((_) => _notify())
+      ..on<lk.ActiveSpeakersChangedEvent>((event) {
+        final next = {for (final p in event.speakers) p.identity};
+        if (setEquals(next, _lastSpeakingIds)) return;
+        _lastSpeakingIds = next;
+        _notify();
+      })
       ..on<lk.ParticipantConnectedEvent>((_) => _notify())
       ..on<lk.ParticipantDisconnectedEvent>((_) => _notify())
       ..on<lk.TrackSubscribedEvent>((_) => _notify())
@@ -197,9 +228,11 @@ class LiveKitCallSession extends CallMediaSession {
     required CallKind initialKind,
     required String localIdentity,
     required String localDisplayName,
+    bool isGroup = false,
   }) async {
     _localIdentity = localIdentity;
     _localDisplayName = localDisplayName;
+    _isGroup = isGroup;
     _cancelRequested = false;
     _isConnecting = true;
     _isConnected = false;
@@ -209,16 +242,16 @@ class LiveKitCallSession extends CallMediaSession {
 
     try {
       try {
-        // 1回目: 通常接続（UDP 含む全候補・12秒）
+        // 1回目: 通常接続（低遅延の直接 UDP を優先、8秒待機）
         await _connectOnce(
           url: url,
           token: token,
           icePolicy: lk.RTCIceTransportPolicy.all,
-          timeout: const Duration(seconds: 12),
+          timeout: const Duration(seconds: 8),
         );
       } on lk.MediaConnectException catch (e) {
         if (_disposed || _cancelRequested) return;
-        // 4G キャリア NAT やファイアウォールで UDP が遮断された場合は TURN リレー（TCP 443）へ自動フォールバック
+        // 4G キャリア NAT やファイアウォールで UDP が遮断された場合のみ TURN リレーへフォールバック
         debugPrint('[LiveKit] 通常ICEタイムアウト、TURNリレーで再試行: $e');
         _statusMessage = '中継サーバー経由で接続しています…';
         _notify();
@@ -266,7 +299,7 @@ class LiveKitCallSession extends CallMediaSession {
             true,
             cameraCaptureOptions: lk.CameraCaptureOptions(
               cameraPosition: _cameraPosition,
-              params: lk.VideoParametersPresets.h540_169,
+              params: _kLowLatencyCaptureParams,
             ),
           );
         } catch (e) {
@@ -286,8 +319,6 @@ class LiveKitCallSession extends CallMediaSession {
       throw CallException('通話サーバーへの接続に失敗しました: $e');
     }
   }
-
-  void _onRoomChanged() => _notify();
 
   @override
   Future<void> toggleMicrophone() async {
@@ -313,7 +344,7 @@ class LiveKitCallSession extends CallMediaSession {
         cameraCaptureOptions: enable
             ? lk.CameraCaptureOptions(
                 cameraPosition: _cameraPosition,
-                params: lk.VideoParametersPresets.h540_169,
+                params: _kLowLatencyCaptureParams,
               )
             : null,
       );
@@ -336,7 +367,7 @@ class LiveKitCallSession extends CallMediaSession {
         true,
         cameraCaptureOptions: lk.CameraCaptureOptions(
           cameraPosition: _cameraPosition,
-          params: lk.VideoParametersPresets.h540_169,
+          params: _kLowLatencyCaptureParams,
         ),
       );
     } catch (_) {}
