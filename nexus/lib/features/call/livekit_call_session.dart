@@ -5,14 +5,23 @@ import 'package:livekit_client/livekit_client.dart' as lk;
 
 import 'call_center.dart';
 import 'call_models.dart';
+import 'webrtc_jitter_hint.dart';
 
 /// LiveKit Cloud へ接続して音声・ビデオ・画面共有を行う本番用 [CallMediaSession]。
+///
+/// スマホ同士の音声遅延を抑えるため、以下を標準適用する：
+/// - LiveKit v1 Single PeerConnection（ICE/TURN 確立を 2 本 → 1 本へ半減）
+/// - 音声 24kbps Speech + Priority.high（1対1は dtx: false、TURN 時は red: false）
+/// - Web 音声受信トラックへ `jitterBufferTarget = 50ms` ヒント適用
+/// - 省データモード（180p/低画質受信）とリアルタイム通信診断統計の収集
 class LiveKitCallSession extends CallMediaSession {
   lk.Room? _room;
   lk.EventsListener<lk.RoomEvent>? _listener;
+  Timer? _statsTimer;
   bool _isConnected = false;
   bool _isConnecting = false;
   bool _isSpeakerOn = true;
+  bool _isLowBandwidthMode = false;
   bool _disposed = false;
   lk.CameraPosition _cameraPosition = lk.CameraPosition.front;
   String? _statusMessage;
@@ -23,7 +32,24 @@ class LiveKitCallSession extends CallMediaSession {
   bool _cancelRequested = false;
   Set<String> _lastSpeakingIds = const {};
 
-  static const _kLowLatencyCaptureParams = lk.VideoParametersPresets.h360_169;
+  CallConnectionMetrics _metrics = const CallConnectionMetrics();
+  CallTransportRoute _route = CallTransportRoute.unknown;
+  CallConnectionQuality _quality = CallConnectionQuality.unknown;
+
+  // 前回統計値（デルタ計算用）
+  num? _prevAudioJbDelay;
+  num? _prevAudioJbEmitted;
+  num? _prevAudioBytes;
+  num? _prevAudioTs;
+  num? _prevVideoBytes;
+  num? _prevVideoTs;
+
+  static const _kNormalCaptureParams = lk.VideoParametersPresets.h360_169;
+  static const _kLowBandwidthCaptureParams = lk.VideoParametersPresets.h180_169;
+
+  lk.VideoParameters get _activeCaptureParams => _isLowBandwidthMode
+      ? _kLowBandwidthCaptureParams
+      : _kNormalCaptureParams;
 
   @override
   bool get isConnected => _isConnected;
@@ -45,6 +71,12 @@ class LiveKitCallSession extends CallMediaSession {
 
   @override
   bool get isSpeakerOn => _isSpeakerOn;
+
+  @override
+  bool get isLowBandwidthMode => _isLowBandwidthMode;
+
+  @override
+  CallConnectionMetrics get metrics => _metrics;
 
   @override
   bool get canSwitchCamera =>
@@ -116,30 +148,32 @@ class LiveKitCallSession extends CallMediaSession {
     );
   }
 
-  lk.Room _createRoom({required bool isGroup}) {
+  lk.Room _createRoom({required bool isGroup, required bool forceRelay}) {
     return lk.Room(
       roomOptions: lk.RoomOptions(
-        adaptiveStream: true,
+        // 1対1時は adaptiveStream を切り、Flutter Web での不要な解像度再交渉・一時停止を防ぐ
+        adaptiveStream: isGroup,
         dynacast: true,
         defaultAudioCaptureOptions: const lk.AudioCaptureOptions(
           echoCancellation: true,
           noiseSuppression: true,
           autoGainControl: true,
         ),
-        defaultAudioPublishOptions: const lk.AudioPublishOptions(
-          encoding: lk.AudioEncoding(
+        defaultAudioPublishOptions: lk.AudioPublishOptions(
+          encoding: const lk.AudioEncoding(
             maxBitrate: 24000,
             bitratePriority: lk.Priority.high,
           ),
-          dtx: true,
-          red: true,
+          // 1対1通話では DTX を無効化して 4G NAT ピンホールと音声バッファを安定維持
+          dtx: isGroup,
+          // TURN (TCP) 経由時は RED の冗長フレームによる余分なバッファ遅延を避ける
+          red: !forceRelay,
         ),
-        defaultCameraCaptureOptions: const lk.CameraCaptureOptions(
-          params: _kLowLatencyCaptureParams,
+        defaultCameraCaptureOptions: lk.CameraCaptureOptions(
+          params: _activeCaptureParams,
         ),
         defaultVideoPublishOptions: lk.VideoPublishOptions(
           videoCodec: 'vp8',
-          // 1対1通話ではサイマルキャストを無効にして端末CPU・上り帯域の負荷を大幅削減
           simulcast: isGroup,
           videoSimulcastLayers: isGroup
               ? const [
@@ -155,6 +189,8 @@ class LiveKitCallSession extends CallMediaSession {
   }
 
   Future<void> _disposeCurrentRoom() async {
+    _statsTimer?.cancel();
+    _statsTimer = null;
     final listener = _listener;
     _listener = null;
     if (listener != null) {
@@ -171,7 +207,21 @@ class LiveKitCallSession extends CallMediaSession {
       } catch (_) {}
     }
     _lastSpeakingIds = const {};
+    _prevAudioJbDelay = null;
+    _prevAudioJbEmitted = null;
+    _prevAudioBytes = null;
+    _prevAudioTs = null;
+    _prevVideoBytes = null;
+    _prevVideoTs = null;
   }
+
+  CallConnectionQuality _mapQuality(lk.ConnectionQuality q) => switch (q) {
+    lk.ConnectionQuality.excellent => CallConnectionQuality.excellent,
+    lk.ConnectionQuality.good => CallConnectionQuality.good,
+    lk.ConnectionQuality.poor || lk.ConnectionQuality.lost =>
+      CallConnectionQuality.poor,
+    lk.ConnectionQuality.unknown => CallConnectionQuality.unknown,
+  };
 
   Future<void> _connectOnce({
     required String url,
@@ -182,11 +232,13 @@ class LiveKitCallSession extends CallMediaSession {
     await _disposeCurrentRoom();
     if (_disposed || _cancelRequested) return;
 
-    final room = _createRoom(isGroup: _isGroup);
+    final forceRelay = icePolicy == lk.RTCIceTransportPolicy.relay;
+    final room = _createRoom(isGroup: _isGroup, forceRelay: forceRelay);
     _room = room;
     _listener = room.createListener()
       ..on<lk.RoomDisconnectedEvent>((_) {
         _isConnected = false;
+        _statsTimer?.cancel();
         _notify();
       })
       ..on<lk.ActiveSpeakersChangedEvent>((event) {
@@ -195,9 +247,37 @@ class LiveKitCallSession extends CallMediaSession {
         _lastSpeakingIds = next;
         _notify();
       })
+      ..on<lk.ParticipantConnectionQualityUpdatedEvent>((event) {
+        if (event.participant == room.localParticipant) {
+          final nextQ = _mapQuality(event.connectionQuality);
+          if (nextQ != _quality) {
+            _quality = nextQ;
+            _metrics = CallConnectionMetrics(
+              quality: _quality,
+              route: _route,
+              singlePeerConnection: _metrics.singlePeerConnection,
+              audioJitterBufferMs: _metrics.audioJitterBufferMs,
+              audioJitterMs: _metrics.audioJitterMs,
+              audioPacketsLost: _metrics.audioPacketsLost,
+              audioKbps: _metrics.audioKbps,
+              videoFps: _metrics.videoFps,
+              videoResolution: _metrics.videoResolution,
+              videoKbps: _metrics.videoKbps,
+            );
+            _notify();
+          }
+        }
+      })
       ..on<lk.ParticipantConnectedEvent>((_) => _notify())
       ..on<lk.ParticipantDisconnectedEvent>((_) => _notify())
-      ..on<lk.TrackSubscribedEvent>((_) => _notify())
+      ..on<lk.TrackSubscribedEvent>((event) {
+        if (event.track is lk.RemoteAudioTrack) {
+          applyAudioJitterBufferHint(event.track.receiver, targetMs: 50);
+        } else if (event.track is lk.RemoteVideoTrack && _isLowBandwidthMode) {
+          unawaited(event.publication.setVideoQuality(lk.VideoQuality.LOW));
+        }
+        _notify();
+      })
       ..on<lk.TrackUnsubscribedEvent>((_) => _notify())
       ..on<lk.TrackMutedEvent>((_) => _notify())
       ..on<lk.TrackUnmutedEvent>((_) => _notify())
@@ -208,6 +288,7 @@ class LiveKitCallSession extends CallMediaSession {
       url,
       token,
       connectOptions: lk.ConnectOptions(
+        singlePeerConnection: true,
         rtcConfiguration: lk.RTCConfiguration(iceTransportPolicy: icePolicy),
         timeouts: lk.Timeouts(
           connection: timeout,
@@ -219,6 +300,140 @@ class LiveKitCallSession extends CallMediaSession {
         ),
       ),
     );
+  }
+
+  void _startStatsPolling() {
+    _statsTimer?.cancel();
+    _statsTimer = Timer.periodic(const Duration(seconds: 3), (_) {
+      unawaited(_collectStats());
+    });
+  }
+
+  Future<void> _collectStats() async {
+    final room = _room;
+    if (room == null || !_isConnected || _disposed) return;
+
+    int? audioJbMs = _metrics.audioJitterBufferMs;
+    int? audioJitterMs = _metrics.audioJitterMs;
+    int? audioLost = _metrics.audioPacketsLost;
+    int? audioKbps = _metrics.audioKbps;
+    int? videoFps = _metrics.videoFps;
+    String? videoRes = _metrics.videoResolution;
+    int? videoKbps = _metrics.videoKbps;
+
+    try {
+      for (final remote in room.remoteParticipants.values) {
+        // 音声受信統計（ジッターバッファ遅延・ジッター・ロス・kbps）
+        for (final pub in remote.audioTrackPublications) {
+          final track = pub.track;
+          if (track is! lk.RemoteAudioTrack) continue;
+          final receiver = track.receiver;
+          if (receiver == null) continue;
+          final reports = await receiver.getStats();
+          for (final r in reports) {
+            if (r.type != 'inbound-rtp') continue;
+            final vals = r.values;
+            final jbDelay = vals['jitterBufferDelay'];
+            final jbEmitted = vals['jitterBufferEmittedCount'];
+            if (jbDelay is num && jbEmitted is num && jbEmitted > 0) {
+              if (_prevAudioJbDelay != null &&
+                  _prevAudioJbEmitted != null &&
+                  jbEmitted > _prevAudioJbEmitted!) {
+                final deltaD = jbDelay - _prevAudioJbDelay!;
+                final deltaE = jbEmitted - _prevAudioJbEmitted!;
+                if (deltaD >= 0 && deltaE > 0) {
+                  audioJbMs = ((deltaD / deltaE) * 1000).round();
+                }
+              } else {
+                audioJbMs = ((jbDelay / jbEmitted) * 1000).round();
+              }
+              _prevAudioJbDelay = jbDelay;
+              _prevAudioJbEmitted = jbEmitted;
+            }
+            final jitter = vals['jitter'];
+            if (jitter is num) {
+              audioJitterMs = (jitter * 1000).round();
+            }
+            final lost = vals['packetsLost'];
+            if (lost is num) {
+              audioLost = lost.toInt();
+            }
+            final bytes = vals['bytesReceived'];
+            if (bytes is num) {
+              if (_prevAudioBytes != null &&
+                  _prevAudioTs != null &&
+                  r.timestamp > _prevAudioTs!) {
+                final dtSec = (r.timestamp - _prevAudioTs!) / 1000.0;
+                if (dtSec > 0) {
+                  audioKbps = (((bytes - _prevAudioBytes!) * 8) / dtSec / 1000)
+                      .round()
+                      .clamp(0, 9999);
+                }
+              }
+              _prevAudioBytes = bytes;
+              _prevAudioTs = r.timestamp;
+            }
+          }
+          break;
+        }
+
+        // 映像受信統計（FPS・解像度・kbps）
+        for (final pub in remote.videoTrackPublications) {
+          final track = pub.track;
+          if (track is! lk.RemoteVideoTrack || pub.muted) continue;
+          final stats = await track.getReceiverStats();
+          if (stats != null) {
+            if (stats.framesPerSecond != null) {
+              videoFps = stats.framesPerSecond!.round();
+            }
+            if (stats.frameWidth != null && stats.frameHeight != null) {
+              videoRes = '${stats.frameWidth!.toInt()}x${stats.frameHeight!.toInt()}';
+            }
+            if (stats.bytesReceived != null) {
+              if (_prevVideoBytes != null &&
+                  _prevVideoTs != null &&
+                  stats.timestamp > _prevVideoTs!) {
+                final dtSec = (stats.timestamp - _prevVideoTs!) / 1000.0;
+                if (dtSec > 0) {
+                  videoKbps =
+                      (((stats.bytesReceived! - _prevVideoBytes!) * 8) /
+                              dtSec /
+                              1000)
+                          .round()
+                          .clamp(0, 99999);
+                }
+              }
+              _prevVideoBytes = stats.bytesReceived;
+              _prevVideoTs = stats.timestamp;
+            }
+          }
+          break;
+        }
+      }
+
+      final localQuality = room.localParticipant != null
+          ? _mapQuality(room.localParticipant!.connectionQuality)
+          : _quality;
+      if (localQuality != CallConnectionQuality.unknown) {
+        _quality = localQuality;
+      }
+
+      _metrics = CallConnectionMetrics(
+        quality: _quality,
+        route: _route,
+        singlePeerConnection: true,
+        audioJitterBufferMs: audioJbMs,
+        audioJitterMs: audioJitterMs,
+        audioPacketsLost: audioLost,
+        audioKbps: audioKbps,
+        videoFps: videoFps,
+        videoResolution: videoRes,
+        videoKbps: videoKbps,
+      );
+      _notify();
+    } catch (e) {
+      debugPrint('[LiveKit] 統計取得スキップ: $e');
+    }
   }
 
   @override
@@ -236,6 +451,9 @@ class LiveKitCallSession extends CallMediaSession {
     _cancelRequested = false;
     _isConnecting = true;
     _isConnected = false;
+    _route = CallTransportRoute.unknown;
+    _quality = CallConnectionQuality.unknown;
+    _metrics = const CallConnectionMetrics();
     _statusMessage = '通話サーバーへ接続しています…';
     _errorMessage = null;
     _notify();
@@ -249,6 +467,7 @@ class LiveKitCallSession extends CallMediaSession {
           icePolicy: lk.RTCIceTransportPolicy.all,
           timeout: const Duration(seconds: 8),
         );
+        _route = CallTransportRoute.udp;
       } on lk.MediaConnectException catch (e) {
         if (_disposed || _cancelRequested) return;
         // 4G キャリア NAT やファイアウォールで UDP が遮断された場合のみ TURN リレーへフォールバック
@@ -261,6 +480,7 @@ class LiveKitCallSession extends CallMediaSession {
           icePolicy: lk.RTCIceTransportPolicy.relay,
           timeout: const Duration(seconds: 18),
         );
+        _route = CallTransportRoute.turn;
       }
 
       if (_disposed || _cancelRequested) {
@@ -274,6 +494,21 @@ class LiveKitCallSession extends CallMediaSession {
       _isConnected = true;
       _isConnecting = false;
       _statusMessage = null;
+      _metrics = CallConnectionMetrics(
+        quality: _quality,
+        route: _route,
+        singlePeerConnection: true,
+      );
+
+      // すでにルームにいた相手音声トラックへもジッターバッファヒントを適用
+      for (final remote in room.remoteParticipants.values) {
+        for (final pub in remote.audioTrackPublications) {
+          final track = pub.track;
+          if (track is lk.RemoteAudioTrack) {
+            applyAudioJitterBufferHint(track.receiver, targetMs: 50);
+          }
+        }
+      }
 
       if (!kIsWeb &&
           (defaultTargetPlatform == TargetPlatform.iOS ||
@@ -299,7 +534,7 @@ class LiveKitCallSession extends CallMediaSession {
             true,
             cameraCaptureOptions: lk.CameraCaptureOptions(
               cameraPosition: _cameraPosition,
-              params: _kLowLatencyCaptureParams,
+              params: _activeCaptureParams,
             ),
           );
         } catch (e) {
@@ -307,6 +542,8 @@ class LiveKitCallSession extends CallMediaSession {
           debugPrint('[LiveKit] カメラ有効化失敗: $e');
         }
       }
+
+      _startStatsPolling();
       _notify();
     } catch (e) {
       await _disposeCurrentRoom();
@@ -344,7 +581,7 @@ class LiveKitCallSession extends CallMediaSession {
         cameraCaptureOptions: enable
             ? lk.CameraCaptureOptions(
                 cameraPosition: _cameraPosition,
-                params: _kLowLatencyCaptureParams,
+                params: _activeCaptureParams,
               )
             : null,
       );
@@ -367,7 +604,7 @@ class LiveKitCallSession extends CallMediaSession {
         true,
         cameraCaptureOptions: lk.CameraCaptureOptions(
           cameraPosition: _cameraPosition,
-          params: _kLowLatencyCaptureParams,
+          params: _activeCaptureParams,
         ),
       );
     } catch (_) {}
@@ -395,6 +632,39 @@ class LiveKitCallSession extends CallMediaSession {
       await lk.AudioManager.instance.setSpeakerOutputPreferred(next);
       _isSpeakerOn = next;
     } catch (_) {}
+    _notify();
+  }
+
+  @override
+  Future<void> toggleLowBandwidthMode() async {
+    _isLowBandwidthMode = !_isLowBandwidthMode;
+    final room = _room;
+    if (room != null && _isConnected) {
+      // 相手の映像受信画質を LOW / HIGH へ切り替え
+      final targetQuality = _isLowBandwidthMode
+          ? lk.VideoQuality.LOW
+          : lk.VideoQuality.HIGH;
+      for (final remote in room.remoteParticipants.values) {
+        for (final pub in remote.videoTrackPublications) {
+          try {
+            await pub.setVideoQuality(targetQuality);
+          } catch (_) {}
+        }
+      }
+      // 自分のカメラが ON の場合は解像度も即座に反映
+      final local = room.localParticipant;
+      if (local != null && local.isCameraEnabled()) {
+        try {
+          await local.setCameraEnabled(
+            true,
+            cameraCaptureOptions: lk.CameraCaptureOptions(
+              cameraPosition: _cameraPosition,
+              params: _activeCaptureParams,
+            ),
+          );
+        } catch (_) {}
+      }
+    }
     _notify();
   }
 
