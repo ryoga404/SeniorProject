@@ -23,6 +23,7 @@ class CourseSubjectScreen extends StatefulWidget {
     required this.classRepository,
     required this.subjectRepository,
     this.canManage = true,
+    this.showIds = true,
     this.loadDepartments,
     this.loadTeachers,
   });
@@ -35,6 +36,9 @@ class CourseSubjectScreen extends StatefulWidget {
 
   /// 学科・科目の追加・修正・削除ができるか。学生は false（閲覧だけ）
   final bool canManage;
+
+  /// 学生には内部識別子（学科ID・科目ID）を表示しない。
+  final bool showIds;
 
   /// 科目の作成・編集で選べる学科名を返す。省略すると自由入力
   final Future<List<String>> Function()? loadDepartments;
@@ -67,12 +71,14 @@ class _CourseSubjectScreenState extends State<CourseSubjectScreen> {
                           key: const ValueKey('course_subject_course'),
                           repository: widget.classRepository,
                           canManage: widget.canManage,
+                          showId: widget.showIds,
                           embedded: true,
                         )
                       : SubjectListScreen(
                           key: const ValueKey('course_subject_subject'),
                           repository: widget.subjectRepository,
                           canManage: widget.canManage,
+                          showId: widget.showIds,
                           loadDepartments: widget.loadDepartments,
                           loadTeachers: widget.loadTeachers,
                           embedded: true,

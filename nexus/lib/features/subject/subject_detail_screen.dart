@@ -13,6 +13,7 @@ class SubjectDetailScreen extends StatefulWidget {
     required this.repository,
     required this.subjectId,
     this.canManage = true,
+    this.showId = true,
     this.loadDepartments,
     this.loadTeachers,
   });
@@ -29,6 +30,7 @@ class SubjectDetailScreen extends StatefulWidget {
 
   /// 編集・削除ボタンを出すか。学生は false
   final bool canManage;
+  final bool showId;
 
   @override
   State<SubjectDetailScreen> createState() => _SubjectDetailScreenState();
@@ -171,7 +173,7 @@ class _SubjectDetailScreenState extends State<SubjectDetailScreen> {
                     MediaQuery.paddingOf(context).bottom + 24,
                   ),
                   children: [
-                    _InfoRow(label: '科目ID', value: subject.id),
+                    if (widget.showId) _InfoRow(label: '科目ID', value: subject.id),
                     _InfoRow(label: '科目名', value: subject.name),
                     _InfoRow(label: '学科名', value: subject.department),
                     _InfoRow(label: '学期', value: subject.term.label),

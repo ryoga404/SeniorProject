@@ -211,7 +211,7 @@ class UserProfile {
   /// 所属学科のID（学生のみ。登録順で、先頭が主となる学科）。学生以外・未登録は空
   final List<String> courseIds;
 
-  /// 登録しているメールアドレス（ログイン用・学校配布①②・連絡用）
+  /// 登録しているメールアドレス（ログイン用・メールアドレス・メールアドレス２・予備）
   final List<UserEmail> emails;
 
   /// 氏名（「姓 名」）。管理者は [AppUser.displayName] を返す。
@@ -236,13 +236,16 @@ class UserProfile {
 
 /// ユーザーが登録しているメールアドレスの種類。
 ///
-/// 学生・教員は「学校配布①②・連絡用」のうち入力したもの、管理者は「ログイン用」の1つ。
-/// どれでもログインの入口になり、認証コードの送り先にも選べる。
+/// 学生・教員は「メールアドレス（school1）・メールアドレス２・予備メールアドレス（contact）」のうち入力したもの、
+/// 管理者は「ログイン用」の1つ。どれでもログインの入口になり、認証コードの送り先にも選べる。
+///
+/// 画面での呼び名だけを変えていて、DB（user_emails.kind）の値は以前のまま
+/// （school1 = 以前の「学校配布①」、contact = 以前の「連絡用」）。
 enum EmailKind {
   login(dbValue: 'login', label: 'ログイン用'),
-  school1(dbValue: 'school1', label: '学校配布①'),
-  school2(dbValue: 'school2', label: '学校配布②'),
-  contact(dbValue: 'contact', label: '連絡用');
+  school1(dbValue: 'school1', label: 'メールアドレス'),
+  school2(dbValue: 'school2', label: 'メールアドレス２'),
+  contact(dbValue: 'contact', label: '予備メールアドレス');
 
   const EmailKind({required this.dbValue, required this.label});
 

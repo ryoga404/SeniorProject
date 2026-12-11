@@ -596,12 +596,12 @@ class _UserEditScreenState extends State<UserEditScreen> {
                         key: kEditUserSchoolEmail1Key,
                         controller: _schoolEmail1,
                         decoration: const InputDecoration(
-                          labelText: '学校配布メールアドレス①（任意）',
+                          labelText: 'メールアドレス（任意）',
                           border: OutlineInputBorder(),
                         ),
                         keyboardType: TextInputType.emailAddress,
                         validator: (v) => _check(
-                          () => validateOptionalEmail(v ?? '', '学校配布メールアドレス①'),
+                          () => validateOptionalEmail(v ?? '', kSchoolEmail1Label),
                         ),
                       ),
                       if (_role == UserRole.student) ...[
@@ -610,13 +610,13 @@ class _UserEditScreenState extends State<UserEditScreen> {
                           key: kEditUserSchoolEmail2Key,
                           controller: _schoolEmail2,
                           decoration: const InputDecoration(
-                            labelText: '学校配布メールアドレス②（任意）',
+                            labelText: 'メールアドレス２（任意）',
                             border: OutlineInputBorder(),
                           ),
                           keyboardType: TextInputType.emailAddress,
                           validator: (v) => _check(
                             () =>
-                                validateOptionalEmail(v ?? '', '学校配布メールアドレス②'),
+                                validateOptionalEmail(v ?? '', 'メールアドレス２'),
                           ),
                         ),
                       ],
@@ -625,12 +625,12 @@ class _UserEditScreenState extends State<UserEditScreen> {
                         key: kEditUserContactEmailKey,
                         controller: _contactEmail,
                         decoration: const InputDecoration(
-                          labelText: '連絡用メールアドレス（任意）',
+                          labelText: '予備メールアドレス（任意）',
                           border: OutlineInputBorder(),
                         ),
                         keyboardType: TextInputType.emailAddress,
                         validator: (v) => _check(
-                          () => validateOptionalEmail(v ?? '', '連絡用メールアドレス'),
+                          () => validateOptionalEmail(v ?? '', kContactEmailLabel),
                         ),
                       ),
                       const SizedBox(height: 24),

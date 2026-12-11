@@ -31,9 +31,9 @@ const String kCsvAddress = '住所（必須・住民票に登録されている�
 const String kCsvPhone1 = '電話番号①（固定電話・任意）';
 const String kCsvPhone2 = '電話番号②（必須・携帯電話）';
 const String kCsvEmail = 'メールアドレス（必須・ログインID・認証コードの送り先）';
-const String kCsvSchoolEmail1 = '学校配布メールアドレス①（Microsoft・任意）';
-const String kCsvSchoolEmail2 = '学校配布メールアドレス②（Google・任意）';
-const String kCsvContactEmail = '連絡用メールアドレス（個人・任意）';
+const String kCsvSchoolEmail1 = 'メールアドレス（任意）';
+const String kCsvSchoolEmail2 = 'メールアドレス２（任意）';
+const String kCsvContactEmail = '予備メールアドレス（個人・任意）';
 
 /// 学生の一括登録CSVのヘッダー（この順に並べたテンプレートを出す）。
 ///
@@ -97,9 +97,12 @@ const Map<String, String> _headerAliases = {
   '学校配布メール1': kCsvSchoolEmail1,
   '学校配布メール2': kCsvSchoolEmail2,
   '学校配布メールアドレス①': kCsvSchoolEmail1,
+  '学校配布メールアドレス①（Microsoft・任意）': kCsvSchoolEmail1,
   '学校配布メールアドレス②': kCsvSchoolEmail2,
+  '学校配布メールアドレス②（Google・任意）': kCsvSchoolEmail2,
   '連絡用メール': kCsvContactEmail,
   '連絡用メールアドレス': kCsvContactEmail,
+  '連絡用メールアドレス（個人・任意）': kCsvContactEmail,
   '姓（ふりがな）': kCsvLastKana,
   '名（ふりがな）': kCsvFirstKana,
 };

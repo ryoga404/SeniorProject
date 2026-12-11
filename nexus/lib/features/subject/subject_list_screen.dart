@@ -16,6 +16,7 @@ class SubjectListScreen extends StatefulWidget {
     super.key,
     required this.repository,
     this.canManage = true,
+    this.showId = true,
     this.loadDepartments,
     this.loadTeachers,
     this.embedded = false,
@@ -34,6 +35,8 @@ class SubjectListScreen extends StatefulWidget {
 
   /// 科目の作成・編集・削除ができるか。学生は false（閲覧と検索だけ）
   final bool canManage;
+
+  final bool showId;
 
   @override
   State<SubjectListScreen> createState() => _SubjectListScreenState();
@@ -141,6 +144,7 @@ class _SubjectListScreenState extends State<SubjectListScreen> {
             repository: widget.repository,
             subjectId: subject.id,
             canManage: widget.canManage,
+            showId: widget.showId,
             loadDepartments: widget.loadDepartments,
             loadTeachers: widget.loadTeachers,
           ),
@@ -211,8 +215,8 @@ class _SubjectListScreenState extends State<SubjectListScreen> {
             constraints: const BoxConstraints(minWidth: 200, maxWidth: 420),
             child: TextField(
               key: const ValueKey('subject_search'),
-              decoration: const InputDecoration(
-                hintText: '科目ID・科目名・学科名で検索',
+              decoration: InputDecoration(
+                hintText: widget.showId ? '科目ID・科目名・学科名で検索' : '科目名・学科名で検索',
                 prefixIcon: Icon(Icons.search, size: 20),
                 isDense: true,
                 contentPadding:
@@ -287,10 +291,11 @@ class _SubjectListScreenState extends State<SubjectListScreen> {
   }
 
   Widget _buildColumnHeader() {
-    return const MonoColumnHeader(
+    return MonoColumnHeader(
       children: [
         Expanded(flex: 3, child: Text('科目名', style: kMonoColumnStyle)),
-        SizedBox(width: 96, child: Text('科目ID', style: kMonoColumnStyle)),
+        if (widget.showId)
+          const SizedBox(width: 96, child: Text('科目ID', style: kMonoColumnStyle)),
         Expanded(flex: 2, child: Text('学科', style: kMonoColumnStyle)),
         SizedBox(width: 64, child: Text('学年', style: kMonoColumnStyle)),
         SizedBox(width: 72, child: Text('学期', style: kMonoColumnStyle)),
@@ -337,7 +342,7 @@ class _SubjectListScreenState extends State<SubjectListScreen> {
                           ),
                         ),
                       ),
-                      SizedBox(
+                      if (widget.showId) SizedBox(
                         width: 96,
                         child: Text(
                           subject.id,
@@ -386,7 +391,7 @@ class _SubjectListScreenState extends State<SubjectListScreen> {
                         ),
                       ),
                       const SizedBox(width: 8),
-                      ConstrainedBox(
+                      if (widget.showId) ConstrainedBox(
                         constraints: const BoxConstraints(maxWidth: 96),
                         child: Text(
                           subject.id,

@@ -139,7 +139,8 @@ class NewUser {
   /// 生年月日（必須）。年4桁・月2桁・日2桁の計8桁（例: 20050401）
   final String birthDate;
 
-  /// 学校配布メールアドレス（任意）。①はMicrosoft想定、②はGoogle想定（②は学生のみ）
+  /// メールアドレス（任意。以前の「学校配布メールアドレス①」。Microsoft想定）と、
+  /// メールアドレス２（任意。学生のみ）
   final String schoolEmail1;
   final String schoolEmail2;
 
@@ -147,7 +148,7 @@ class NewUser {
   final String phone1;
   final String phone2;
 
-  /// 連絡用メールアドレス（任意）。個人メールアドレス想定
+  /// 予備メールアドレス（任意。以前の「連絡用メールアドレス」。個人メールアドレス想定）
   final String contactEmail;
 
   /// 所属学科のID（学生のみ・任意・複数可）。登録順で保存され、先頭が主となる学科。学生以外では使わない
@@ -266,15 +267,20 @@ void validateNewUser(NewUser user) {
   validateAddress(user.address);
   validatePhone(user.phone1, '電話番号①', required: false);
   validatePhone(user.phone2, '電話番号②', required: true);
-  validateOptionalEmail(user.schoolEmail1, '学校配布メールアドレス①');
+  validateOptionalEmail(user.schoolEmail1, kSchoolEmail1Label);
   if (user.role == UserRole.student) {
-    validateOptionalEmail(user.schoolEmail2, '学校配布メールアドレス②');
+    validateOptionalEmail(user.schoolEmail2, 'メールアドレス２');
   }
-  validateOptionalEmail(user.contactEmail, '連絡用メールアドレス');
+  validateOptionalEmail(user.contactEmail, kContactEmailLabel);
   if (user.emails.isEmpty) {
     throw const InvalidUserInputException(kAtLeastOneEmailMessage);
   }
 }
+
+/// 入力チェックのメッセージに使う、メールアドレスの項目名。
+/// 画面の呼び名を変えただけで、DB の種別（school1・contact）は変えていない
+const String kSchoolEmail1Label = 'メールアドレス';
+const String kContactEmailLabel = '予備メールアドレス';
 
 /// ユーザー更新の入力内容
 class UpdateUserData {
@@ -389,11 +395,11 @@ void validateUpdateUser(UpdateUserData user) {
   validateAddress(user.address);
   validatePhone(user.phone1, '電話番号①', required: false);
   validatePhone(user.phone2, '電話番号②', required: true);
-  validateOptionalEmail(user.schoolEmail1, '学校配布メールアドレス①');
+  validateOptionalEmail(user.schoolEmail1, kSchoolEmail1Label);
   if (user.role == UserRole.student) {
-    validateOptionalEmail(user.schoolEmail2, '学校配布メールアドレス②');
+    validateOptionalEmail(user.schoolEmail2, 'メールアドレス２');
   }
-  validateOptionalEmail(user.contactEmail, '連絡用メールアドレス');
+  validateOptionalEmail(user.contactEmail, kContactEmailLabel);
   if (user.emails.isEmpty) {
     throw const InvalidUserInputException(kAtLeastOneEmailMessage);
   }

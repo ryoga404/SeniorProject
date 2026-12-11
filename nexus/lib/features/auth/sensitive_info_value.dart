@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 class SensitiveInfoValue extends StatefulWidget {
   const SensitiveInfoValue({
@@ -49,7 +50,23 @@ class _SensitiveInfoValueState extends State<SensitiveInfoValue> {
                 : Icons.visibility_outlined,
           ),
         ),
+        IconButton(
+          tooltip: _visible ? '${widget.label}をコピー' : '表示するとコピーできます',
+          onPressed: _visible ? _copyValue : null,
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints(minWidth: size, minHeight: size),
+          iconSize: widget.compact ? 18 : 20,
+          icon: const Icon(Icons.copy_outlined),
+        ),
       ],
     );
+  }
+
+  Future<void> _copyValue() async {
+    await Clipboard.setData(ClipboardData(text: widget.value));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text('${widget.label}をコピーしました')));
   }
 }

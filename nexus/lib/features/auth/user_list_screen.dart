@@ -148,6 +148,9 @@ class _UserListScreenState extends State<UserListScreen> {
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      barrierColor: Colors.black54,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
@@ -513,8 +516,12 @@ class _UserDetailSheet extends StatelessWidget {
             final profileName =
                 user.role.isAdmin ? user.displayName : profile.fullName;
 
-            return SelectionArea(
-              child: ListView(
+            return Material(
+              color: scheme.surface,
+              clipBehavior: Clip.antiAlias,
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+              child: SelectionArea(
+                child: ListView(
                 controller: scrollController,
                 padding: EdgeInsets.fromLTRB(
                   isCompactViewport(context) ? 16 : 24,
@@ -592,65 +599,89 @@ class _UserDetailSheet extends StatelessWidget {
 
                   // アカウント情報
                   _buildSectionHeader(context, 'アカウント情報'),
-                  _buildInfoTile('ロール', user.role.label),
-                  if (user.number != null && user.number!.isNotEmpty)
-                    _buildInfoTile(
-                      user.role.isStudent ? '学籍番号' : '教員番号',
-                      user.number!,
-                    ),
+                  _buildInfoGroup(
+                    context,
+                    [
+                      _buildInfoTile(context, 'ロール', user.role.label),
+                      if (user.number != null && user.number!.isNotEmpty)
+                        _buildInfoTile(
+                          context,
+                          user.role.isStudent ? '学籍番号' : '教員番号',
+                          user.number!,
+                        ),
+                    ],
+                  ),
                   // 個人情報（学生・教員）
                   if (!user.role.isAdmin) ...[
                     const SizedBox(height: 16),
                     _buildSectionHeader(context, '基本情報'),
-                    if (profile.gender.isNotEmpty)
-                      _buildInfoTile('性別', profile.gender),
-                    if (profile.birthDateLabel.isNotEmpty)
-                      _buildInfoTile('生年月日', profile.birthDateLabel),
-                    if (profile.address.isNotEmpty)
-                      _buildInfoTile('住所', profile.address, sensitive: true),
-                    if (profile.phone2.isNotEmpty)
-                      _buildInfoTile(
-                        '電話番号（携帯）',
-                        profile.phone2,
-                        sensitive: true,
-                      ),
-                    if (profile.phone1.isNotEmpty)
-                      _buildInfoTile(
-                        '電話番号（固定）',
-                        profile.phone1,
-                        sensitive: true,
-                      ),
-                    // 所属学科（学生のみ、登録順。先頭が主となる学科）
-                    if (user.role.isStudent && profile.courseIds.isNotEmpty)
-                      FutureBuilder<List<Course>>(
-                        future: classRepository?.courses() ??
-                            Future.value(const <Course>[]),
-                        builder: (context, courses) {
-                          final names = {
-                            for (final c in courses.data ?? const <Course>[])
-                              c.id: c.name,
-                          };
-                          // 学科名を引けないとき（読み込み中・失敗・削除済み）は学科IDをそのまま出す
-                          return _buildInfoTile(
-                            '所属学科',
-                            [
-                              for (final id in profile.courseIds)
-                                names[id] ?? id,
-                            ].join('、'),
-                          );
-                        },
-                      ),
+                    _buildInfoGroup(
+                      context,
+                      [
+                        if (profile.gender.isNotEmpty)
+                          _buildInfoTile(context, '性別', profile.gender),
+                        if (profile.birthDateLabel.isNotEmpty)
+                          _buildInfoTile(context, '生年月日', profile.birthDateLabel),
+                        if (profile.address.isNotEmpty)
+                          _buildInfoTile(context, '住所', profile.address, sensitive: true),
+                        if (profile.phone2.isNotEmpty)
+                          _buildInfoTile(
+                            context,
+                            '電話番号（携帯）',
+                            profile.phone2,
+                            sensitive: true,
+                          ),
+                        if (profile.phone1.isNotEmpty)
+                          _buildInfoTile(
+                            context,
+                            '電話番号（固定）',
+                            profile.phone1,
+                            sensitive: true,
+                          ),
+                        // 所属学科（学生のみ、登録順。先頭が主となる学科）
+                        if (user.role.isStudent && profile.courseIds.isNotEmpty)
+                          FutureBuilder<List<Course>>(
+                            future: classRepository?.courses() ??
+                                Future.value(const <Course>[]),
+                            builder: (context, courses) {
+                              final names = {
+                                for (final c in
+                                    courses.data ?? const <Course>[])
+                                  c.id: c.name,
+                              };
+                              // IDは内部識別子のため、学科名が解決できない場合は表示しない。
+                              final courseNames = [
+                                for (final id in profile.courseIds)
+                                  if (names[id] != null) names[id]!,
+                              ];
+                              return courseNames.isEmpty
+                                  ? const SizedBox.shrink()
+                                  : _buildInfoTile(
+                                      context,
+                                      '所属学科',
+                                      courseNames.join('、'),
+                                    );
+                            },
+                          ),
+                      ],
+                    ),
                   ],
 
                   // 登録メールアドレス
                   const SizedBox(height: 16),
                   _buildSectionHeader(context, '登録メールアドレス'),
-                  for (final e in profile.emails)
-                    _buildInfoTile(
-                      e.kind.label,
-                      e.address,
-                      sensitive: e.kind == EmailKind.login,
-                    ),
+                  _buildInfoGroup(
+                    context,
+                    [
+                      for (final e in profile.emails)
+                        _buildInfoTile(
+                          context,
+                          e.kind.label,
+                          e.address,
+                          sensitive: e.kind == EmailKind.login,
+                        ),
+                    ],
+                  ),
 
                   const SizedBox(height: 24),
                   FilledButton.tonal(
@@ -658,6 +689,7 @@ class _UserDetailSheet extends StatelessWidget {
                     child: const Text('閉じる'),
                   ),
                 ],
+                ),
               ),
             );
           },
@@ -679,13 +711,28 @@ class _UserDetailSheet extends StatelessWidget {
     );
   }
 
+  Widget _buildInfoGroup(BuildContext context, List<Widget> children) {
+    if (children.isEmpty) return const SizedBox.shrink();
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: scheme.outlineVariant.withValues(alpha: .55)),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      child: Column(children: children),
+    );
+  }
+
   Widget _buildInfoTile(
+    BuildContext context,
     String label,
     String value, {
     bool sensitive = false,
   }) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
+      padding: const EdgeInsets.symmetric(vertical: 8),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -693,7 +740,10 @@ class _UserDetailSheet extends StatelessWidget {
             width: 120,
             child: Text(
               label,
-              style: const TextStyle(fontWeight: FontWeight.w500, color: Colors.grey),
+              style: TextStyle(
+                fontSize: 13,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
             ),
           ),
           Expanded(

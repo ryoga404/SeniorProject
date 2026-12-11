@@ -13,20 +13,6 @@ Key academicTermFieldKey(int index) => ValueKey('academic_term_field_$index');
 Key academicTermDeleteKey(int index) => ValueKey('academic_term_delete_$index');
 Key academicGradeFieldKey(int index) => ValueKey('academic_grade_field_$index');
 
-/// 学期の名前のひな形（塾の夏期・冬期講習など）
-const List<List<String>> kTermPresets = [
-  ['前期', '後期'],
-  ['夏期', '冬期'],
-  ['1学期', '2学期', '3学期'],
-  ['春期', '夏期', '秋期', '冬期'],
-];
-
-/// 学年の名前のひな形
-const List<List<String>> kGradePresets = [
-  ['初級', '中級', '上級'],
-  ['小1', '小2', '小3', '小4', '小5', '小6', '中1', '中2', '中3'],
-];
-
 class _TermDraft {
   _TermDraft({required this.id, required String label})
       : controller = TextEditingController(text: label);
@@ -154,29 +140,6 @@ class _AcademicSettingsViewState extends State<AcademicSettingsView> {
     });
   }
 
-  /// ひな形を、今の学期に上から順に当てはめる（足りなければ増やし、余れば減らす）。
-  /// 上から順にキーを引き継ぐので、保存済みの科目は、同じ順番の学期に付いたままになる
-  void _applyTermPreset(List<String> labels) {
-    setState(() {
-      final next = <_TermDraft>[];
-      for (var i = 0; i < labels.length; i++) {
-        if (i < _terms.length) {
-          _terms[i].controller.text = labels[i];
-          next.add(_terms[i]);
-        } else {
-          next.add(_TermDraft(
-            id: _newTermId(next.map((t) => t.id)),
-            label: labels[i],
-          ));
-        }
-      }
-      for (var i = labels.length; i < _terms.length; i++) {
-        _terms[i].controller.dispose();
-      }
-      _terms = next;
-    });
-  }
-
   void _setGradeCount(int count) {
     final next = count.clamp(1, kMaxAcademicGrades);
     if (next == _grades.length) return;
@@ -186,28 +149,6 @@ class _AcademicSettingsViewState extends State<AcademicSettingsView> {
       }
       while (_grades.length > next) {
         _grades.removeLast().dispose();
-      }
-    });
-  }
-
-  void _applyGradePreset(List<String> labels) {
-    setState(() {
-      while (_grades.length < labels.length) {
-        _grades.add(TextEditingController());
-      }
-      while (_grades.length > labels.length) {
-        _grades.removeLast().dispose();
-      }
-      for (var i = 0; i < labels.length; i++) {
-        _grades[i].text = labels[i];
-      }
-    });
-  }
-
-  void _applyNumberedGrades() {
-    setState(() {
-      for (var i = 0; i < _grades.length; i++) {
-        _grades[i].text = '${i + 1}年';
       }
     });
   }
@@ -308,18 +249,6 @@ class _AcademicSettingsViewState extends State<AcademicSettingsView> {
           style: noteStyle,
         ),
         const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 4,
-          children: [
-            for (final preset in kTermPresets)
-              ActionChip(
-                label: Text(preset.join('・')),
-                onPressed: () => _applyTermPreset(preset),
-              ),
-          ],
-        ),
-        const SizedBox(height: 8),
         ReorderableListView(
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
@@ -410,24 +339,6 @@ class _AcademicSettingsViewState extends State<AcademicSettingsView> {
             ),
             const SizedBox(width: 12),
             Flexible(child: Text('学年', style: theme.textTheme.bodyLarge)),
-          ],
-        ),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 4,
-          children: [
-            ActionChip(
-              label: const Text('1年・2年…'),
-              onPressed: _applyNumberedGrades,
-            ),
-            for (final preset in kGradePresets)
-              ActionChip(
-                label: Text(preset.length > 4
-                    ? '${preset.first}〜${preset.last}'
-                    : preset.join('・')),
-                onPressed: () => _applyGradePreset(preset),
-              ),
           ],
         ),
         const SizedBox(height: 8),

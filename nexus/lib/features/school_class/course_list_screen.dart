@@ -23,6 +23,7 @@ class CourseListScreen extends StatefulWidget {
     super.key,
     required this.repository,
     this.canManage = true,
+    this.showId = true,
     this.embedded = false,
   });
 
@@ -30,6 +31,8 @@ class CourseListScreen extends StatefulWidget {
 
   /// 学科の追加・修正・削除を許可するか
   final bool canManage;
+
+  final bool showId;
 
   /// true のときは、「学科・科目」画面のタブの中に置くので、この画面の上部バー（AppBar）は出さない
   final bool embedded;
@@ -149,7 +152,7 @@ class _CourseListScreenState extends State<CourseListScreen> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                MonoInfoRow(label: '学科ID', value: course.id),
+                if (widget.showId) MonoInfoRow(label: '学科ID', value: course.id),
                 MonoInfoRow(label: '学科名', value: course.name),
                 MonoInfoRow(label: '修業年限', value: '${course.years}年'),
                 MonoInfoRow(label: 'クラス数', value: '$count'),
@@ -251,7 +254,8 @@ class _CourseListScreenState extends State<CourseListScreen> {
     return MonoColumnHeader(
       children: [
         const Expanded(child: Text('学科名', style: kMonoColumnStyle)),
-        const SizedBox(width: 120, child: Text('学科ID', style: kMonoColumnStyle)),
+        if (widget.showId)
+          const SizedBox(width: 120, child: Text('学科ID', style: kMonoColumnStyle)),
         const SizedBox(width: 88, child: Text('修業年限', style: kMonoColumnStyle)),
         const SizedBox(width: 72, child: Text('クラス数', style: kMonoColumnStyle)),
         SizedBox(width: widget.canManage ? 48 : 0),
@@ -308,14 +312,12 @@ class _CourseListScreenState extends State<CourseListScreen> {
                           ),
                         ),
                       ),
-                      SizedBox(
-                        width: 120,
-                        child: Text(
-                          course.id,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(color: kMonoGrey),
+                      if (widget.showId)
+                        SizedBox(
+                          width: 120,
+                          child: Text(course.id, overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(color: kMonoGrey)),
                         ),
-                      ),
                       SizedBox(width: 88, child: Text('${course.years}年制')),
                       SizedBox(width: 72, child: Text('$count件')),
                       SizedBox(
@@ -339,7 +341,7 @@ class _CourseListScreenState extends State<CourseListScreen> {
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              '学科ID: ${course.id} ・ ${course.years}年制 ・ クラス$count件',
+                              '${widget.showId ? '学科ID: ${course.id} ・ ' : ''}${course.years}年制 ・ クラス$count件',
                               style: const TextStyle(
                                 fontSize: 12,
                                 color: kMonoGrey,

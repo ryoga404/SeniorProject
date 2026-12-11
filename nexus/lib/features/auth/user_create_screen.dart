@@ -883,11 +883,11 @@ class _UserCreateScreenState extends State<UserCreateScreen> {
                   keyboardType: TextInputType.emailAddress,
                   textInputAction: TextInputAction.next,
                   decoration: const InputDecoration(
-                    labelText: '学校配布メール①',
-                    helperText: 'Microsoft・任意',
+                    labelText: 'メールアドレス',
+                    helperText: '任意',
                   ),
                   validator: (v) => _check(
-                    () => validateOptionalEmail(v ?? '', '学校配布メールアドレス①'),
+                    () => validateOptionalEmail(v ?? '', kSchoolEmail1Label),
                   ),
                 ),
                 if (_role == UserRole.student)
@@ -897,11 +897,11 @@ class _UserCreateScreenState extends State<UserCreateScreen> {
                     keyboardType: TextInputType.emailAddress,
                     textInputAction: TextInputAction.next,
                     decoration: const InputDecoration(
-                      labelText: '学校配布メール②',
-                      helperText: 'Google・任意',
+                      labelText: 'メールアドレス２',
+                      helperText: '任意',
                     ),
                     validator: (v) => _check(
-                      () => validateOptionalEmail(v ?? '', '学校配布メールアドレス②'),
+                      () => validateOptionalEmail(v ?? '', 'メールアドレス２'),
                     ),
                   ),
                 TextFormField(
@@ -910,10 +910,10 @@ class _UserCreateScreenState extends State<UserCreateScreen> {
                   keyboardType: TextInputType.emailAddress,
                   textInputAction: TextInputAction.next,
                   decoration: const InputDecoration(
-                    labelText: '連絡用メールアドレス（個人・任意）',
+                    labelText: '予備メールアドレス（個人・任意）',
                   ),
                   validator: (v) => _check(
-                    () => validateOptionalEmail(v ?? '', '連絡用メールアドレス'),
+                    () => validateOptionalEmail(v ?? '', kContactEmailLabel),
                   ),
                 ),
               ]),

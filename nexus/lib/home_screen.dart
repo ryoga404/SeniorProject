@@ -551,6 +551,7 @@ class _HomeScreenState extends State<HomeScreen> {
           classRepository: widget.classRepository,
           subjectRepository: widget.subjectRepository,
           canManage: _isStaff,
+          showIds: !(widget.session?.currentUser?.role.isStudent ?? false),
           // 科目の学科名は、存在する学科＋「共通」から選ぶ
           loadDepartments: () async => [
             for (final course in await widget.classRepository.courses())
