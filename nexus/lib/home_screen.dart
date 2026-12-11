@@ -79,6 +79,7 @@ String _featurePath(AppFeature feature) => switch (feature) {
   AppFeature.schoolClass => '/classes',
   AppFeature.applications => '/applications',
   AppFeature.academicRecords => '/records',
+  AppFeature.userCreate => '/users/new',
 };
 
 /// サイドバーで同時に開けるアコーディオン。どちらか1つだけが開く
@@ -415,6 +416,14 @@ class _HomeScreenState extends State<HomeScreen> {
   /// 教員（広報）・教員（事務）は、どの機能も出さない（ホーム・チャット・通知・設定・ログアウトだけ）。
   /// 教員（就職）は、時間割と各種申請だけ（クラス・科目・学科・出席・成績は出さない）
   bool _featureVisibleTo(AppFeature feature, AppUser? user) {
+    // ユーザー作成は、ユーザーを作れるロールだけ（機能追加の切り替えにも同じ条件で出る）。
+    // ログインなし（開発用）では出さない。他の機能のロール別の絞り込みより先に判定する
+    if (feature == AppFeature.userCreate) {
+      return user != null &&
+          widget.session != null &&
+          user.role != UserRole.publicityTeacher &&
+          user.role.creatableRoles.isNotEmpty;
+    }
     if (user == null) return true;
     // 教員（広報）・教員（事務）は、ホーム・チャット・通知・設定・ログアウトだけ（機能はひとつも出さない）
     if (user.role == UserRole.publicityTeacher ||
@@ -578,6 +587,14 @@ class _HomeScreenState extends State<HomeScreen> {
           repository: widget.applicationRepository!,
           session: widget.session!,
         );
+      case AppFeature.userCreate:
+        final creator = widget.session?.currentUser;
+        if (creator == null || widget.session == null) {
+          return const Scaffold(
+            body: Center(child: Text('ユーザー作成にはログインが必要です')),
+          );
+        }
+        return _userCreateScreen(creator);
       case AppFeature.academicRecords:
         final user = widget.session?.currentUser;
         final repository = widget.academicRecordsRepository;
@@ -761,9 +778,8 @@ class _HomeScreenState extends State<HomeScreen> {
           _openUserList(user);
           return;
         }
-        if (second == 'new' &&
-            user.role != UserRole.publicityTeacher &&
-            user.role.creatableRoles.isNotEmpty) {
+        // 機能追加でユーザー作成をオフにしているときは開かない
+        if (second == 'new' && canUse(AppFeature.userCreate)) {
           _openUserCreate(user);
           return;
         }
@@ -1016,17 +1032,21 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  Widget _userCreateScreen(AppUser creator) {
+    return UserCreateScreen(
+      repository: widget.session!.repository,
+      creator: creator,
+      // CSV一括登録のファイル選択・ひな形保存も、クラスルームと同じ窓口を使う
+      fileService: widget.localFileService,
+      // 学生の所属学科（複数可）を選ぶための学科一覧
+      classRepository: widget.classRepository,
+    );
+  }
+
   void _openUserCreate(AppUser creator) {
     _push(
-      UserCreateScreen(
-        repository: widget.session!.repository,
-        creator: creator,
-        // CSV一括登録のファイル選択・ひな形保存も、クラスルームと同じ窓口を使う
-        fileService: widget.localFileService,
-        // 学生の所属学科（複数可）を選ぶための学科一覧
-        classRepository: widget.classRepository,
-      ),
-      path: '/users/new',
+      _userCreateScreen(creator),
+      path: _featurePath(AppFeature.userCreate),
       title: 'ユーザー作成',
     );
   }
@@ -1110,6 +1130,18 @@ class _HomeScreenState extends State<HomeScreen> {
       for (final f in allFeatures)
         if (_featureVisibleTo(f, user)) f,
     ];
+    // 「その他機能」の下に並べる項目。時間割はトップレベルにあるので含めない。
+    // ユーザー作成は機能追加でオフにできる（ユーザー一覧の後ろに出すため、ここでは別扱い）
+    final otherFeatures = [
+      for (final f in features)
+        if (f != AppFeature.timetable && f != AppFeature.userCreate) f,
+    ];
+    final showUserList = user != null && user.role.isAdmin;
+    final showUserCreate =
+        user != null && features.contains(AppFeature.userCreate);
+    // サブメニューがひとつもないときは、「その他機能」のボタン自体を出さない
+    final showOtherMenu =
+        otherFeatures.isNotEmpty || showUserList || showUserCreate;
     // ドロワーから開くときは、先にドロワーを閉じる
     VoidCallback act(VoidCallback action) => () {
       if (inDrawer) _mobileScaffoldKey.currentState?.closeDrawer();
@@ -1175,16 +1207,18 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
         const SizedBox(height: 24),
         // 「その他機能」はアコーディオン。見出しを押すと開閉する。
-        // 下の「設定」とは排他的で、どちらかを開くともう一方は閉じる
-        SidebarAccordion(
-          key: const ValueKey('sidebar_other_accordion'),
-          label: 'その他機能',
-          expanded: _expandedMenu == _SidebarMenu.other,
-          onExpandedChanged: (open) =>
-              setState(() => _expandedMenu = open ? _SidebarMenu.other : null),
-          children: [
-            for (final feature in features)
-              if (feature != AppFeature.timetable)
+        // 下の「設定」とは排他的で、どちらかを開くともう一方は閉じる。
+        // 中身がひとつもないとき（広報・事務、機能をすべてオフにした教員など）は、見出しごと出さない
+        if (showOtherMenu)
+          SidebarAccordion(
+            key: const ValueKey('sidebar_other_accordion'),
+            label: 'その他機能',
+            expanded: _expandedMenu == _SidebarMenu.other,
+            onExpandedChanged: (open) => setState(
+              () => _expandedMenu = open ? _SidebarMenu.other : null,
+            ),
+            children: [
+              for (final feature in otherFeatures)
                 SidebarItem(
                   label: feature.label,
                   compact: true,
@@ -1193,36 +1227,24 @@ class _HomeScreenState extends State<HomeScreen> {
                       ? null
                       : act(() => _openFeature(feature)),
                 ),
-            // 広報・事務は機能を使わないので、「有効な機能がありません」の案内も出さない
-            if (features.isEmpty &&
-                user?.role != UserRole.publicityTeacher &&
-                user?.role != UserRole.clerkTeacher)
-              const Padding(
-                padding: EdgeInsets.fromLTRB(52, 8, 16, 8),
-                child: Text(
-                  '有効な機能がありません\n設定から機能を有効にしてください',
-                  style: TextStyle(fontSize: 13),
+              // 管理者だけに出す（ユーザー一覧）
+              if (user != null && showUserList)
+                SidebarItem(
+                  key: kHomeTabUserListKey,
+                  label: 'ユーザー一覧',
+                  compact: true,
+                  onTap: act(() => _openUserList(user)),
                 ),
-              ),
-            // 管理者だけに出す（ユーザー一覧）
-            if (user != null && user.role.isAdmin)
-              SidebarItem(
-                key: kHomeTabUserListKey,
-                label: 'ユーザー一覧',
-                compact: true,
-                onTap: act(() => _openUserList(user)),
-              ),
-            // 自分より下の役割のユーザーを作れる人（管理者・上位／通常の教員）だけに出す
-            if (user != null &&
-                user.role != UserRole.publicityTeacher &&
-                user.role.creatableRoles.isNotEmpty)
-              SidebarItem(
-                label: 'ユーザー作成',
-                compact: true,
-                onTap: act(() => _openUserCreate(user)),
-              ),
-          ],
-        ),
+              // 自分より下の役割のユーザーを作れる人（管理者・上位／通常の教員）で、
+              // 機能追加でオフにしていないときだけ出す
+              if (user != null && showUserCreate)
+                SidebarItem(
+                  label: AppFeature.userCreate.label,
+                  compact: true,
+                  onTap: act(() => _openUserCreate(user)),
+                ),
+            ],
+          ),
         // 設定は全ロール共通で、「その他機能」の中ではなく、その下に置く。
         // 開ける項目があるときはアコーディオンにし、項目を選ぶとその設定だけが右に開く。
         // 項目がないとき（学生）は、これまでどおり押すと設定画面を開くだけ
@@ -1320,9 +1342,14 @@ class _HomeScreenState extends State<HomeScreen> {
       action();
     }
 
-    final features = [
+    final visibleFeatures = [
       for (final f in allFeatures)
-        if (f != AppFeature.timetable && _featureVisibleTo(f, user)) f,
+        if (_featureVisibleTo(f, user)) f,
+    ];
+    // ユーザー作成は機能追加でオフにできる。ユーザー一覧の後ろに出すため、下で別に足す
+    final features = [
+      for (final f in visibleFeatures)
+        if (f != AppFeature.timetable && f != AppFeature.userCreate) f,
     ];
     final otherItems = <MoreMenuItem>[
       for (final feature in features)
@@ -1342,12 +1369,10 @@ class _HomeScreenState extends State<HomeScreen> {
           icon: CupertinoIcons.person_2,
           onTap: () => run(() => _openUserList(user)),
         ),
-      // 自分より下の役割のユーザーを作れる人だけに出す
-      if (user != null &&
-          user.role != UserRole.publicityTeacher &&
-          user.role.creatableRoles.isNotEmpty)
+      // 自分より下の役割のユーザーを作れる人で、機能追加でオフにしていないときだけ出す
+      if (user != null && visibleFeatures.contains(AppFeature.userCreate))
         MoreMenuItem(
-          label: 'ユーザー作成',
+          label: AppFeature.userCreate.label,
           icon: CupertinoIcons.person_add,
           onTap: () => run(() => _openUserCreate(user)),
         ),
