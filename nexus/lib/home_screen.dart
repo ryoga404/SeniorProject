@@ -45,6 +45,7 @@ import 'features/settings/settings_screen.dart';
 import 'features/settings/theme_color_settings.dart';
 import 'features/shell/app_shell.dart';
 import 'features/shell/app_sidebar.dart';
+import 'features/shell/app_url.dart';
 import 'features/shell/mobile_more_menu.dart';
 import 'features/shell/mono_list_widgets.dart';
 import 'features/shell/resizable_sidebar.dart';
@@ -70,6 +71,15 @@ const Key kHomeSettingsKey = ValueKey('home_settings');
 /// 設定アコーディオンの中の項目（`home_settings_attendance` など）
 Key homeSettingsSectionKey(SettingsSection section) =>
     ValueKey('home_settings_${section.name}');
+
+/// 機能ごとの URL
+String _featurePath(AppFeature feature) => switch (feature) {
+  AppFeature.timetable => '/timetable',
+  AppFeature.subject => '/subjects',
+  AppFeature.schoolClass => '/classes',
+  AppFeature.applications => '/applications',
+  AppFeature.academicRecords => '/records',
+};
 
 /// サイドバーで同時に開けるアコーディオン。どちらか1つだけが開く
 /// （「その他機能」が開いていれば「設定」は閉じ、「設定」を開けば「その他機能」は閉じる）
@@ -274,6 +284,9 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget? _activeScreen;
   String _mobileTitle = 'NEXUS';
 
+  /// [_activeScreen] の URL（ホームは '/'）
+  String _screenPath = '/';
+
   /// サイドバーで選択中の項目（下線付き）。ホームなら [_homeSelected]、機能なら [_currentFeature]、
   /// 通知なら [_notificationsSelected]、チャットなら [_chatSelected]。設定・ユーザー系の画面ではどれも選ばれない
   bool _homeSelected = true;
@@ -296,10 +309,18 @@ class _HomeScreenState extends State<HomeScreen> {
     _ownsSettings = widget.featureSettings == null;
     _settings = widget.featureSettings ?? FeatureSettings();
     _loadToday();
+    AppUrl.instance.attach(_applyPath);
+    // URL を直接開いた・再読み込みしたときは、その画面を開く
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && AppUrl.instance.path != '/') {
+        _openPath(AppUrl.instance.path);
+      }
+    });
   }
 
   @override
   void dispose() {
+    AppUrl.instance.detach(_applyPath);
     if (_ownsSettings) _settings.dispose();
     _ownedAttendanceSettings?.dispose();
     _ownedGradeSettings?.dispose();
@@ -369,6 +390,8 @@ class _HomeScreenState extends State<HomeScreen> {
         _activeScreen = null;
         _mobileTitle = 'NEXUS';
       });
+      _screenPath = '/';
+      AppUrl.instance.go('/');
       _loadToday();
     });
   }
@@ -465,6 +488,7 @@ class _HomeScreenState extends State<HomeScreen> {
       // 時間割は、すでにある時間割画面をそのクラスのタブで開く
       onOpenTimetable: () => _push(
         _timetableScreen(initialClassId: schoolClass.id),
+        path: _featurePath(AppFeature.timetable),
         current: AppFeature.timetable,
       ),
     );
@@ -481,7 +505,9 @@ class _HomeScreenState extends State<HomeScreen> {
     }
     if (schoolClass == null || !mounted) return;
     final targetClass = schoolClass;
+    final path = '${_featurePath(AppFeature.schoolClass)}/${Uri.encodeComponent(classId)}';
     if (!_isWide) {
+      AppUrl.instance.go(path);
       await Navigator.of(context).push<void>(
         MaterialPageRoute(
           builder: (_) => Theme(
@@ -490,11 +516,16 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ),
       );
+      // 画面の戻るボタンで閉じたときは、URL も戻す
+      if (AppUrl.instance.path == path) {
+        AppUrl.instance.go(_screenPath, replace: true);
+      }
       if (mounted) await _loadToday();
       return;
     }
     await _push(
       _classRoomScreen(targetClass, null),
+      path: path,
       current: AppFeature.schoolClass,
     );
   }
@@ -604,6 +635,7 @@ class _HomeScreenState extends State<HomeScreen> {
   /// [current] はサイドバーで選択中にする機能、[notifications] は「通知」を選択中にするか。
   Future<void> _push(
     Widget screen, {
+    required String path,
     AppFeature? current,
     bool notifications = false,
     bool chat = false,
@@ -646,6 +678,8 @@ class _HomeScreenState extends State<HomeScreen> {
         _activeScreen = featureScreen;
         _mobileTitle = resolvedTitle;
       });
+      _screenPath = path;
+      AppUrl.instance.go(path);
       // 重ねていくのではなく、ホーム以外を入れ替える（戻るとホーム）
       unawaited(
         navigator.pushAndRemoveUntil<void>(
@@ -667,6 +701,101 @@ class _HomeScreenState extends State<HomeScreen> {
       _activeScreen = featureScreen;
       _mobileTitle = resolvedTitle;
     });
+    _screenPath = path;
+    AppUrl.instance.go(path);
+  }
+
+  /// ブラウザの戻る・進むで URL が変わったとき
+  void _applyPath(String path) {
+    if (!mounted) return;
+    // ダイアログや上に重ねた画面は閉じる
+    Navigator.of(context).popUntil((route) => route.isFirst);
+    if (_moreOpen) setState(() => _moreOpen = false);
+    // 下に出ている画面と同じなら、作り直さずそのまま使う
+    if (path != _screenPath) _openPath(path);
+  }
+
+  /// URL に対応する画面を開く。存在しない、またはこのロールで使えないときはホームにする
+  void _openPath(String path) {
+    final segments = Uri.parse(path).pathSegments;
+    final first = segments.isEmpty ? '' : segments.first;
+    final second = segments.length > 1 ? segments[1] : null;
+    final user = widget.session?.currentUser;
+    bool canUse(AppFeature feature) =>
+        _settings.enabledFeatures.contains(feature) &&
+        _featureVisibleTo(feature, user);
+
+    for (final feature in AppFeature.values) {
+      if (_featurePath(feature) != '/$first' || !canUse(feature)) continue;
+      if (feature == AppFeature.schoolClass && second != null) {
+        unawaited(_openClassRoomFromUrl(second));
+      } else {
+        _openFeature(feature);
+      }
+      return;
+    }
+
+    switch (first) {
+      case 'chat' when _canChat:
+        _openChat();
+        return;
+      case 'notifications' when widget.notificationCenter != null:
+        _openNotifications();
+        return;
+      case 'settings':
+        if (second == null) {
+          _openSettings();
+          return;
+        }
+        for (final section in _settingsSections(user)) {
+          if (section.name == second) {
+            _openSettings(section: section);
+            return;
+          }
+        }
+      case 'profile' when user != null:
+        _openProfile(user);
+        return;
+      case 'users' when user != null && widget.session != null:
+        if (second == null && user.role.isAdmin) {
+          _openUserList(user);
+          return;
+        }
+        if (second == 'new' &&
+            user.role != UserRole.publicityTeacher &&
+            user.role.creatableRoles.isNotEmpty) {
+          _openUserCreate(user);
+          return;
+        }
+    }
+
+    _goHome();
+    _screenPath = '/';
+    AppUrl.instance.go('/', replace: true);
+  }
+
+  /// URL で指定されたクラスルームを開く。自分が入れないクラスは開かない
+  Future<void> _openClassRoomFromUrl(String classId) async {
+    final user = widget.session?.currentUser;
+    var allowed = user == null;
+    if (user != null) {
+      try {
+        final classes = await widget.classRoomRepository.accessibleClasses(
+          query: const ClassQuery(),
+          userId: user.id,
+          role: user.role,
+        );
+        allowed = classes.any((c) => c.id == classId);
+      } catch (_) {
+        allowed = false;
+      }
+    }
+    if (!mounted) return;
+    if (allowed) {
+      await _openClassRoom(classId);
+    } else {
+      _openFeature(AppFeature.schoolClass);
+    }
   }
 
   /// ホームに戻す
@@ -685,12 +814,17 @@ class _HomeScreenState extends State<HomeScreen> {
         _activeScreen = null;
         _mobileTitle = 'NEXUS';
       });
+      _screenPath = '/';
+      AppUrl.instance.go('/');
       unawaited(_loadToday());
     }
   }
 
-  void _openFeature(AppFeature feature) =>
-      _push(_screenFor(feature), current: feature);
+  void _openFeature(AppFeature feature) => _push(
+    _screenFor(feature),
+    path: _featurePath(feature),
+    current: feature,
+  );
 
   void _openTodayTimetable() {
     final user = widget.session?.currentUser;
@@ -700,6 +834,7 @@ class _HomeScreenState extends State<HomeScreen> {
     }
     _push(
       _timetableScreen(initialDate: DateTime.now(), initialDayView: true),
+      path: _featurePath(AppFeature.timetable),
       current: AppFeature.timetable,
     );
   }
@@ -780,6 +915,7 @@ class _HomeScreenState extends State<HomeScreen> {
         // 学生は機能の切り替えをしない（設定画面は白紙）
         showFeatureToggles: !(user?.role.isStudent ?? false),
       ),
+      path: section != null ? '/settings/${section.name}' : '/settings',
       settingsSection: section,
       title: section != null ? '設定 ・ ${section.label}' : '設定',
     );
@@ -804,10 +940,12 @@ class _HomeScreenState extends State<HomeScreen> {
         onOpenTimetable: canOpen(AppFeature.timetable)
             ? (classId) => _push(
                 _timetableScreen(initialClassId: classId),
+                path: _featurePath(AppFeature.timetable),
                 current: AppFeature.timetable,
               )
             : null,
       ),
+      path: '/notifications',
       notifications: true,
     );
   }
@@ -838,6 +976,7 @@ class _HomeScreenState extends State<HomeScreen> {
         // 画像以外のファイルの送信・保存（クラスルームと同じ窓口）
         fileService: widget.localFileService,
       ),
+      path: '/chat',
       chat: true,
     );
   }
@@ -872,6 +1011,7 @@ class _HomeScreenState extends State<HomeScreen> {
         icons: session.icons,
         imagePicker: widget.imagePicker,
       ),
+      path: '/profile',
       title: 'ユーザー情報',
     );
   }
@@ -886,6 +1026,7 @@ class _HomeScreenState extends State<HomeScreen> {
         // 学生の所属学科（複数可）を選ぶための学科一覧
         classRepository: widget.classRepository,
       ),
+      path: '/users/new',
       title: 'ユーザー作成',
     );
   }
@@ -901,6 +1042,7 @@ class _HomeScreenState extends State<HomeScreen> {
         icons: session.icons,
         classRepository: widget.classRepository,
       ),
+      path: '/users',
       title: 'ユーザー一覧',
     );
   }
@@ -938,7 +1080,11 @@ class _HomeScreenState extends State<HomeScreen> {
         ],
       ),
     );
-    if (ok == true) widget.session?.logout();
+    if (ok == true) {
+      // 次にログインした人はホームから始める
+      AppUrl.instance.go('/', replace: true);
+      widget.session?.logout();
+    }
   }
 
   /// 左のサイドバー。「チャット」には未読メッセージのバッジが出て、押すとチャットを開く。

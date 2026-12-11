@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter_web_plugins/url_strategy.dart';
 
 import 'api/api_academic_config_store.dart';
 import 'api/api_application_repository.dart';
@@ -49,6 +50,7 @@ import 'features/settings/chat_settings.dart';
 import 'features/settings/feature_settings.dart';
 import 'features/settings/grade_settings.dart';
 import 'features/settings/theme_color_settings.dart';
+import 'features/shell/app_url.dart';
 import 'features/records/records_repository.dart';
 import 'features/subject/subject_repository.dart';
 import 'features/timetable/timetable_repository.dart';
@@ -156,6 +158,8 @@ class _PollingLifecycleObserver with WidgetsBindingObserver {
 }
 
 Future<void> main() async {
+  // Web の URL を `/#/timetable` ではなく `/timetable` の形にする（Web 以外では何もしない）
+  usePathUrlStrategy();
   WidgetsFlutterBinding.ensureInitialized();
 
   // 機能の有効／無効は端末に保存されているものを復元する
@@ -621,59 +625,69 @@ class NexusApp extends StatelessWidget {
     );
 
     final auth = session;
-    return ListenableBuilder(
-      listenable: themeColorSettings,
-      builder: (context, _) => MaterialApp(
-        scaffoldMessengerKey: scaffoldMessengerKey,
-        title: 'NEXUS',
-        debugShowCheckedModeBanner: false,
-        theme: _buildTheme(themeColorSettings.color.color),
-        home: auth == null
-            ? homeFor()
-            : ListenableBuilder(
-                listenable: auth,
-                builder: (context, _) {
-                  if (!auth.ready) {
-                    if (auth.initError != null) {
-                      return Scaffold(
-                        body: Center(
-                          child: Padding(
-                            padding: const EdgeInsets.all(24),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const Text('サーバーに接続できませんでした'),
-                                const SizedBox(height: 12),
-                                FilledButton(
-                                  onPressed: () {
-                                    unawaited(
-                                      auth.initialize().catchError((
-                                        Object e,
-                                        StackTrace stack,
-                                      ) {
-                                        debugPrint(
-                                          '[起動初期化] セッション再初期化に失敗: $e\n$stack',
-                                        );
-                                      }),
+    Widget root() => auth == null
+        ? homeFor()
+        : ListenableBuilder(
+            listenable: auth,
+            builder: (context, _) {
+              if (!auth.ready) {
+                if (auth.initError != null) {
+                  return Scaffold(
+                    body: Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Text('サーバーに接続できませんでした'),
+                            const SizedBox(height: 12),
+                            FilledButton(
+                              onPressed: () {
+                                unawaited(
+                                  auth.initialize().catchError((
+                                    Object e,
+                                    StackTrace stack,
+                                  ) {
+                                    debugPrint(
+                                      '[起動初期化] セッション再初期化に失敗: $e\n$stack',
                                     );
-                                  },
-                                  child: const Text('再試行'),
-                                ),
-                              ],
+                                  }),
+                                );
+                              },
+                              child: const Text('再試行'),
                             ),
-                          ),
+                          ],
                         ),
-                      );
-                    }
-                    return const Scaffold(body: Center(child: _LoadingLetters()));
-                  }
-                  // ログインしていない間はログイン画面（ユーザーがいないときは初期管理者の作成）
-                  if (auth.currentUser == null) {
-                    return LoginScreen(session: auth);
-                  }
-                  return homeFor();
-                },
-              ),
+                      ),
+                    ),
+                  );
+                }
+                return const Scaffold(body: Center(child: _LoadingLetters()));
+              }
+              // ログインしていない間はログイン画面（ユーザーがいないときは初期管理者の作成）
+              if (auth.currentUser == null) {
+                return LoginScreen(session: auth);
+              }
+              return homeFor();
+            },
+          );
+    // 名前の無いルートにする。名前（'/'）があると MaterialApp が起動時に URL を書き換えてしまう
+    Route<void> rootRoute() =>
+        MaterialPageRoute<void>(builder: (_) => root());
+
+    return AppUrlScope(
+      child: ListenableBuilder(
+        listenable: themeColorSettings,
+        builder: (context, _) => MaterialApp(
+          scaffoldMessengerKey: scaffoldMessengerKey,
+          title: 'NEXUS',
+          debugShowCheckedModeBanner: false,
+          theme: _buildTheme(themeColorSettings.color.color),
+          // ブラウザの URL が /timetable などでも、最初のルートは1つだけにする。
+          // どの画面を開くかは、ログイン後にホーム画面が URL を見て決める
+          onGenerateRoute: (_) => rootRoute(),
+          onGenerateInitialRoutes: (_) => [rootRoute()],
+        ),
       ),
     );
   }
