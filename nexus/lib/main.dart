@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_web_plugins/url_strategy.dart';
 
 import 'api/api_academic_config_store.dart';
@@ -357,7 +358,6 @@ ThemeData _buildTheme(Color selectionColor) {
     tertiaryContainer: selectionColor,
   );
   final text = base.textTheme
-      .apply(fontFamilyFallback: _kJapaneseFontFallback)
       .copyWith(
         // 日本語は行間を少し広めに取ると読みやすい
         bodyLarge: base.textTheme.bodyLarge?.copyWith(height: 1.5),
@@ -374,7 +374,8 @@ ThemeData _buildTheme(Color selectionColor) {
         labelLarge: base.textTheme.labelLarge?.copyWith(
           fontWeight: FontWeight.w600,
         ),
-      );
+      )
+      .apply(fontFamilyFallback: _kJapaneseFontFallback);
   return base.copyWith(
     colorScheme: colorScheme,
     textTheme: text,
@@ -681,6 +682,13 @@ class NexusApp extends StatelessWidget {
         builder: (context, _) => MaterialApp(
           scaffoldMessengerKey: scaffoldMessengerKey,
           title: 'NEXUS',
+          locale: const Locale('ja', 'JP'),
+          supportedLocales: const [Locale('ja', 'JP')],
+          localizationsDelegates: const [
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+          ],
           debugShowCheckedModeBanner: false,
           theme: _buildTheme(themeColorSettings.color.color),
           // ブラウザの URL が /timetable などでも、最初のルートは1つだけにする。

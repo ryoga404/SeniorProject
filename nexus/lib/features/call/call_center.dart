@@ -139,13 +139,14 @@ class CallCenter extends ChangeNotifier {
   final Set<String> _handledIncomingCallIds = {};
   ActiveCallInfo? _incomingCall;
   ActiveCallInfo? _currentCall;
+  DateTime? _peerConnectedAt;
   CallMediaSession? _currentMedia;
   CallKind _currentInitialKind = CallKind.audio;
   String? _lastNoticeMessage;
   bool _joining = false;
   PushRegistration? _registeredPush;
   NativeCallAction? _pendingAutoAccept;
-  bool _needsFullScreenCallPermission = false;
+  SleepCallReadiness _sleepCallReadiness = const SleepCallReadiness.ready();
   bool _fullScreenNoticeDismissed = false;
 
   Timer? _incomingTimer;
@@ -155,14 +156,17 @@ class CallCenter extends ChangeNotifier {
   String? get userId => _userId;
   ActiveCallInfo? get incomingCall => _incomingCall;
   ActiveCallInfo? get currentCall => _currentCall;
+  /// 1対1通話で相手と繋がった時刻（未接続の間は null）。
+  DateTime? get peerConnectedAt => _peerConnectedAt;
   CallMediaSession? get currentMedia => _currentMedia;
   bool get isInCall => _currentCall != null;
   bool get isJoining => _joining;
   String? get lastNoticeMessage => _lastNoticeMessage;
   NativeCallAction? get pendingAutoAccept => _pendingAutoAccept;
+  SleepCallReadiness get sleepCallReadiness => _sleepCallReadiness;
   bool get needsFullScreenCallPermission =>
       kCallFeatureEnabled &&
-      _needsFullScreenCallPermission &&
+      _sleepCallReadiness.needsAnySetting &&
       !_fullScreenNoticeDismissed;
 
   NativeCallAction? takePendingAutoAccept() {
@@ -171,8 +175,14 @@ class CallCenter extends ChangeNotifier {
     return action;
   }
 
-  Future<void> openFullScreenCallPermissionSettings() =>
-      _pushService.openFullScreenIntentSettings();
+  Future<void> openFullScreenCallPermissionSettings() {
+    if (!_sleepCallReadiness.fullScreenIntentAllowed) {
+      return _pushService.openFullScreenIntentSettings();
+    }
+    return _pushService.openAppSettings();
+  }
+
+  Future<void> openCallAppSettings() => _pushService.openAppSettings();
 
   void dismissFullScreenCallPermissionNotice() {
     if (_fullScreenNoticeDismissed) return;
@@ -208,7 +218,7 @@ class CallCenter extends ChangeNotifier {
     if (nextId == null) {
       _stopPoll();
       _pendingAutoAccept = null;
-      _needsFullScreenCallPermission = false;
+      _sleepCallReadiness = const SleepCallReadiness.ready();
       unawaited(_unregisterCurrentPushToken());
       unawaited(_syncNativeApiConfig(signedIn: false));
       unawaited(leaveCurrentCall());
@@ -301,11 +311,10 @@ class CallCenter extends ChangeNotifier {
 
   Future<void> _refreshFullScreenPermission() async {
     if (_disposed || _userId == null || !kCallFeatureEnabled) return;
-    final canUse = await _pushService.canUseFullScreenIntent();
+    final next = await _pushService.getSleepCallReadiness();
     if (_disposed) return;
-    final nextNeeds = !canUse;
-    if (nextNeeds != _needsFullScreenCallPermission) {
-      _needsFullScreenCallPermission = nextNeeds;
+    if (next != _sleepCallReadiness) {
+      _sleepCallReadiness = next;
       notifyListeners();
     }
   }
@@ -444,6 +453,7 @@ class CallCenter extends ChangeNotifier {
         _activeCallsByRoom[call.roomId] = call;
         if (_currentCall?.callId == call.callId) {
           _currentCall = call;
+          _updatePeerConnectedState();
         }
         if (_incomingCall?.callId == call.callId) {
           _incomingCall = call;
@@ -511,6 +521,24 @@ class CallCenter extends ChangeNotifier {
 
   void _onMediaChanged() {
     _syncProximityLock();
+    if (_updatePeerConnectedState() && !_disposed) {
+      notifyListeners();
+    }
+  }
+
+  bool _updatePeerConnectedState() {
+    final call = _currentCall;
+    if (call == null || call.isGroup || _peerConnectedAt != null) {
+      return false;
+    }
+    final hasRemoteInMedia =
+        _currentMedia?.participants.any((p) => !p.isLocal) ?? false;
+    final hasRemoteInCall = call.participantIds.length >= 2;
+    if (hasRemoteInMedia || hasRemoteInCall) {
+      _peerConnectedAt = DateTime.now();
+      return true;
+    }
+    return false;
   }
 
   void _syncProximityLock() {
@@ -572,9 +600,11 @@ class CallCenter extends ChangeNotifier {
       _handledIncomingCallIds.add(result.call.callId);
       _stopPoll();
       _currentCall = result.call;
+      _peerConnectedAt = null;
       _currentInitialKind = initialKind;
       _activeCallsByRoom[roomId] = result.call;
       _attachMedia(media);
+      _updatePeerConnectedState();
       _startHeartbeat(roomId);
       unawaited(_pushService.reportCallConnected(result.call.callId));
       notifyListeners();
@@ -713,6 +743,7 @@ class CallCenter extends ChangeNotifier {
     _detachMedia();
     _currentMedia = null;
     _currentCall = null;
+    _peerConnectedAt = null;
     _syncProximityLock();
     _pushService.stopRinging();
     if (endedCallId != null && endedCallId.isNotEmpty) {

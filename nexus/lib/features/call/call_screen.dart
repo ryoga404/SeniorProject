@@ -221,14 +221,30 @@ class _CallScreenState extends State<CallScreen> {
                       : '${m.audioPacketsLost} パケット',
                 ),
                 _DiagRow(label: '音声受信速度', value: kbps(m.audioKbps)),
-                if (m.videoResolution != null || m.videoFps != null) ...[
+                _DiagRow(
+                  label: '省データモード',
+                  value: media.isLowBandwidthMode ? 'ON (180p)' : 'OFF (360p)',
+                ),
+                if (m.videoResolution != null ||
+                    m.videoFps != null ||
+                    m.localVideoResolution != null ||
+                    m.localVideoFps != null) ...[
                   const Divider(color: Colors.white12, height: 18),
-                  _DiagRow(
-                    label: '映像解像度 / FPS',
-                    value:
-                        '${m.videoResolution ?? '-'} / ${m.videoFps ?? '-'} fps',
-                  ),
-                  _DiagRow(label: '映像受信速度', value: kbps(m.videoKbps)),
+                  if (m.videoResolution != null || m.videoFps != null) ...[
+                    _DiagRow(
+                      label: '受信映像解像度 / FPS',
+                      value:
+                          '${m.videoResolution ?? '-'} / ${m.videoFps ?? '-'} fps',
+                    ),
+                    _DiagRow(label: '映像受信速度', value: kbps(m.videoKbps)),
+                  ],
+                  if (m.localVideoResolution != null ||
+                      m.localVideoFps != null)
+                    _DiagRow(
+                      label: '送信映像解像度 / FPS',
+                      value:
+                          '${m.localVideoResolution ?? '-'} / ${m.localVideoFps ?? '-'} fps',
+                    ),
                 ],
                 if (m.route == CallTransportRoute.turn) ...[
                   const SizedBox(height: 10),
@@ -264,7 +280,9 @@ class _CallScreenState extends State<CallScreen> {
       child: Row(
         children: [
           _CallElapsedBadge(
-            startedAt: call.startedAt,
+            startedAt: call.isGroup
+                ? call.startedAt
+                : widget.callCenter.peerConnectedAt,
             isVideo: call.kind.isVideo,
           ),
           const SizedBox(width: 10),
@@ -655,7 +673,8 @@ class _CallElapsedBadge extends StatefulWidget {
     required this.isVideo,
   });
 
-  final DateTime startedAt;
+  /// 経過時間の起点。1対1通話で相手が未接続の間は null（「呼び出し中」表示）。
+  final DateTime? startedAt;
   final bool isVideo;
 
   @override
@@ -669,6 +688,24 @@ class _CallElapsedBadgeState extends State<_CallElapsedBadge> {
   @override
   void initState() {
     super.initState();
+    _syncTimer();
+  }
+
+  @override
+  void didUpdateWidget(covariant _CallElapsedBadge oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.startedAt != widget.startedAt) {
+      _syncTimer();
+    }
+  }
+
+  void _syncTimer() {
+    _timer?.cancel();
+    _timer = null;
+    if (widget.startedAt == null) {
+      _elapsed = Duration.zero;
+      return;
+    }
     _tick();
     _timer = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
   }
@@ -681,7 +718,9 @@ class _CallElapsedBadgeState extends State<_CallElapsedBadge> {
 
   void _tick() {
     if (!mounted) return;
-    final diff = DateTime.now().difference(widget.startedAt);
+    final start = widget.startedAt;
+    if (start == null) return;
+    final diff = DateTime.now().difference(start);
     setState(() {
       _elapsed = diff.isNegative ? Duration.zero : diff;
     });
@@ -715,7 +754,7 @@ class _CallElapsedBadgeState extends State<_CallElapsedBadge> {
           ),
           const SizedBox(width: 6),
           Text(
-            _format(_elapsed),
+            widget.startedAt == null ? '呼び出し中' : _format(_elapsed),
             style: const TextStyle(
               color: Colors.white,
               fontWeight: FontWeight.w600,

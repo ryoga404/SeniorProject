@@ -33,6 +33,8 @@ dependencies:
   # Web の URL を `/timetable` の形にする（lib/main.dart の usePathUrlStrategy）
   flutter_web_plugins:
     sdk: flutter
+  flutter_localizations:
+    sdk: flutter
   crypto: ^3.0.3
   shared_preferences: ^2.5.3
   # クラスルームでローカルファイルを選んでアップロード・保存する

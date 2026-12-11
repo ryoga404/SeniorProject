@@ -174,13 +174,12 @@ class LiveKitCallSession extends CallMediaSession {
         ),
         defaultVideoPublishOptions: lk.VideoPublishOptions(
           videoCodec: 'vp8',
-          simulcast: isGroup,
-          videoSimulcastLayers: isGroup
-              ? const [
-                  lk.VideoParametersPresets.h180_169,
-                  lk.VideoParametersPresets.h360_169,
-                ]
-              : const [],
+          // 1対1通話でも 180p/360p サイマルキャストを有効化し、受信側の省データ切替で即座に低画質層へ落とせるようにする
+          simulcast: true,
+          videoSimulcastLayers: const [
+            lk.VideoParametersPresets.h180_169,
+            lk.VideoParametersPresets.h360_169,
+          ],
           backupVideoCodec: const lk.BackupVideoCodec(enabled: false),
           degradationPreference: lk.DegradationPreference.maintainFramerate,
         ),
@@ -263,6 +262,8 @@ class LiveKitCallSession extends CallMediaSession {
               videoFps: _metrics.videoFps,
               videoResolution: _metrics.videoResolution,
               videoKbps: _metrics.videoKbps,
+              localVideoFps: _metrics.localVideoFps,
+              localVideoResolution: _metrics.localVideoResolution,
             );
             _notify();
           }
@@ -317,11 +318,45 @@ class LiveKitCallSession extends CallMediaSession {
     int? audioJitterMs = _metrics.audioJitterMs;
     int? audioLost = _metrics.audioPacketsLost;
     int? audioKbps = _metrics.audioKbps;
-    int? videoFps = _metrics.videoFps;
-    String? videoRes = _metrics.videoResolution;
-    int? videoKbps = _metrics.videoKbps;
+    int? videoFps;
+    String? videoRes;
+    int? videoKbps;
+    int? localVideoFps;
+    String? localVideoRes;
 
     try {
+      // ローカル送信映像統計（省データ切替時の送信解像度変化を確認できるようにする）
+      final localCamPub = room.localParticipant?.getTrackPublicationBySource(
+        lk.TrackSource.camera,
+      );
+      final localCamTrack = localCamPub?.track;
+      if (localCamTrack is lk.LocalVideoTrack &&
+          localCamPub != null &&
+          !localCamPub.muted) {
+        try {
+          final senderReports = await localCamTrack.sender?.getStats();
+          if (senderReports != null) {
+            int maxPixels = 0;
+            for (final r in senderReports) {
+              if (r.type != 'outbound-rtp') continue;
+              final vals = r.values;
+              final w = vals['frameWidth'];
+              final h = vals['frameHeight'];
+              final fps = vals['framesPerSecond'];
+              if (w is num && h is num && w > 0 && h > 0) {
+                final pixels = w.toInt() * h.toInt();
+                if (pixels >= maxPixels) {
+                  maxPixels = pixels;
+                  localVideoRes = '${w.toInt()}x${h.toInt()}';
+                  if (fps is num) {
+                    localVideoFps = fps.round();
+                  }
+                }
+              }
+            }
+          }
+        } catch (_) {}
+      }
       for (final remote in room.remoteParticipants.values) {
         // 音声受信統計（ジッターバッファ遅延・ジッター・ロス・kbps）
         for (final pub in remote.audioTrackPublications) {
@@ -429,6 +464,8 @@ class LiveKitCallSession extends CallMediaSession {
         videoFps: videoFps,
         videoResolution: videoRes,
         videoKbps: videoKbps,
+        localVideoFps: localVideoFps,
+        localVideoResolution: localVideoRes,
       );
       _notify();
     } catch (e) {
@@ -601,18 +638,21 @@ class LiveKitCallSession extends CallMediaSession {
   Future<void> switchCamera() async {
     final local = _room?.localParticipant;
     if (local == null || !local.isCameraEnabled()) return;
-    _cameraPosition = _cameraPosition == lk.CameraPosition.front
+    final pub = local.getTrackPublicationBySource(lk.TrackSource.camera);
+    final track = pub?.track;
+    if (track is! lk.LocalVideoTrack) return;
+
+    final nextPosition = _cameraPosition == lk.CameraPosition.front
         ? lk.CameraPosition.back
         : lk.CameraPosition.front;
     try {
-      await local.setCameraEnabled(
-        true,
-        cameraCaptureOptions: lk.CameraCaptureOptions(
-          cameraPosition: _cameraPosition,
-          params: _activeCaptureParams,
-        ),
-      );
-    } catch (_) {}
+      await track.setCameraPosition(nextPosition);
+      _cameraPosition = nextPosition;
+      _errorMessage = null;
+    } catch (e) {
+      _errorMessage = 'カメラの切り替えに失敗しました';
+      debugPrint('[LiveKit] カメラ切替失敗: $e');
+    }
     _notify();
   }
 
@@ -656,18 +696,25 @@ class LiveKitCallSession extends CallMediaSession {
           } catch (_) {}
         }
       }
-      // 自分のカメラが ON の場合は解像度も即座に反映
+      // 自分のカメラが ON の場合は restartTrack で送信解像度も即座に反映
       final local = room.localParticipant;
-      if (local != null && local.isCameraEnabled()) {
+      final localCamPub = local?.getTrackPublicationBySource(
+        lk.TrackSource.camera,
+      );
+      final localCamTrack = localCamPub?.track;
+      if (local != null &&
+          local.isCameraEnabled() &&
+          localCamTrack is lk.LocalVideoTrack) {
         try {
-          await local.setCameraEnabled(
-            true,
-            cameraCaptureOptions: lk.CameraCaptureOptions(
+          await localCamTrack.restartTrack(
+            lk.CameraCaptureOptions(
               cameraPosition: _cameraPosition,
               params: _activeCaptureParams,
             ),
           );
-        } catch (_) {}
+        } catch (e) {
+          debugPrint('[LiveKit] 省データ送信解像度の再起動に失敗: $e');
+        }
       }
     }
     _notify();

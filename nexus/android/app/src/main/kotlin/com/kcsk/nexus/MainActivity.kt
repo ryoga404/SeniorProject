@@ -9,6 +9,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
+import androidx.core.app.NotificationManagerCompat
 import com.google.firebase.FirebaseApp
 import com.google.firebase.messaging.FirebaseMessaging
 import io.flutter.embedding.android.FlutterActivity
@@ -71,8 +72,15 @@ class MainActivity : FlutterActivity() {
                 "canUseFullScreenIntent" -> {
                     result.success(canUseFullScreenIntent())
                 }
+                "getSleepCallReadiness" -> {
+                    result.success(getSleepCallReadiness())
+                }
                 "openFullScreenIntentSettings" -> {
                     openFullScreenIntentSettings()
+                    result.success(null)
+                }
+                "openAppSettings" -> {
+                    openAppSettings()
                     result.success(null)
                 }
                 else -> result.notImplemented()
@@ -163,6 +171,30 @@ class MainActivity : FlutterActivity() {
         }
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
         return nm?.canUseFullScreenIntent() ?: true
+    }
+
+    private fun getSleepCallReadiness(): Map<String, Boolean> {
+        val notificationsEnabled = NotificationManagerCompat.from(this).areNotificationsEnabled()
+        val fullScreenAllowed = canUseFullScreenIntent()
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val ignoringBattery = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            pm?.isIgnoringBatteryOptimizations(packageName) ?: true
+        } else {
+            true
+        }
+        return mapOf(
+            "notificationsEnabled" to notificationsEnabled,
+            "fullScreenIntentAllowed" to fullScreenAllowed,
+            "ignoringBatteryOptimizations" to ignoringBattery,
+        )
+    }
+
+    private fun openAppSettings() {
+        val intent = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.parse("package:$packageName"),
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        startActivity(intent)
     }
 
     private fun openFullScreenIntentSettings() {
