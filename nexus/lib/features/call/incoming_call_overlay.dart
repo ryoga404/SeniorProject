@@ -32,13 +32,7 @@ class IncomingCallOverlay extends StatefulWidget {
   State<IncomingCallOverlay> createState() => _IncomingCallOverlayState();
 }
 
-class _IncomingCallOverlayState extends State<IncomingCallOverlay>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _pulseController = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 1100),
-  )..repeat(reverse: true);
-
+class _IncomingCallOverlayState extends State<IncomingCallOverlay> {
   bool _accepting = false;
 
   @override
@@ -59,7 +53,6 @@ class _IncomingCallOverlayState extends State<IncomingCallOverlay>
   @override
   void dispose() {
     widget.callCenter.removeListener(_onCallCenterChanged);
-    _pulseController.dispose();
     super.dispose();
   }
 
@@ -127,7 +120,6 @@ class _IncomingCallOverlayState extends State<IncomingCallOverlay>
                     key: kIncomingCallPopupKey,
                     call: incoming,
                     icons: widget.icons,
-                    pulse: _pulseController,
                     accepting: _accepting,
                     onAccept: () => _accept(incoming),
                     onDecline: _decline,
@@ -141,11 +133,11 @@ class _IncomingCallOverlayState extends State<IncomingCallOverlay>
   }
 }
 
-class _IncomingCallCard extends StatelessWidget {
+/// 着信中だけマウントされ、リングアニメーションを動かすカード（通常時・通話中は 0fps）。
+class _IncomingCallCard extends StatefulWidget {
   const _IncomingCallCard({
     super.key,
     required this.call,
-    required this.pulse,
     required this.accepting,
     required this.onAccept,
     required this.onDecline,
@@ -153,14 +145,35 @@ class _IncomingCallCard extends StatelessWidget {
   });
 
   final ActiveCallInfo call;
-  final Animation<double> pulse;
   final bool accepting;
   final VoidCallback onAccept;
   final VoidCallback onDecline;
   final UserIconCache? icons;
 
   @override
+  State<_IncomingCallCard> createState() => _IncomingCallCardState();
+}
+
+class _IncomingCallCardState extends State<_IncomingCallCard>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _pulse = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1100),
+  )..repeat(reverse: true);
+
+  @override
+  void dispose() {
+    _pulse.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final call = widget.call;
+    final accepting = widget.accepting;
+    final onAccept = widget.onAccept;
+    final onDecline = widget.onDecline;
+    final icons = widget.icons;
     final subtitle = call.isGroup
         ? '${call.startedByName}がグループ${call.kind.label}を開始しました'
         : '${call.kind.label}の着信';
@@ -177,14 +190,14 @@ class _IncomingCallCard extends StatelessWidget {
             Row(
               children: [
                 AnimatedBuilder(
-                  animation: pulse,
+                  animation: _pulse,
                   builder: (_, child) => Container(
                     padding: const EdgeInsets.all(3),
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
                       border: Border.all(
                         color: const Color(0xFF66BB6A).withValues(
-                          alpha: 0.35 + pulse.value * 0.65,
+                          alpha: 0.35 + _pulse.value * 0.65,
                         ),
                         width: 2.5,
                       ),

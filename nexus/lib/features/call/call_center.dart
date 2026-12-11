@@ -52,6 +52,8 @@ abstract class CallMediaSession extends ChangeNotifier {
   bool get isSpeakerOn;
   bool get canSwitchCamera;
   bool get canShareScreen;
+  bool get isLowBandwidthMode;
+  CallConnectionMetrics get metrics;
   String? get statusMessage;
   String? get errorMessage;
   List<CallParticipantView> get participants;
@@ -70,6 +72,7 @@ abstract class CallMediaSession extends ChangeNotifier {
   Future<void> switchCamera();
   Future<void> toggleScreenShare();
   Future<void> toggleSpeaker();
+  Future<void> toggleLowBandwidthMode();
   Future<void> disconnect();
 }
 

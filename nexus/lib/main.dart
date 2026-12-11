@@ -122,28 +122,36 @@ const Duration _pollInterval = Duration(seconds: 15);
 final GlobalKey<ScaffoldMessengerState> _messengerKey =
     GlobalKey<ScaffoldMessengerState>();
 
-/// アプリがバックグラウンドへ移った際にポーリングを一時停止し、
-/// Aurora Serverless の自動一時停止（0 ACU）を妨げないようにする。
+/// アプリがバックグラウンドへ移った際や通話中にポーリングを一時停止し、
+/// Aurora Serverless の自動一時停止（0 ACU）と通話中の音声・UIレスポンスを守る。
 class _PollingLifecycleObserver with WidgetsBindingObserver {
   _PollingLifecycleObserver(
     this.notificationCenter,
     this.chatCenter,
     this.callCenter,
-  );
+  ) {
+    callCenter.addListener(_syncPollingState);
+  }
 
   final NotificationCenter notificationCenter;
   final ChatCenter chatCenter;
   final CallCenter callCenter;
+  bool _appBackgrounded = false;
+
+  void _syncPollingState() {
+    final pausePolling = _appBackgrounded || callCenter.isInCall;
+    notificationCenter.setPollingPaused(pausePolling);
+    chatCenter.setPollingPaused(pausePolling);
+  }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    final paused =
+    _appBackgrounded =
         state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.detached;
-    notificationCenter.setPollingPaused(paused);
-    chatCenter.setPollingPaused(paused);
-    callCenter.setLifecyclePaused(paused);
+    _syncPollingState();
+    callCenter.setLifecyclePaused(_appBackgrounded);
   }
 }
 
