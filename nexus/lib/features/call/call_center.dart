@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import '../auth/auth_session.dart';
 import 'call_config.dart';
 import 'call_models.dart';
+import 'call_proximity.dart';
 import 'call_repository.dart';
 import 'call_ws_client.dart';
 
@@ -83,9 +84,13 @@ class CallCenter extends ChangeNotifier {
     required this.sessionFactory,
     AuthSession? session,
     CallSignalTransport? transport,
+    CallProximityController? proximityController,
+    this.pollInterval,
+    this.disconnectedPollInterval = const Duration(seconds: 5),
     this.incomingRingTimeout = const Duration(seconds: 45),
     this.heartbeatInterval = const Duration(seconds: 30),
-  }) : _session = session {
+  }) : _session = session,
+       _proximityController = proximityController ?? CallProximityController() {
     _transport =
         transport ??
         WebSocketCallSignalTransport(
@@ -99,10 +104,13 @@ class CallCenter extends ChangeNotifier {
 
   final CallRepository repository;
   final CallSessionFactory sessionFactory;
+  final Duration? pollInterval;
+  final Duration disconnectedPollInterval;
   final Duration incomingRingTimeout;
   final Duration heartbeatInterval;
 
   final AuthSession? _session;
+  final CallProximityController _proximityController;
   late final CallSignalTransport _transport;
   StreamSubscription<CallSignalEvent>? _signalSub;
 
@@ -112,6 +120,7 @@ class CallCenter extends ChangeNotifier {
   bool _paused = false;
 
   final Map<String, ActiveCallInfo> _activeCallsByRoom = {};
+  final Set<String> _handledIncomingCallIds = {};
   ActiveCallInfo? _incomingCall;
   ActiveCallInfo? _currentCall;
   CallMediaSession? _currentMedia;
@@ -121,6 +130,7 @@ class CallCenter extends ChangeNotifier {
 
   Timer? _incomingTimer;
   Timer? _heartbeatTimer;
+  Timer? _pollTimer;
 
   String? get userId => _userId;
   ActiveCallInfo? get incomingCall => _incomingCall;
@@ -152,13 +162,16 @@ class CallCenter extends ChangeNotifier {
     _incomingTimer?.cancel();
     _incomingCall = null;
     _activeCallsByRoom.clear();
+    _handledIncomingCallIds.clear();
 
     if (nextId == null) {
+      _stopPoll();
       unawaited(leaveCurrentCall());
       _transport.stop();
     } else if (!_paused) {
       _transport.start();
       unawaited(syncActiveCalls());
+      _schedulePoll();
     }
     notifyListeners();
   }
@@ -168,12 +181,59 @@ class CallCenter extends ChangeNotifier {
     if (_paused == paused) return;
     _paused = paused;
     if (_userId == null) return;
-    if (paused && !isInCall) {
-      _transport.stop();
-    } else if (!paused) {
+    if (paused) {
+      _stopPoll();
+      if (!isInCall) {
+        _transport.stop();
+      }
+    } else {
       _transport.start();
       unawaited(syncActiveCalls());
+      _schedulePoll();
     }
+  }
+
+  void _schedulePoll() {
+    _pollTimer?.cancel();
+    _pollTimer = null;
+    final baseInterval = pollInterval;
+    if (baseInterval == null ||
+        !kCallFeatureEnabled ||
+        _disposed ||
+        _userId == null ||
+        _paused ||
+        isInCall) {
+      return;
+    }
+    final delay = _transport.isConnected
+        ? baseInterval
+        : (disconnectedPollInterval < baseInterval
+              ? disconnectedPollInterval
+              : baseInterval);
+    _pollTimer = Timer(delay, () {
+      unawaited(_pollOnce());
+    });
+  }
+
+  Future<void> _pollOnce() async {
+    if (_disposed || _userId == null || _paused || isInCall) return;
+    await syncActiveCalls();
+    _schedulePoll();
+  }
+
+  void _stopPoll() {
+    _pollTimer?.cancel();
+    _pollTimer = null;
+  }
+
+  void _maybeShowIncomingFromSync(ActiveCallInfo call) {
+    if (!kCallFeatureEnabled) return;
+    if (_userId == null || isInCall) return;
+    if (call.startedBy == _userId) return;
+    if (call.participantIds.contains(_userId)) return;
+    if (_incomingCall?.callId == call.callId) return;
+    if (_handledIncomingCallIds.contains(call.callId)) return;
+    _showIncoming(call);
   }
 
   /// 参加中チャットルームのアクティブ通話一覧をサーバーと同期する。
@@ -185,10 +245,16 @@ class CallCenter extends ChangeNotifier {
       _activeCallsByRoom
         ..clear()
         ..addEntries(calls.map((c) => MapEntry(c.roomId, c)));
+      final activeIds = {for (final c in calls) c.callId};
+      _handledIncomingCallIds.removeWhere((id) => !activeIds.contains(id));
       // 着信中だった通話が終了していればポップアップも閉じる
       final incoming = _incomingCall;
       if (incoming != null && !_activeCallsByRoom.containsKey(incoming.roomId)) {
         _dismissIncoming();
+      }
+      // WebSocket の取りこぼし・復帰直後でも着信ポップアップを確実に表示する
+      for (final call in calls) {
+        _maybeShowIncomingFromSync(call);
       }
       notifyListeners();
     } catch (e) {
@@ -204,8 +270,12 @@ class CallCenter extends ChangeNotifier {
       if (_disposed) return;
       if (active == null) {
         _activeCallsByRoom.remove(roomId);
+        if (_incomingCall?.roomId == roomId) {
+          _dismissIncoming();
+        }
       } else {
         _activeCallsByRoom[roomId] = active;
+        _maybeShowIncomingFromSync(active);
       }
       notifyListeners();
     } catch (e) {
@@ -279,10 +349,40 @@ class CallCenter extends ChangeNotifier {
     _incomingTimer = Timer(incomingRingTimeout, () {
       if (_disposed) return;
       if (_incomingCall?.callId == call.callId) {
+        _handledIncomingCallIds.add(call.callId);
         _dismissIncoming();
         notifyListeners();
       }
     });
+  }
+
+  void _attachMedia(CallMediaSession media) {
+    _detachMedia();
+    _currentMedia = media;
+    media.addListener(_onMediaChanged);
+    _syncProximityLock();
+  }
+
+  void _detachMedia() {
+    final media = _currentMedia;
+    if (media != null) {
+      media.removeListener(_onMediaChanged);
+    }
+  }
+
+  void _onMediaChanged() {
+    _syncProximityLock();
+  }
+
+  void _syncProximityLock() {
+    final media = _currentMedia;
+    final shouldEnable =
+        !_disposed &&
+        _currentCall != null &&
+        media != null &&
+        !media.isSpeakerOn &&
+        !media.isCameraEnabled;
+    _proximityController.setEnabled(shouldEnable);
   }
 
   void _dismissIncoming() {
@@ -325,10 +425,12 @@ class CallCenter extends ChangeNotifier {
       final result = await repository.joinCall(roomId: roomId, kind: kind);
       final media = sessionFactory();
       final initialKind = result.startedNew ? kind : result.call.kind;
-      _currentMedia = media;
+      _handledIncomingCallIds.add(result.call.callId);
+      _stopPoll();
       _currentCall = result.call;
       _currentInitialKind = initialKind;
       _activeCallsByRoom[roomId] = result.call;
+      _attachMedia(media);
       _startHeartbeat(roomId);
       notifyListeners();
 
@@ -376,7 +478,7 @@ class CallCenter extends ChangeNotifier {
 
     final oldMedia = _currentMedia;
     final newMedia = sessionFactory();
-    _currentMedia = newMedia;
+    _attachMedia(newMedia);
     notifyListeners();
 
     if (oldMedia != null) {
@@ -390,6 +492,7 @@ class CallCenter extends ChangeNotifier {
         kind: _currentInitialKind,
       );
       if (_currentCall?.roomId != active.roomId || _currentMedia != newMedia) {
+        newMedia.removeListener(_onMediaChanged);
         unawaited(newMedia.disconnect().catchError((_) {}));
         newMedia.dispose();
         return;
@@ -425,6 +528,7 @@ class CallCenter extends ChangeNotifier {
   Future<void> declineIncomingCall() async {
     final incoming = _incomingCall;
     if (incoming == null) return;
+    _handledIncomingCallIds.add(incoming.callId);
     _dismissIncoming();
     notifyListeners();
     try {
@@ -460,8 +564,11 @@ class CallCenter extends ChangeNotifier {
     _heartbeatTimer?.cancel();
     _heartbeatTimer = null;
     final media = _currentMedia;
+    _detachMedia();
     _currentMedia = null;
     _currentCall = null;
+    _syncProximityLock();
+    _schedulePoll();
     if (media != null) {
       try {
         await media.disconnect();
@@ -494,10 +601,13 @@ class CallCenter extends ChangeNotifier {
     _session?.removeListener(_onSessionChanged);
     _incomingTimer?.cancel();
     _heartbeatTimer?.cancel();
+    _stopPoll();
     unawaited(_signalSub?.cancel());
     _transport.dispose();
     final media = _currentMedia;
+    _detachMedia();
     _currentMedia = null;
+    _proximityController.dispose();
     if (media != null) {
       unawaited(media.disconnect().catchError((_) {}));
       media.dispose();

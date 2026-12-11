@@ -25,13 +25,15 @@ class WebSocketCallSignalTransport implements CallSignalTransport {
   WebSocketCallSignalTransport({
     required this.repository,
     this.onReconnected,
-    this.pingInterval = const Duration(minutes: 4),
+    this.pingInterval = const Duration(seconds: 45),
+    this.pongTimeout = const Duration(seconds: 10),
     WebSocketChannel Function(Uri uri)? channelFactory,
   }) : _channelFactory = channelFactory ?? WebSocketChannel.connect;
 
   final CallRepository repository;
   final VoidCallback? onReconnected;
   final Duration pingInterval;
+  final Duration pongTimeout;
   final WebSocketChannel Function(Uri uri) _channelFactory;
 
   final StreamController<CallSignalEvent> _controller =
@@ -40,6 +42,7 @@ class WebSocketCallSignalTransport implements CallSignalTransport {
   WebSocketChannel? _channel;
   StreamSubscription<dynamic>? _sub;
   Timer? _pingTimer;
+  Timer? _pongTimer;
   Timer? _reconnectTimer;
 
   bool _running = false;
@@ -113,8 +116,17 @@ class WebSocketCallSignalTransport implements CallSignalTransport {
 
   void _onMessage(dynamic raw) {
     if (_disposed || raw == null) return;
+    _pongTimer?.cancel();
+    _pongTimer = null;
     try {
-      final decoded = raw is String ? jsonDecode(raw) : raw;
+      final dynamic decoded;
+      if (raw is String) {
+        decoded = jsonDecode(raw);
+      } else if (raw is List<int>) {
+        decoded = jsonDecode(utf8.decode(raw));
+      } else {
+        decoded = raw;
+      }
       if (decoded is Map<String, dynamic>) {
         final ev = CallSignalEvent.tryParse(decoded);
         if (ev != null) {
@@ -132,6 +144,11 @@ class WebSocketCallSignalTransport implements CallSignalTransport {
       final ch = _channel;
       if (ch == null || !_connected) return;
       try {
+        _pongTimer?.cancel();
+        _pongTimer = Timer(pongTimeout, () {
+          debugPrint('[通話WS] pong タイムアウトのため再接続します');
+          _handleDisconnect();
+        });
         ch.sink.add(jsonEncode({'action': 'ping'}));
       } catch (_) {
         _handleDisconnect();
@@ -160,6 +177,8 @@ class WebSocketCallSignalTransport implements CallSignalTransport {
     _connected = false;
     _pingTimer?.cancel();
     _pingTimer = null;
+    _pongTimer?.cancel();
+    _pongTimer = null;
     final sub = _sub;
     _sub = null;
     if (sub != null) unawaited(sub.cancel());

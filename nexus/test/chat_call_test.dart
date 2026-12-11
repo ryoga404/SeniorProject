@@ -7,6 +7,7 @@ import 'package:nexus/features/auth/auth_session.dart';
 import 'package:nexus/features/auth/user.dart';
 import 'package:nexus/features/call/call_center.dart';
 import 'package:nexus/features/call/call_models.dart';
+import 'package:nexus/features/call/call_proximity.dart';
 import 'package:nexus/features/call/call_repository.dart';
 import 'package:nexus/features/call/call_screen.dart';
 import 'package:nexus/features/call/call_ws_client.dart';
@@ -65,7 +66,10 @@ class _FakeSignalTransport implements CallSignalTransport {
 }
 
 class _FakeMediaSession extends CallMediaSession {
-  _FakeMediaSession({this.initialRemotes = const []});
+  _FakeMediaSession({
+    this.initialRemotes = const [],
+    bool initialSpeaker = true,
+  }) : _speaker = initialSpeaker;
 
   final List<CallParticipantView> initialRemotes;
 
@@ -73,7 +77,7 @@ class _FakeMediaSession extends CallMediaSession {
   bool _mic = true;
   bool _cam = false;
   bool _screen = false;
-  bool _speaker = true;
+  bool _speaker;
   bool _lowBandwidth = false;
   String _localId = '';
   String _localName = '';
@@ -496,6 +500,125 @@ void main() {
 
     callCenter.dispose();
     chatCenter.dispose();
+    callRepo.dispose();
+  });
+
+  testWidgets('WebSocket を取りこぼしても同期で着信ポップアップが出て、拒否後は再表示されない', (
+    tester,
+  ) async {
+    final session = await _signedInSession(_u2);
+    final me = session.currentUser!;
+    final transport = _FakeSignalTransport();
+    final callerId = 'caller-sync';
+    final callRepo = InMemoryCallRepository(
+      currentUserId: () => me.id,
+      userNames: {callerId: _u1.displayName, me.id: me.displayName},
+    );
+    callRepo.seedActiveCall(
+      ActiveCallInfo(
+        callId: 'call:sync1',
+        roomId: 'D:$callerId:${me.id}',
+        kind: CallKind.audio,
+        startedBy: callerId,
+        startedByName: _u1.displayName,
+        startedAt: DateTime.now(),
+        participantIds: [callerId],
+        roomKind: 'direct',
+        roomName: '',
+      ),
+    );
+    final callCenter = CallCenter(
+      repository: callRepo,
+      sessionFactory: () => _FakeMediaSession(initialSpeaker: false),
+      session: session,
+      transport: transport,
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: IncomingCallOverlay(
+          callCenter: callCenter,
+          child: const Scaffold(body: Center(child: Text('ホーム'))),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    expect(find.byKey(kIncomingCallPopupKey), findsOneWidget);
+
+    await tester.tap(find.byKey(kIncomingCallDeclineKey));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.byKey(kIncomingCallPopupKey), findsNothing);
+
+    // 同じ通話がまだ残っていても、一度拒否した着信は再同期で再表示されない
+    callRepo.seedActiveCall(
+      ActiveCallInfo(
+        callId: 'call:sync1',
+        roomId: 'D:$callerId:${me.id}',
+        kind: CallKind.audio,
+        startedBy: callerId,
+        startedByName: _u1.displayName,
+        startedAt: DateTime.now(),
+        participantIds: [callerId],
+        roomKind: 'direct',
+        roomName: '',
+      ),
+    );
+    await callCenter.syncActiveCalls();
+    await tester.pump();
+    expect(find.byKey(kIncomingCallPopupKey), findsNothing);
+
+    callCenter.dispose();
+    callRepo.dispose();
+  });
+
+  test('音声通話中は近接センサー消灯が有効になり、スピーカー・カメラON・通話終了で解除される', () async {
+    final session = await _signedInSession(_u1);
+    final me = session.currentUser!;
+    final transport = _FakeSignalTransport();
+    final callRepo = InMemoryCallRepository(
+      currentUserId: () => me.id,
+      userNames: {me.id: me.displayName, _u2.id: _u2.displayName},
+    );
+    late _FakeMediaSession media;
+    final states = <bool>[];
+    final proximity = CallProximityController(onSetEnabled: states.add);
+    final callCenter = CallCenter(
+      repository: callRepo,
+      sessionFactory: () {
+        media = _FakeMediaSession(initialSpeaker: false);
+        return media;
+      },
+      session: session,
+      transport: transport,
+      proximityController: proximity,
+    );
+
+    await callCenter.startOrJoinCall(
+      roomId: 'D:${me.id}:${_u2.id}',
+      kind: CallKind.audio,
+    );
+    expect(proximity.isEnabled, isTrue);
+
+    await media.toggleSpeaker();
+    expect(proximity.isEnabled, isFalse);
+
+    await media.toggleSpeaker();
+    expect(proximity.isEnabled, isTrue);
+
+    await media.toggleCamera();
+    expect(proximity.isEnabled, isFalse);
+
+    await media.toggleCamera();
+    expect(proximity.isEnabled, isTrue);
+
+    await callCenter.leaveCurrentCall();
+    expect(proximity.isEnabled, isFalse);
+    expect(states, [true, false, true, false, true, false]);
+
+    callCenter.dispose();
     callRepo.dispose();
   });
 }

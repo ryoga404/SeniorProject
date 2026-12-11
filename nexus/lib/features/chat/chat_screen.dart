@@ -866,6 +866,8 @@ class _ChatConversationState extends State<_ChatConversation> {
         _loadRoom();
         // 相手が読んだかどうか（既読マーク）を拾う
         _loadReads();
+        // WebSocket が切れていた場合でも進行中の通話バナーを拾えるように同期する
+        unawaited(widget.callCenter?.refreshRoomCall(widget.roomId));
       });
     }
     _loadRoom();
