@@ -1,0 +1,94 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'nexus/**'
+      - '.github/workflows/build-android-apk.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: android-apk-release
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Read Flutter version from .fvmrc
+        id: fvm
+        run: echo "version=$(jq -r '.flutter' nexus/.fvmrc)" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ steps.fvm.outputs.version }}
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        working-directory: nexus
+        run: flutter pub get
+
+      - name: Build Android APK
+        working-directory: nexus
+        env:
+          API_BASE_URL: ${{ vars.API_BASE_URL }}
+        run: |
+          ARGS=(--release --no-tree-shake-icons)
+          if [ -n "$API_BASE_URL" ]; then
+            ARGS+=("--dart-define=API_BASE_URL=$API_BASE_URL")
+          fi
+          flutter build apk "${ARGS[@]}"
+
+      - name: Verify APK output
+        run: test -f nexus/build/app/outputs/flutter-apk/app-release.apk
+
+      - name: Publish latest APK to GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          APK_SRC="nexus/build/app/outputs/flutter-apk/app-release.apk"
+          APK_OUT="nexus/build/app/outputs/flutter-apk/nexus-latest.apk"
+          cp "$APK_SRC" "$APK_OUT"
+
+          NOTES=$(cat <<EOF
+          Latest Android APK built from \`main\`.
+
+          - Commit: ${GITHUB_SHA}
+          - Updated: $(date -u '+%Y-%m-%d %H:%M:%S UTC')
+          EOF
+          )
+
+          if gh release view latest >/dev/null 2>&1; then
+            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/latest" \
+              -f sha="${GITHUB_SHA}" \
+              -F force=true
+            gh release upload latest "$APK_OUT" --clobber
+            gh release edit latest \
+              --title "Latest Android APK" \
+              --notes "$NOTES"
+          else
+            gh release create latest "$APK_OUT" \
+              --title "Latest Android APK" \
+              --notes "$NOTES" \
+              --target "${GITHUB_SHA}"
+          fi
