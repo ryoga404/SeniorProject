@@ -15,6 +15,8 @@ from typing import Any
 import boto3
 from botocore.exceptions import ClientError
 
+import push_dispatcher
+
 _ddb_client = None
 _apigw_client = None
 _CONN_TTL_SECONDS = 2 * 3600
@@ -173,8 +175,41 @@ def _connections_for_user(user_id: str) -> list[str]:
     return conns
 
 
+def _push_registrations_for_user(user_id: str) -> list[dict[str, str]]:
+    resp = _ddb().query(
+        TableName=_table_name(),
+        IndexName="user_id-index",
+        KeyConditionExpression="user_id = :uid AND begins_with(pk, :prefix)",
+        ExpressionAttributeValues={
+            ":uid": {"S": user_id},
+            ":prefix": {"S": "PUSH#"},
+        },
+    )
+    regs: list[dict[str, str]] = []
+    for item in resp.get("Items") or []:
+        pk = str((item.get("pk") or {}).get("S") or "")
+        token = str((item.get("token") or {}).get("S") or "")
+        platform = str((item.get("platform") or {}).get("S") or "")
+        token_type = str((item.get("token_type") or {}).get("S") or "")
+        environment = str((item.get("environment") or {}).get("S") or "production")
+        app_id = str((item.get("app_id") or {}).get("S") or "")
+        if pk and token and token_type:
+            regs.append(
+                {
+                    "pk": pk,
+                    "token": token,
+                    "platform": platform,
+                    "token_type": token_type,
+                    "environment": environment,
+                    "app_id": app_id,
+                }
+            )
+    return regs
+
+
 def _handle_stream(event: dict[str, Any]) -> dict[str, Any]:
     delivered = 0
+    push_delivered = 0
     for record in event.get("Records") or []:
         if record.get("eventName") != "INSERT":
             continue
@@ -185,6 +220,8 @@ def _handle_stream(event: dict[str, Any]) -> dict[str, Any]:
             continue
         data = payload_json.encode("utf-8")
         seen_conns: set[str] = set()
+        seen_push_pks: set[str] = set()
+        push_regs: list[dict[str, str]] = []
         for uid in targets:
             for cid in _connections_for_user(uid):
                 if cid in seen_conns:
@@ -192,7 +229,33 @@ def _handle_stream(event: dict[str, Any]) -> dict[str, Any]:
                 seen_conns.add(cid)
                 if _post_safe(cid, data):
                     delivered += 1
-    return {"delivered": delivered}
+            for reg in _push_registrations_for_user(uid):
+                pk = reg["pk"]
+                if pk in seen_push_pks:
+                    continue
+                seen_push_pks.add(pk)
+                push_regs.append(reg)
+
+        if push_regs:
+            try:
+                envelope = json.loads(payload_json)
+            except json.JSONDecodeError:
+                envelope = None
+            if isinstance(envelope, dict):
+                sent_count, invalid_pks = push_dispatcher.dispatch_call_event(
+                    envelope,
+                    push_regs,
+                )
+                push_delivered += sent_count
+                for pk in invalid_pks:
+                    try:
+                        _ddb().delete_item(
+                            TableName=_table_name(),
+                            Key={"pk": {"S": pk}},
+                        )
+                    except Exception:
+                        pass
+    return {"delivered": delivered, "pushDelivered": push_delivered}
 
 
 def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:

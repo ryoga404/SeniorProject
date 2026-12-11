@@ -118,12 +118,20 @@ fi
 
 if [[ -f "${LAMBDA_DIR}/ws_handler.py" ]]; then
   echo "==> Step 4b: Packaging and updating WebSocket Lambda code..."
+  WS_VENDOR_DIR="${LAMBDA_DIR}/_vendor_ws"
+  mkdir -p "${WS_VENDOR_DIR}"
+  if [[ -f "${LAMBDA_DIR}/ws_requirements.txt" && ! -d "${WS_VENDOR_DIR}/rsa" ]]; then
+    python3 -m pip install --quiet --upgrade --target "${WS_VENDOR_DIR}" -r "${LAMBDA_DIR}/ws_requirements.txt"
+  fi
   WS_LAMBDA_NAME="$(aws cloudformation describe-stacks --profile "${PROFILE}" --region "${REGION}" \
     --stack-name "${STACK_NAME}" \
     --query "Stacks[0].Outputs[?OutputKey=='CallWsFunctionName'].OutputValue" --output text)"
   WS_TMP_DIR="$(mktemp -d -t nexus-ws-lambda-build)"
   WS_TMP_ZIP="${WS_TMP_DIR}.zip"
+  cp -R "${WS_VENDOR_DIR}/." "${WS_TMP_DIR}/" 2>/dev/null || true
   cp "${LAMBDA_DIR}/ws_handler.py" "${WS_TMP_DIR}/"
+  cp "${LAMBDA_DIR}/push_dispatcher.py" "${WS_TMP_DIR}/"
+  cp "${LAMBDA_DIR}/fcm_sender.py" "${WS_TMP_DIR}/"
   (
     cd "${WS_TMP_DIR}"
     zip -rq "${WS_TMP_ZIP}" . -x "**/__pycache__/*" "*.pyc"

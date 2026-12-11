@@ -8,6 +8,7 @@ import 'package:nexus/features/auth/user.dart';
 import 'package:nexus/features/call/call_center.dart';
 import 'package:nexus/features/call/call_models.dart';
 import 'package:nexus/features/call/call_proximity.dart';
+import 'package:nexus/features/call/call_push_service.dart';
 import 'package:nexus/features/call/call_repository.dart';
 import 'package:nexus/features/call/call_screen.dart';
 import 'package:nexus/features/call/call_ws_client.dart';
@@ -618,6 +619,134 @@ void main() {
     expect(proximity.isEnabled, isFalse);
     expect(states, [true, false, true, false, true, false]);
 
+    callCenter.dispose();
+    callRepo.dispose();
+  });
+
+  test('着信時に標準着信音が開始され、拒否・終了で停止しプッシュトークンも登録/解除される', () async {
+    final session = await _signedInSession(_u2);
+    final me = session.currentUser!;
+    final transport = _FakeSignalTransport();
+    final callRepo = InMemoryCallRepository(
+      currentUserId: () => me.id,
+      userNames: {'caller-ring': _u1.displayName, me.id: me.displayName},
+    );
+    final ringEvents = <String>[];
+    final endedCallIds = <String>[];
+    const fakeReg = PushRegistration(
+      token: 'fcm-test-token-1',
+      platform: 'android',
+      tokenType: 'fcm',
+      appId: 'com.kcsk.nexus',
+    );
+    final pushService = CallPushService(
+      onStartRinging: () => ringEvents.add('start'),
+      onStopRinging: () => ringEvents.add('stop'),
+      onReportCallEnded: endedCallIds.add,
+      initialRegistrationLoader: () async => fakeReg,
+    );
+    final callCenter = CallCenter(
+      repository: callRepo,
+      sessionFactory: () => _FakeMediaSession(initialSpeaker: false),
+      session: session,
+      transport: transport,
+      pushService: pushService,
+    );
+
+    // 初期プッシュトークン登録の非同期完了を待つ
+    await Future<void>.delayed(Duration.zero);
+    expect(callRepo.registeredPushTokens.length, 1);
+    expect(callRepo.registeredPushTokens.first.token, 'fcm-test-token-1');
+
+    transport.emit(
+      CallSignalEvent(
+        type: 'call.incoming',
+        call: ActiveCallInfo(
+          callId: 'call:ring1',
+          roomId: 'D:caller-ring:${me.id}',
+          kind: CallKind.audio,
+          startedBy: 'caller-ring',
+          startedByName: _u1.displayName,
+          startedAt: DateTime.now(),
+          participantIds: const ['caller-ring'],
+          roomKind: 'direct',
+          roomName: '',
+        ),
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(ringEvents, ['start']);
+
+    await callCenter.declineIncomingCall();
+    expect(ringEvents, ['start', 'stop']);
+    expect(endedCallIds, contains('call:ring1'));
+
+    session.logout();
+    await Future<void>.delayed(Duration.zero);
+    expect(callRepo.registeredPushTokens, isEmpty);
+
+    callCenter.dispose();
+    callRepo.dispose();
+  });
+
+  testWidgets('ロック画面着信の応答アクションを受け取ると自動で通話画面へ参加する', (
+    tester,
+  ) async {
+    final session = await _signedInSession(_u2);
+    final me = session.currentUser!;
+    final transport = _FakeSignalTransport();
+    final callerId = 'caller-lock';
+    final roomId = 'D:$callerId:${me.id}';
+    final callRepo = InMemoryCallRepository(
+      currentUserId: () => me.id,
+      userNames: {callerId: _u1.displayName, me.id: me.displayName},
+    );
+    callRepo.seedActiveCall(
+      ActiveCallInfo(
+        callId: 'call:lock1',
+        roomId: roomId,
+        kind: CallKind.audio,
+        startedBy: callerId,
+        startedByName: _u1.displayName,
+        startedAt: DateTime.now(),
+        participantIds: [callerId],
+        roomKind: 'direct',
+        roomName: '',
+      ),
+    );
+    final pushService = CallPushService(
+      onStartRinging: () {},
+      onStopRinging: () {},
+      pendingActionLoader: () async => NativeCallAction(
+        action: 'accept',
+        callId: 'call:lock1',
+        roomId: roomId,
+        kind: CallKind.audio,
+      ),
+    );
+    final callCenter = CallCenter(
+      repository: callRepo,
+      sessionFactory: () => _FakeMediaSession(initialSpeaker: false),
+      session: session,
+      transport: transport,
+      pushService: pushService,
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: IncomingCallOverlay(
+          callCenter: callCenter,
+          child: const Scaffold(body: Center(child: Text('ホーム'))),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.byKey(kCallScreenKey), findsOneWidget);
+    expect(callCenter.isInCall, isTrue);
+
+    await callCenter.leaveCurrentCall();
     callCenter.dispose();
     callRepo.dispose();
   });

@@ -3,5 +3,6 @@
 .wrangler/
 .dev.vars*
 aws/lambda/_vendor/
+aws/lambda/_vendor_ws/
 **/__pycache__/
 *.pyc

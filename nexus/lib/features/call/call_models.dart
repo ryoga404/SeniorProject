@@ -247,3 +247,81 @@ class CallConnectionMetrics {
   /// 映像受信ビットレート（kbps）
   final int? videoKbps;
 }
+
+/// 端末の着信プッシュ登録情報（Android FCM / 将来 iOS APNs VoIP 共通）。
+@immutable
+class PushRegistration {
+  const PushRegistration({
+    required this.token,
+    required this.platform,
+    required this.tokenType,
+    this.environment = 'production',
+    this.appId = '',
+  });
+
+  final String token;
+  final String platform;
+  final String tokenType;
+  final String environment;
+  final String appId;
+
+  Map<String, Object?> toJson() => {
+    'token': token,
+    'platform': platform,
+    'tokenType': tokenType,
+    'environment': environment,
+    if (appId.isNotEmpty) 'appId': appId,
+  };
+
+  Map<String, String> toQuery() => {
+    'token': token,
+    'platform': platform,
+    'tokenType': tokenType,
+  };
+
+  static PushRegistration? tryFromMap(Map<Object?, Object?>? raw) {
+    if (raw == null) return null;
+    final token = (raw['token'] as String?)?.trim() ?? '';
+    final platform = (raw['platform'] as String?)?.trim() ?? '';
+    final tokenType = (raw['tokenType'] as String?)?.trim() ?? '';
+    if (token.isEmpty || platform.isEmpty || tokenType.isEmpty) return null;
+    return PushRegistration(
+      token: token,
+      platform: platform,
+      tokenType: tokenType,
+      environment: (raw['environment'] as String?)?.trim() ?? 'production',
+      appId: (raw['appId'] as String?)?.trim() ?? '',
+    );
+  }
+}
+
+/// ロック画面着信 UI / 通知 / CallKit からの応答・拒否アクション。
+@immutable
+class NativeCallAction {
+  const NativeCallAction({
+    required this.action,
+    required this.callId,
+    required this.roomId,
+    required this.kind,
+  });
+
+  final String action;
+  final String callId;
+  final String roomId;
+  final CallKind kind;
+
+  bool get isAccept => action == 'accept';
+
+  static NativeCallAction? tryFromMap(Map<Object?, Object?>? raw) {
+    if (raw == null) return null;
+    final action = (raw['action'] as String?)?.trim() ?? '';
+    final roomId = (raw['roomId'] as String?)?.trim() ?? '';
+    if (action.isEmpty || roomId.isEmpty) return null;
+    return NativeCallAction(
+      action: action,
+      callId: (raw['callId'] as String?)?.trim() ?? '',
+      roomId: roomId,
+      kind: CallKind.fromApi(raw['kind'] as String?),
+    );
+  }
+}

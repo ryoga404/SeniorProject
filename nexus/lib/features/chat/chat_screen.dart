@@ -358,6 +358,7 @@ class _ChatScreenState extends State<ChatScreen> {
                     child: Column(
                       children: [
                         _buildHeader(),
+                        _buildFullScreenPermissionBanner(),
                         Expanded(child: content),
                       ],
                     ),
@@ -365,8 +366,60 @@ class _ChatScreenState extends State<ChatScreen> {
                 : SafeArea(
                     top: !shellEmbedded,
                     bottom: false,
-                    child: content,
+                    child: Column(
+                      children: [
+                        _buildFullScreenPermissionBanner(),
+                        Expanded(child: content),
+                      ],
+                    ),
                   ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildFullScreenPermissionBanner() {
+    final center = widget.callCenter;
+    if (center == null) return const SizedBox.shrink();
+    return ListenableBuilder(
+      listenable: center,
+      builder: (context, _) {
+        if (!center.needsFullScreenCallPermission) {
+          return const SizedBox.shrink();
+        }
+        return Material(
+          color: const Color(0xFFFFF8E1),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: Row(
+              children: [
+                const Icon(
+                  Icons.notifications_active_outlined,
+                  size: 18,
+                  color: Color(0xFFE65100),
+                ),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text(
+                    'スリープ中に着信画面を表示するには「全画面通知」を許可してください',
+                    style: TextStyle(fontSize: 12, color: Color(0xFF4E342E)),
+                  ),
+                ),
+                TextButton(
+                  onPressed: () =>
+                      unawaited(center.openFullScreenCallPermissionSettings()),
+                  child: const Text('設定を開く'),
+                ),
+                IconButton(
+                  tooltip: '閉じる',
+                  iconSize: 18,
+                  visualDensity: VisualDensity.compact,
+                  onPressed: center.dismissFullScreenCallPermissionNotice,
+                  icon: const Icon(Icons.close),
+                ),
+              ],
+            ),
           ),
         );
       },

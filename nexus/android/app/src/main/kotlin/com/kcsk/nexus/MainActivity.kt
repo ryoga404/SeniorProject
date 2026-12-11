@@ -1,0 +1,253 @@
+package com.kcsk.nexus
+
+import android.app.NotificationManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import android.provider.Settings
+import com.google.firebase.FirebaseApp
+import com.google.firebase.messaging.FirebaseMessaging
+import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+
+class MainActivity : FlutterActivity() {
+    private var proximityWakeLock: PowerManager.WakeLock? = null
+    private var pushChannel: MethodChannel? = null
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        val messenger = flutterEngine.dartExecutor.binaryMessenger
+
+        MethodChannel(messenger, PROXIMITY_CHANNEL).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "setEnabled" -> {
+                    val enabled = call.argument<Boolean>("enabled") ?: false
+                    setProximityScreenOffEnabled(enabled)
+                    result.success(null)
+                }
+                else -> result.notImplemented()
+            }
+        }
+
+        MethodChannel(messenger, RINGTONE_CHANNEL).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "startRinging" -> {
+                    CallRingtonePlayer.start(this)
+                    result.success(null)
+                }
+                "stopRinging" -> {
+                    CallRingtonePlayer.stop()
+                    result.success(null)
+                }
+                else -> result.notImplemented()
+            }
+        }
+
+        val channel = MethodChannel(messenger, PUSH_CHANNEL)
+        channel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "getPushRegistration" -> handleGetPushRegistration(result)
+                "consumePendingAction" -> result.success(CallPushState.consumePendingAction())
+                "saveApiConfig" -> {
+                    val baseUrl = call.argument<String>("baseUrl")
+                    val authToken = call.argument<String>("authToken")
+                    CallPushState.saveApiConfig(this, baseUrl, authToken)
+                    result.success(null)
+                }
+                "reportCallConnected" -> {
+                    CallRingtonePlayer.stop()
+                    result.success(null)
+                }
+                "reportCallEnded" -> {
+                    val callId = call.argument<String>("callId")
+                    IncomingCallService.stop(this, callId)
+                    result.success(null)
+                }
+                "canUseFullScreenIntent" -> {
+                    result.success(canUseFullScreenIntent())
+                }
+                "openFullScreenIntentSettings" -> {
+                    openFullScreenIntentSettings()
+                    result.success(null)
+                }
+                else -> result.notImplemented()
+            }
+        }
+        pushChannel = channel
+        activePushChannel = channel
+
+        captureIntentAction(intent, notifyFlutter = false)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        CallPushState.isAppInForeground = true
+    }
+
+    override fun onPause() {
+        CallPushState.isAppInForeground = false
+        super.onPause()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureIntentAction(intent, notifyFlutter = true)
+    }
+
+    override fun onDestroy() {
+        if (activePushChannel === pushChannel) {
+            activePushChannel = null
+        }
+        releaseProximityWakeLock()
+        super.onDestroy()
+    }
+
+    private fun captureIntentAction(intent: Intent?, notifyFlutter: Boolean) {
+        val action = intent?.getStringExtra(EXTRA_CALL_ACTION) ?: return
+        val callId = intent.getStringExtra(IncomingCallService.EXTRA_CALL_ID).orEmpty()
+        val roomId = intent.getStringExtra(IncomingCallService.EXTRA_ROOM_ID).orEmpty()
+        val kind = intent.getStringExtra(IncomingCallService.EXTRA_KIND).orEmpty().ifBlank { "audio" }
+        intent.removeExtra(EXTRA_CALL_ACTION)
+        if (roomId.isBlank()) return
+
+        val payload = mapOf(
+            "action" to action,
+            "callId" to callId,
+            "roomId" to roomId,
+            "kind" to kind,
+        )
+        if (notifyFlutter && pushChannel != null) {
+            CallPushState.consumePendingAction()
+            mainHandler.post {
+                pushChannel?.invokeMethod("onCallAction", payload)
+            }
+        } else {
+            CallPushState.setPendingAction(payload)
+        }
+    }
+
+    private fun handleGetPushRegistration(result: MethodChannel.Result) {
+        if (FirebaseApp.getApps(this).isEmpty()) {
+            val cached = CallPushState.getSavedFcmToken(this)
+            result.success(cached?.let { buildRegistrationMap(it) })
+            return
+        }
+        try {
+            FirebaseMessaging.getInstance().token
+                .addOnSuccessListener { token ->
+                    if (!token.isNullOrBlank()) {
+                        CallPushState.saveFcmToken(this, token)
+                        result.success(buildRegistrationMap(token))
+                    } else {
+                        result.success(null)
+                    }
+                }
+                .addOnFailureListener {
+                    val cached = CallPushState.getSavedFcmToken(this)
+                    result.success(cached?.let { buildRegistrationMap(it) })
+                }
+        } catch (_: Exception) {
+            result.success(null)
+        }
+    }
+
+    private fun canUseFullScreenIntent(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            return true
+        }
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        return nm?.canUseFullScreenIntent() ?: true
+    }
+
+    private fun openFullScreenIntentSettings() {
+        val targetIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            Intent(
+                Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
+                Uri.parse("package:$packageName"),
+            )
+        } else {
+            Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:$packageName"),
+            )
+        }
+        targetIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            startActivity(targetIntent)
+        } catch (_: Exception) {
+            val fallback = Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:$packageName"),
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(fallback)
+        }
+    }
+
+    private fun setProximityScreenOffEnabled(enabled: Boolean) {
+        if (enabled) {
+            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+            if (!pm.isWakeLockLevelSupported(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK)) {
+                return
+            }
+            val lock = proximityWakeLock ?: pm.newWakeLock(
+                PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK,
+                "nexus:call_proximity",
+            ).also {
+                it.setReferenceCounted(false)
+                proximityWakeLock = it
+            }
+            if (!lock.isHeld) {
+                lock.acquire()
+            }
+        } else {
+            releaseProximityWakeLock()
+        }
+    }
+
+    private fun releaseProximityWakeLock() {
+        val lock = proximityWakeLock ?: return
+        if (lock.isHeld) {
+            lock.release(PowerManager.RELEASE_FLAG_WAIT_FOR_NO_PROXIMITY)
+        }
+    }
+
+    companion object {
+        private const val PROXIMITY_CHANNEL = "nexus/call_proximity"
+        private const val RINGTONE_CHANNEL = "nexus/call_ringtone"
+        private const val PUSH_CHANNEL = "nexus/call_push"
+        const val EXTRA_CALL_ACTION = "nexus_call_action"
+
+        private val mainHandler = Handler(Looper.getMainLooper())
+
+        @Volatile
+        private var activePushChannel: MethodChannel? = null
+
+        private fun buildRegistrationMap(token: String): Map<String, String> = mapOf(
+            "token" to token,
+            "platform" to "android",
+            "tokenType" to "fcm",
+            "environment" to "production",
+            "appId" to "com.kcsk.nexus",
+        )
+
+        fun notifyTokenRefresh(token: String) {
+            val ch = activePushChannel ?: return
+            mainHandler.post {
+                ch.invokeMethod("onPushTokenRefresh", buildRegistrationMap(token))
+            }
+        }
+
+        fun notifyForegroundPushEvent(data: Map<String, String>) {
+            val ch = activePushChannel ?: return
+            mainHandler.post {
+                ch.invokeMethod("onForegroundPush", data)
+            }
+        }
+    }
+}

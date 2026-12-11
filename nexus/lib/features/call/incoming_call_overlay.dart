@@ -39,6 +39,9 @@ class _IncomingCallOverlayState extends State<IncomingCallOverlay> {
   void initState() {
     super.initState();
     widget.callCenter.addListener(_onCallCenterChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _maybeHandleAutoAccept();
+    });
   }
 
   @override
@@ -65,7 +68,45 @@ class _IncomingCallOverlayState extends State<IncomingCallOverlay> {
         SnackBar(content: Text(notice)),
       );
     }
+    _maybeHandleAutoAccept();
     setState(() {});
+  }
+
+  void _maybeHandleAutoAccept() {
+    if (!mounted || _accepting) return;
+    final pending = widget.callCenter.takePendingAutoAccept();
+    if (pending == null || !pending.isAccept) return;
+    unawaited(_acceptNativeAction(pending));
+  }
+
+  Future<void> _acceptNativeAction(NativeCallAction action) async {
+    if (_accepting) return;
+    setState(() => _accepting = true);
+    try {
+      await widget.callCenter.startOrJoinCall(
+        roomId: action.roomId,
+        kind: action.kind,
+      );
+      if (!mounted) return;
+      unawaited(
+        Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            fullscreenDialog: true,
+            builder: (_) => CallScreen(
+              callCenter: widget.callCenter,
+              icons: widget.icons,
+            ),
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text('通話への参加に失敗しました: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _accepting = false);
+    }
   }
 
   Future<void> _accept(ActiveCallInfo call) async {

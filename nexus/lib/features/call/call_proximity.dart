@@ -15,7 +15,7 @@ class CallProximityController {
   }) : _channel = channel ?? _defaultChannel;
 
   static const MethodChannel _defaultChannel = MethodChannel(
-    'com.example.nexus/call_proximity',
+    'nexus/call_proximity',
   );
 
   final MethodChannel _channel;
@@ -32,7 +32,11 @@ class CallProximityController {
       hook(enabled);
       return;
     }
-    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    if (kIsWeb ||
+        (defaultTargetPlatform != TargetPlatform.android &&
+            defaultTargetPlatform != TargetPlatform.iOS)) {
+      return;
+    }
     unawaited(
       _channel
           .invokeMethod<void>('setEnabled', {'enabled': enabled})

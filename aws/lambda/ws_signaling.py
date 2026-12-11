@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import secrets
@@ -10,12 +11,17 @@ import uuid
 from typing import Any
 
 import boto3
+from botocore.exceptions import ClientError
 
 from errors import ApiError
 
 _ddb_client = None
 _TICKET_TTL_SECONDS = 60
 _EVENT_TTL_SECONDS = 300
+_PUSH_TOKEN_TTL_SECONDS = 30 * 86400
+_VALID_PLATFORMS = {"android", "ios"}
+_VALID_TOKEN_TYPES = {"fcm", "apns_voip"}
+_VALID_ENVIRONMENTS = {"production", "sandbox"}
 
 
 def _region() -> str:
@@ -59,6 +65,90 @@ def issue_ws_ticket(user_id: str) -> dict[str, Any]:
         "wsUrl": url,
         "expiresIn": _TICKET_TTL_SECONDS,
     }
+
+
+def _push_pk(platform: str, token_type: str, token: str) -> str:
+    digest = hashlib.sha256(token.encode("utf-8")).hexdigest()[:32]
+    return f"PUSH#{platform}#{token_type}#{digest}"
+
+
+def register_push_token(
+    *,
+    user_id: str,
+    token: str,
+    platform: str,
+    token_type: str,
+    environment: str = "production",
+    app_id: str = "",
+) -> dict[str, Any]:
+    """Stores an Android FCM or iOS APNs VoIP device push token in WsStateTable."""
+    table = (os.environ.get("WS_STATE_TABLE") or "").strip()
+    if not table:
+        raise ApiError(
+            503,
+            "WS_SIGNALING_UNCONFIGURED",
+            "プッシュ着信サーバーが設定されていません",
+        )
+    clean_token = token.strip()
+    clean_platform = platform.strip().lower()
+    clean_type = token_type.strip().lower()
+    clean_env = (environment or "production").strip().lower()
+    clean_app_id = app_id.strip()
+
+    if not clean_token or len(clean_token) > 4096:
+        raise ApiError(400, "INVALID_PUSH_TOKEN", "プッシュトークンが不正です")
+    if clean_platform not in _VALID_PLATFORMS:
+        raise ApiError(400, "INVALID_PUSH_PLATFORM", "platform は android または ios を指定してください")
+    if clean_type not in _VALID_TOKEN_TYPES:
+        raise ApiError(400, "INVALID_PUSH_TOKEN_TYPE", "tokenType は fcm または apns_voip を指定してください")
+    if clean_env not in _VALID_ENVIRONMENTS:
+        clean_env = "production"
+
+    now = int(time.time())
+    pk = _push_pk(clean_platform, clean_type, clean_token)
+    item: dict[str, Any] = {
+        "pk": {"S": pk},
+        "user_id": {"S": user_id},
+        "token": {"S": clean_token},
+        "platform": {"S": clean_platform},
+        "token_type": {"S": clean_type},
+        "environment": {"S": clean_env},
+        "updated_at": {"N": str(now)},
+        "expires_at": {"N": str(now + _PUSH_TOKEN_TTL_SECONDS)},
+    }
+    if clean_app_id:
+        item["app_id"] = {"S": clean_app_id}
+    _client().put_item(TableName=table, Item=item)
+    return {"registered": True, "platform": clean_platform, "tokenType": clean_type}
+
+
+def unregister_push_token(
+    *,
+    user_id: str,
+    token: str,
+    platform: str,
+    token_type: str,
+) -> dict[str, Any]:
+    """Removes a device push token owned by user_id from WsStateTable."""
+    table = (os.environ.get("WS_STATE_TABLE") or "").strip()
+    clean_token = token.strip()
+    clean_platform = platform.strip().lower()
+    clean_type = token_type.strip().lower()
+    if not table or not clean_token or clean_platform not in _VALID_PLATFORMS or clean_type not in _VALID_TOKEN_TYPES:
+        return {"unregistered": False}
+    pk = _push_pk(clean_platform, clean_type, clean_token)
+    try:
+        _client().delete_item(
+            TableName=table,
+            Key={"pk": {"S": pk}},
+            ConditionExpression="user_id = :uid",
+            ExpressionAttributeValues={":uid": {"S": user_id}},
+        )
+        return {"unregistered": True}
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+            return {"unregistered": False}
+        raise
 
 
 def publish_call_event(

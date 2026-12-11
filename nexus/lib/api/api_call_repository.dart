@@ -109,4 +109,25 @@ class ApiCallRepository implements CallRepository {
       _rethrowCall(e);
     }
   }
+
+  @override
+  Future<void> registerPushToken(PushRegistration registration) async {
+    try {
+      await _client.postJson('/chat/push-tokens', body: registration.toJson());
+    } on ApiException catch (e) {
+      _rethrowCall(e);
+    }
+  }
+
+  @override
+  Future<void> unregisterPushToken(PushRegistration registration) async {
+    try {
+      await _client.deleteJson(
+        '/chat/push-tokens',
+        query: registration.toQuery(),
+      );
+    } on ApiException catch (e) {
+      _rethrowCall(e);
+    }
+  }
 }

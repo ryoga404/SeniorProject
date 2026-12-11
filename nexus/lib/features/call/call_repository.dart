@@ -29,6 +29,12 @@ abstract class CallRepository {
 
   /// 着信を拒否する（1対1は通話終了、グループは自身のみ拒否）
   Future<bool> declineCall(String roomId);
+
+  /// スリープ時着信用プッシュトークンを登録する（Android FCM / 将来 iOS APNs VoIP 共通）
+  Future<void> registerPushToken(PushRegistration registration) async {}
+
+  /// ログアウト時に端末のプッシュトークンを解除する
+  Future<void> unregisterPushToken(PushRegistration registration) async {}
 }
 
 /// テスト・オフライン検証向けのメモリ実装。
@@ -50,6 +56,7 @@ class InMemoryCallRepository implements CallRepository {
   final String livekitUrl;
 
   final Map<String, ActiveCallInfo> _activeByRoom = {};
+  final List<PushRegistration> registeredPushTokens = [];
   final StreamController<CallSignalEvent> _events =
       StreamController<CallSignalEvent>.broadcast();
   int _seq = 0;
@@ -183,6 +190,21 @@ class InMemoryCallRepository implements CallRepository {
       return true;
     }
     return false;
+  }
+
+  @override
+  Future<void> registerPushToken(PushRegistration registration) async {
+    registeredPushTokens.removeWhere(
+      (r) => r.platform == registration.platform && r.token == registration.token,
+    );
+    registeredPushTokens.add(registration);
+  }
+
+  @override
+  Future<void> unregisterPushToken(PushRegistration registration) async {
+    registeredPushTokens.removeWhere(
+      (r) => r.platform == registration.platform && r.token == registration.token,
+    );
   }
 
   void dispose() {

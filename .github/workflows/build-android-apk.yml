@@ -56,6 +56,17 @@ jobs:
         working-directory: nexus
         run: flutter pub get
 
+      - name: Decode Firebase google-services.json if configured
+        env:
+          GOOGLE_SERVICES_B64: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON_BASE64 }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_B64" ]; then
+            printf '%s' "$GOOGLE_SERVICES_B64" | base64 --decode > nexus/android/app/google-services.json
+            echo "Placed nexus/android/app/google-services.json from secret."
+          else
+            echo "ANDROID_GOOGLE_SERVICES_JSON_BASE64 is not set; building without FCM config."
+          fi
+
       - name: Build Android APK
         working-directory: nexus
         env:

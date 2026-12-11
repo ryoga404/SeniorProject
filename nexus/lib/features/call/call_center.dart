@@ -6,6 +6,7 @@ import '../auth/auth_session.dart';
 import 'call_config.dart';
 import 'call_models.dart';
 import 'call_proximity.dart';
+import 'call_push_service.dart';
 import 'call_repository.dart';
 import 'call_ws_client.dart';
 
@@ -85,12 +86,16 @@ class CallCenter extends ChangeNotifier {
     AuthSession? session,
     CallSignalTransport? transport,
     CallProximityController? proximityController,
+    CallPushService? pushService,
+    this.apiBaseUrl,
+    this.authTokenProvider,
     this.pollInterval,
     this.disconnectedPollInterval = const Duration(seconds: 5),
     this.incomingRingTimeout = const Duration(seconds: 45),
     this.heartbeatInterval = const Duration(seconds: 30),
   }) : _session = session,
-       _proximityController = proximityController ?? CallProximityController() {
+       _proximityController = proximityController ?? CallProximityController(),
+       _pushService = pushService ?? CallPushService() {
     _transport =
         transport ??
         WebSocketCallSignalTransport(
@@ -98,12 +103,19 @@ class CallCenter extends ChangeNotifier {
           onReconnected: () => unawaited(syncActiveCalls()),
         );
     _signalSub = _transport.events.listen(_onSignalEvent);
+    _tokenRefreshSub = _pushService.tokenRefreshes.listen(_onPushTokenRefreshed);
+    _nativeActionSub = _pushService.callActions.listen(_onNativeCallAction);
+    _foregroundPushSub = _pushService.foregroundPushes.listen(
+      _onForegroundPush,
+    );
     session?.addListener(_onSessionChanged);
     _onSessionChanged();
   }
 
   final CallRepository repository;
   final CallSessionFactory sessionFactory;
+  final String? apiBaseUrl;
+  final String? Function()? authTokenProvider;
   final Duration? pollInterval;
   final Duration disconnectedPollInterval;
   final Duration incomingRingTimeout;
@@ -111,8 +123,12 @@ class CallCenter extends ChangeNotifier {
 
   final AuthSession? _session;
   final CallProximityController _proximityController;
+  final CallPushService _pushService;
   late final CallSignalTransport _transport;
   StreamSubscription<CallSignalEvent>? _signalSub;
+  StreamSubscription<PushRegistration>? _tokenRefreshSub;
+  StreamSubscription<NativeCallAction>? _nativeActionSub;
+  StreamSubscription<Map<String, String>>? _foregroundPushSub;
 
   String? _userId;
   String _displayName = '';
@@ -127,6 +143,10 @@ class CallCenter extends ChangeNotifier {
   CallKind _currentInitialKind = CallKind.audio;
   String? _lastNoticeMessage;
   bool _joining = false;
+  PushRegistration? _registeredPush;
+  NativeCallAction? _pendingAutoAccept;
+  bool _needsFullScreenCallPermission = false;
+  bool _fullScreenNoticeDismissed = false;
 
   Timer? _incomingTimer;
   Timer? _heartbeatTimer;
@@ -139,6 +159,26 @@ class CallCenter extends ChangeNotifier {
   bool get isInCall => _currentCall != null;
   bool get isJoining => _joining;
   String? get lastNoticeMessage => _lastNoticeMessage;
+  NativeCallAction? get pendingAutoAccept => _pendingAutoAccept;
+  bool get needsFullScreenCallPermission =>
+      kCallFeatureEnabled &&
+      _needsFullScreenCallPermission &&
+      !_fullScreenNoticeDismissed;
+
+  NativeCallAction? takePendingAutoAccept() {
+    final action = _pendingAutoAccept;
+    _pendingAutoAccept = null;
+    return action;
+  }
+
+  Future<void> openFullScreenCallPermissionSettings() =>
+      _pushService.openFullScreenIntentSettings();
+
+  void dismissFullScreenCallPermissionNotice() {
+    if (_fullScreenNoticeDismissed) return;
+    _fullScreenNoticeDismissed = true;
+    notifyListeners();
+  }
 
   Map<String, ActiveCallInfo> get activeCallsByRoom =>
       Map.unmodifiable(_activeCallsByRoom);
@@ -161,19 +201,113 @@ class CallCenter extends ChangeNotifier {
     _userId = nextId;
     _incomingTimer?.cancel();
     _incomingCall = null;
+    _pushService.stopRinging();
     _activeCallsByRoom.clear();
     _handledIncomingCallIds.clear();
 
     if (nextId == null) {
       _stopPoll();
+      _pendingAutoAccept = null;
+      _needsFullScreenCallPermission = false;
+      unawaited(_unregisterCurrentPushToken());
+      unawaited(_syncNativeApiConfig(signedIn: false));
       unawaited(leaveCurrentCall());
       _transport.stop();
-    } else if (!_paused) {
-      _transport.start();
-      unawaited(syncActiveCalls());
-      _schedulePoll();
+    } else {
+      unawaited(_syncNativeApiConfig(signedIn: true));
+      if (kCallFeatureEnabled) {
+        unawaited(_registerPushTokenIfAvailable());
+        unawaited(_refreshFullScreenPermission());
+        unawaited(_checkPendingNativeAction());
+      }
+      if (!_paused) {
+        _transport.start();
+        unawaited(syncActiveCalls());
+        _schedulePoll();
+      }
     }
     notifyListeners();
+  }
+
+  Future<void> _syncNativeApiConfig({required bool signedIn}) async {
+    final baseUrl = apiBaseUrl;
+    if (baseUrl == null || baseUrl.isEmpty) return;
+    await _pushService.saveApiConfig(
+      baseUrl: baseUrl,
+      authToken: signedIn ? authTokenProvider?.call() : null,
+    );
+  }
+
+  Future<void> _registerPushTokenIfAvailable() async {
+    if (_disposed || _userId == null || !kCallFeatureEnabled) return;
+    final reg = await _pushService.getPushRegistration();
+    if (_disposed || _userId == null || reg == null) return;
+    await _submitPushRegistration(reg);
+  }
+
+  Future<void> _submitPushRegistration(PushRegistration reg) async {
+    if (_disposed || _userId == null || !kCallFeatureEnabled) return;
+    try {
+      await repository.registerPushToken(reg);
+      if (!_disposed) {
+        _registeredPush = reg;
+      }
+    } catch (e) {
+      debugPrint('[通話Push] トークン登録に失敗: $e');
+    }
+  }
+
+  Future<void> _unregisterCurrentPushToken() async {
+    final reg = _registeredPush;
+    _registeredPush = null;
+    if (reg == null) return;
+    try {
+      await repository.unregisterPushToken(reg);
+    } catch (e) {
+      debugPrint('[通話Push] トークン解除に失敗: $e');
+    }
+  }
+
+  void _onPushTokenRefreshed(PushRegistration reg) {
+    unawaited(_submitPushRegistration(reg));
+  }
+
+  Future<void> _checkPendingNativeAction() async {
+    if (_disposed || _userId == null || !kCallFeatureEnabled) return;
+    final action = await _pushService.consumePendingAction();
+    if (_disposed || action == null) return;
+    _onNativeCallAction(action);
+  }
+
+  void _onNativeCallAction(NativeCallAction action) {
+    if (_disposed || _userId == null || !kCallFeatureEnabled) return;
+    if (action.isAccept) {
+      if (action.callId.isNotEmpty) {
+        _handledIncomingCallIds.add(action.callId);
+      }
+      _dismissIncoming();
+      _pendingAutoAccept = action;
+      notifyListeners();
+    }
+  }
+
+  void _onForegroundPush(Map<String, String> data) {
+    if (_disposed || _userId == null) return;
+    final type = data['type'];
+    if (type == 'call.incoming' || type == 'call.ended' || type == 'call.declined') {
+      unawaited(syncActiveCalls());
+    }
+  }
+
+  Future<void> _refreshFullScreenPermission() async {
+    if (_disposed || _userId == null || !kCallFeatureEnabled) return;
+    final canUse = await _pushService.canUseFullScreenIntent();
+    if (_disposed) return;
+    final nextNeeds = !canUse;
+    if (nextNeeds != _needsFullScreenCallPermission) {
+      _needsFullScreenCallPermission = nextNeeds;
+      notifyListeners();
+    }
   }
 
   /// バックグラウンド移行時に WebSocket を停止・復帰時に再接続する（通話中は維持）。
@@ -190,6 +324,10 @@ class CallCenter extends ChangeNotifier {
       _transport.start();
       unawaited(syncActiveCalls());
       _schedulePoll();
+      if (kCallFeatureEnabled) {
+        unawaited(_refreshFullScreenPermission());
+        unawaited(_checkPendingNativeAction());
+      }
     }
   }
 
@@ -346,6 +484,7 @@ class CallCenter extends ChangeNotifier {
   void _showIncoming(ActiveCallInfo call) {
     _incomingTimer?.cancel();
     _incomingCall = call;
+    _pushService.startRinging();
     _incomingTimer = Timer(incomingRingTimeout, () {
       if (_disposed) return;
       if (_incomingCall?.callId == call.callId) {
@@ -388,7 +527,12 @@ class CallCenter extends ChangeNotifier {
   void _dismissIncoming() {
     _incomingTimer?.cancel();
     _incomingTimer = null;
+    final prevCallId = _incomingCall?.callId;
     _incomingCall = null;
+    _pushService.stopRinging();
+    if (prevCallId != null && prevCallId.isNotEmpty) {
+      unawaited(_pushService.reportCallEnded(prevCallId));
+    }
   }
 
   /// チャットルームから通話を開始、または進行中の通話へ参加する。
@@ -432,6 +576,7 @@ class CallCenter extends ChangeNotifier {
       _activeCallsByRoom[roomId] = result.call;
       _attachMedia(media);
       _startHeartbeat(roomId);
+      unawaited(_pushService.reportCallConnected(result.call.callId));
       notifyListeners();
 
       unawaited(
@@ -563,11 +708,16 @@ class CallCenter extends ChangeNotifier {
   Future<void> _teardownMediaOnly() async {
     _heartbeatTimer?.cancel();
     _heartbeatTimer = null;
+    final endedCallId = _currentCall?.callId;
     final media = _currentMedia;
     _detachMedia();
     _currentMedia = null;
     _currentCall = null;
     _syncProximityLock();
+    _pushService.stopRinging();
+    if (endedCallId != null && endedCallId.isNotEmpty) {
+      unawaited(_pushService.reportCallEnded(endedCallId));
+    }
     _schedulePoll();
     if (media != null) {
       try {
@@ -603,11 +753,15 @@ class CallCenter extends ChangeNotifier {
     _heartbeatTimer?.cancel();
     _stopPoll();
     unawaited(_signalSub?.cancel());
+    unawaited(_tokenRefreshSub?.cancel());
+    unawaited(_nativeActionSub?.cancel());
+    unawaited(_foregroundPushSub?.cancel());
     _transport.dispose();
     final media = _currentMedia;
     _detachMedia();
     _currentMedia = null;
     _proximityController.dispose();
+    _pushService.dispose();
     if (media != null) {
       unawaited(media.disconnect().catchError((_) {}));
       media.dispose();

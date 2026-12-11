@@ -56,6 +56,7 @@ android/gradlew
 android/gradlew.bat
 android/local.properties
 android/key.properties
+android/app/google-services.json
 *.keystore
 *.jks
 

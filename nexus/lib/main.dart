@@ -264,6 +264,8 @@ Future<void> main() async {
     repository: callRepository,
     sessionFactory: LiveKitCallSession.new,
     session: session,
+    apiBaseUrl: apiClient.baseUrl,
+    authTokenProvider: () => apiClient.token,
     pollInterval: _pollInterval,
   );
 

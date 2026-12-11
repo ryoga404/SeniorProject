@@ -68,6 +68,7 @@ class _FakeDynamoDb:
         TableName: str,
         Key: dict[str, Any],
         ConditionExpression: str | None = None,
+        ExpressionAttributeValues: dict[str, Any] | None = None,
         ReturnValues: str | None = None,
     ) -> dict[str, Any]:
         table = self.items.setdefault(TableName, {})
@@ -75,6 +76,11 @@ class _FakeDynamoDb:
         assert key is not None
         if ConditionExpression and "attribute_exists" in ConditionExpression and key not in table:
             raise ClientError({"Error": {"Code": "ConditionalCheckFailedException"}}, "DeleteItem")
+        if ConditionExpression and "user_id = :uid" in ConditionExpression:
+            expected_uid = (ExpressionAttributeValues or {}).get(":uid", {}).get("S")
+            existing = table.get(key)
+            if not existing or (existing.get("user_id") or {}).get("S") != expected_uid:
+                raise ClientError({"Error": {"Code": "ConditionalCheckFailedException"}}, "DeleteItem")
         old = table.pop(key, None)
         return {"Attributes": old} if ReturnValues == "ALL_OLD" and old else {}
 
@@ -623,6 +629,184 @@ class WsHandlerTests(unittest.TestCase):
         self.assertEqual(self.fake_apigw.sent[0][1]["type"], "pong")
         new_exp = int(self.fake_ddb.items["nexus-test-ws-state"]["CONN#cid-1"]["expires_at"]["N"])
         self.assertGreater(new_exp, int(time.time()))
+
+    def test_register_and_unregister_push_tokens_for_android_and_ios(self) -> None:
+        with mock.patch.object(ws_signaling, "_ddb_client", self.fake_ddb):
+            with mock.patch.dict(os.environ, {"WS_STATE_TABLE": "nexus-test-ws-state"}):
+                status, res = call_routes.handle(
+                    "POST",
+                    "/chat/push-tokens",
+                    {
+                        "token": "fcm-tok-1",
+                        "platform": "android",
+                        "tokenType": "fcm",
+                        "appId": "com.kcsk.nexus",
+                    },
+                    {},
+                    {"user_id": "u2"},
+                )
+                self.assertEqual(status, 200)
+                self.assertTrue(res["registered"])
+
+                status_ios, res_ios = call_routes.handle(
+                    "POST",
+                    "/chat/push-tokens",
+                    {
+                        "token": "apns-voip-tok-1",
+                        "platform": "ios",
+                        "tokenType": "apns_voip",
+                        "environment": "sandbox",
+                        "appId": "com.kcsk.nexus",
+                    },
+                    {},
+                    {"user_id": "u2"},
+                )
+                self.assertEqual(status_ios, 200)
+                self.assertEqual(res_ios["tokenType"], "apns_voip")
+
+                # Another user must not be able to delete u2's token
+                _, other_del = call_routes.handle(
+                    "DELETE",
+                    "/chat/push-tokens",
+                    {"token": "fcm-tok-1", "platform": "android", "tokenType": "fcm"},
+                    {},
+                    {"user_id": "u1"},
+                )
+                self.assertFalse(other_del["unregistered"])
+
+                # Owner can unregister
+                _, own_del = call_routes.handle(
+                    "DELETE",
+                    "/chat/push-tokens",
+                    {"token": "fcm-tok-1", "platform": "android", "tokenType": "fcm"},
+                    {},
+                    {"user_id": "u2"},
+                )
+                self.assertTrue(own_del["unregistered"])
+
+    def test_stream_dispatches_fcm_push_and_deletes_unregistered_tokens(self) -> None:
+        import fcm_sender
+
+        now = int(time.time())
+        self.fake_ddb.put_item(
+            TableName="nexus-test-ws-state",
+            Item={
+                "pk": {"S": "PUSH#android#fcm#live"},
+                "user_id": {"S": "u2"},
+                "token": {"S": "tok-live"},
+                "platform": {"S": "android"},
+                "token_type": {"S": "fcm"},
+                "environment": {"S": "production"},
+                "expires_at": {"N": str(now + 3600)},
+            },
+        )
+        self.fake_ddb.put_item(
+            TableName="nexus-test-ws-state",
+            Item={
+                "pk": {"S": "PUSH#android#fcm#dead"},
+                "user_id": {"S": "u2"},
+                "token": {"S": "tok-dead"},
+                "platform": {"S": "android"},
+                "token_type": {"S": "fcm"},
+                "environment": {"S": "production"},
+                "expires_at": {"N": str(now + 3600)},
+            },
+        )
+        self.fake_ddb.put_item(
+            TableName="nexus-test-ws-state",
+            Item={
+                "pk": {"S": "PUSH#ios#apns_voip#future"},
+                "user_id": {"S": "u2"},
+                "token": {"S": "tok-ios"},
+                "platform": {"S": "ios"},
+                "token_type": {"S": "apns_voip"},
+                "environment": {"S": "production"},
+                "app_id": {"S": "com.kcsk.nexus"},
+                "expires_at": {"N": str(now + 3600)},
+            },
+        )
+        sent_payloads: list[tuple[str, dict[str, str]]] = []
+
+        def fake_send(*, token: str, data: dict[str, str], ttl_seconds: int = 45) -> str:
+            sent_payloads.append((token, data))
+            return "sent" if token == "tok-live" else "invalid_token"
+
+        stream_event = {
+            "Records": [
+                {
+                    "eventName": "INSERT",
+                    "dynamodb": {
+                        "NewImage": {
+                            "target_user_ids": {"SS": ["u2"]},
+                            "payload_json": {
+                                "S": json.dumps(
+                                    {
+                                        "type": "call.incoming",
+                                        "call": {
+                                            "callId": "call:1",
+                                            "roomId": "D:u1:u2",
+                                            "kind": "audio",
+                                            "startedBy": "u1",
+                                            "startedByName": "田中 太郎",
+                                            "roomKind": "direct",
+                                            "roomName": "",
+                                        },
+                                    }
+                                )
+                            },
+                        }
+                    },
+                }
+            ]
+        }
+        with mock.patch.object(fcm_sender, "send_call_push", side_effect=fake_send):
+            result = ws_handler.lambda_handler(stream_event, None)
+
+        self.assertEqual(result["pushDelivered"], 1)
+        self.assertEqual(len(sent_payloads), 2)
+        self.assertEqual(sent_payloads[0][1]["type"], "call.incoming")
+        self.assertEqual(sent_payloads[0][1]["startedByName"], "田中 太郎")
+        self.assertNotIn("PUSH#android#fcm#dead", self.fake_ddb.items["nexus-test-ws-state"])
+        self.assertIn("PUSH#android#fcm#live", self.fake_ddb.items["nexus-test-ws-state"])
+        self.assertIn("PUSH#ios#apns_voip#future", self.fake_ddb.items["nexus-test-ws-state"])
+
+    def test_fcm_sender_signs_valid_rs256_jwt_from_pkcs8_pem(self) -> None:
+        import fcm_sender
+        import rsa
+
+        def _der_len(n: int) -> bytes:
+            if n < 0x80:
+                return bytes([n])
+            b = n.to_bytes((n.bit_length() + 7) // 8, "big")
+            return bytes([0x80 | len(b)]) + b
+
+        pub, priv = rsa.newkeys(1024)
+        pkcs1_der = priv.save_pkcs1(format="DER")
+        # Wrap PKCS#1 inside PKCS#8 PrivateKeyInfo DER
+        version = b"\x02\x01\x00"
+        alg_id = b"\x30\x0d\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x01\x01\x05\x00"
+        octet = b"\x04" + _der_len(len(pkcs1_der)) + pkcs1_der
+        body = version + alg_id + octet
+        pkcs8_der = b"\x30" + _der_len(len(body)) + body
+        pkcs8_pem = (
+            "-----BEGIN PRIVATE KEY-----\n"
+            + base64.b64encode(pkcs8_der).decode("ascii")
+            + "\n-----END PRIVATE KEY-----\n"
+        )
+
+        token = fcm_sender._sign_rs256_jwt(
+            client_email="test@example.iam.gserviceaccount.com",
+            private_key_pem=pkcs8_pem,
+            token_uri="https://oauth2.googleapis.com/token",
+            now=1700000000,
+        )
+        parts = token.split(".")
+        self.assertEqual(len(parts), 3)
+        sig = _b64url_decode(parts[2])
+        self.assertEqual(
+            rsa.verify(f"{parts[0]}.{parts[1]}".encode("ascii"), sig, pub),
+            "SHA-256",
+        )
 
 
 if __name__ == "__main__":

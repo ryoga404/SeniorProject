@@ -183,6 +183,12 @@ Resources:
                 Resource:
                   - !GetAtt WsStateTable.Arn
                   - !GetAtt CallEventsTable.Arn
+              - Sid: CallPushTokenDelete
+                Effect: Allow
+                Action:
+                  - dynamodb:DeleteItem
+                Resource:
+                  - !GetAtt WsStateTable.Arn
 
   ApiLambdaFunction:
     Type: AWS::Lambda::Function
@@ -423,6 +429,11 @@ Resources:
                 Action:
                   - execute-api:ManageConnections
                 Resource: !Sub 'arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${WsApi}/prod/POST/@connections/*'
+              - Sid: PushCredentialsRead
+                Effect: Allow
+                Action:
+                  - ssm:GetParameter
+                Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/nexus/push/*'
 
   CallWsFunction:
     Type: AWS::Lambda::Function
@@ -444,6 +455,8 @@ Resources:
         Variables:
           WS_STATE_TABLE: !Ref WsStateTable
           WS_MANAGEMENT_ENDPOINT: !Sub 'https://${WsApi}.execute-api.${AWS::Region}.amazonaws.com/prod'
+          FCM_SERVICE_ACCOUNT_PARAM: '/nexus/push/fcm-service-account'
+          APNS_VOIP_CONFIG_PARAM: '/nexus/push/apns-voip-config'
       Code:
         ZipFile: |
           import json

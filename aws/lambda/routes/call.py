@@ -212,6 +212,29 @@ def handle(
     if path == "/chat/ws-ticket" and method == "POST":
         return 200, ws_signaling.issue_ws_ticket(uid)
 
+    if path == "/chat/push-tokens" and method == "POST":
+        return 200, ws_signaling.register_push_token(
+            user_id=uid,
+            token=str(body.get("token") or ""),
+            platform=str(body.get("platform") or ""),
+            token_type=str(body.get("tokenType") or body.get("token_type") or ""),
+            environment=str(body.get("environment") or "production"),
+            app_id=str(body.get("appId") or body.get("app_id") or ""),
+        )
+
+    if path == "/chat/push-tokens" and method == "DELETE":
+        return 200, ws_signaling.unregister_push_token(
+            user_id=uid,
+            token=str(body.get("token") or query.get("token") or ""),
+            platform=str(body.get("platform") or query.get("platform") or ""),
+            token_type=str(
+                body.get("tokenType")
+                or body.get("token_type")
+                or query.get("tokenType")
+                or ""
+            ),
+        )
+
     if path == "/chat/calls/active" and method == "GET":
         now_ts = auth_jwt.now_iso()
         rows = db.query(
