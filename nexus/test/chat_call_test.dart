@@ -129,6 +129,7 @@ class _FakeMediaSession extends CallMediaSession {
     required CallKind initialKind,
     required String localIdentity,
     required String localDisplayName,
+    bool isGroup = false,
   }) async {
     _localId = localIdentity;
     _localName = localDisplayName;

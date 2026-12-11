@@ -40,37 +40,19 @@ class CallScreen extends StatefulWidget {
 }
 
 class _CallScreenState extends State<CallScreen> {
-  Timer? _clockTimer;
-  Duration _elapsed = Duration.zero;
   bool _popped = false;
   bool _hadRemoteParticipant = false;
-  bool _autoHangupTriggered = false;
 
   @override
   void initState() {
     super.initState();
     widget.callCenter.addListener(_onCallCenterChanged);
-    _updateElapsed();
-    _clockTimer = Timer.periodic(
-      const Duration(seconds: 1),
-      (_) => _updateElapsed(),
-    );
   }
 
   @override
   void dispose() {
-    _clockTimer?.cancel();
     widget.callCenter.removeListener(_onCallCenterChanged);
     super.dispose();
-  }
-
-  void _updateElapsed() {
-    final startedAt = widget.callCenter.currentCall?.startedAt;
-    if (startedAt == null || !mounted) return;
-    final diff = DateTime.now().difference(startedAt);
-    setState(() {
-      _elapsed = diff.isNegative ? Duration.zero : diff;
-    });
   }
 
   void _onCallCenterChanged() {
@@ -90,16 +72,6 @@ class _CallScreenState extends State<CallScreen> {
     if (mounted) {
       Navigator.of(context).pop();
     }
-  }
-
-  String _formatElapsed(Duration d) {
-    final totalSecs = d.inSeconds;
-    final hours = totalSecs ~/ 3600;
-    final mins = (totalSecs % 3600) ~/ 60;
-    final secs = totalSecs % 60;
-    String two(int n) => n.toString().padLeft(2, '0');
-    if (hours > 0) return '$hours:${two(mins)}:${two(secs)}';
-    return '${two(mins)}:${two(secs)}';
   }
 
   @override
@@ -195,32 +167,9 @@ class _CallScreenState extends State<CallScreen> {
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
       child: Row(
         children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.1),
-              borderRadius: BorderRadius.circular(20),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  call.kind.isVideo ? Icons.videocam : Icons.call,
-                  size: 15,
-                  color: const Color(0xFF81C784),
-                ),
-                const SizedBox(width: 6),
-                Text(
-                  _formatElapsed(_elapsed),
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.w600,
-                    fontSize: 13,
-                    fontFeatures: [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ],
-            ),
+          _CallElapsedBadge(
+            startedAt: call.startedAt,
+            isVideo: call.kind.isVideo,
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -392,34 +341,15 @@ class _CallScreenState extends State<CallScreen> {
       _hadRemoteParticipant = true;
     }
 
-    // 1対1通話で相手が一度参加した後に退出した場合、WebSocket 通知を待たずに自動終了する
-    if (!call.isGroup && _hadRemoteParticipant && remotes.isEmpty) {
-      if (!_autoHangupTriggered) {
-        _autoHangupTriggered = true;
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) unawaited(_hangUp());
-        });
-      }
-      return const Center(
-        child: Text(
-          '相手が通話を終了しました',
-          style: TextStyle(
-            color: Colors.white,
-            fontSize: 16,
-            fontWeight: FontWeight.w500,
-          ),
-        ),
-      );
-    }
-
-    // 相手がまだ参加していない待機状態
+    // 相手がまだ参加していない、または回線切替・TURNフォールバック等で一時的に再接続中の状態
+    // （相手が実際に終了ボタンを押した場合はサーバーからの call.ended で即座に画面が閉じる）
     if (remotes.isEmpty) {
       final local = locals.isNotEmpty ? locals.first : null;
       final waitingLabel = call.isGroup
           ? (_hadRemoteParticipant
               ? '他の参加者が退出しました（参加待ち）'
               : 'メンバーの参加を待っています…')
-          : '相手を呼び出しています…';
+          : (_hadRemoteParticipant ? '相手の接続を待っています…' : '相手を呼び出しています…');
       return Stack(
         children: [
           Center(
@@ -575,6 +505,87 @@ class _CallScreenState extends State<CallScreen> {
             active: true,
             danger: true,
             onPressed: _hangUp,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 経過時間だけ毎秒更新する独立ウィジェット（映像レンダラの再描画を避けてカクつきを防ぐ）。
+class _CallElapsedBadge extends StatefulWidget {
+  const _CallElapsedBadge({
+    required this.startedAt,
+    required this.isVideo,
+  });
+
+  final DateTime startedAt;
+  final bool isVideo;
+
+  @override
+  State<_CallElapsedBadge> createState() => _CallElapsedBadgeState();
+}
+
+class _CallElapsedBadgeState extends State<_CallElapsedBadge> {
+  Timer? _timer;
+  Duration _elapsed = Duration.zero;
+
+  @override
+  void initState() {
+    super.initState();
+    _tick();
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  void _tick() {
+    if (!mounted) return;
+    final diff = DateTime.now().difference(widget.startedAt);
+    setState(() {
+      _elapsed = diff.isNegative ? Duration.zero : diff;
+    });
+  }
+
+  String _format(Duration d) {
+    final totalSecs = d.inSeconds;
+    final hours = totalSecs ~/ 3600;
+    final mins = (totalSecs % 3600) ~/ 60;
+    final secs = totalSecs % 60;
+    String two(int n) => n.toString().padLeft(2, '0');
+    if (hours > 0) return '$hours:${two(mins)}:${two(secs)}';
+    return '${two(mins)}:${two(secs)}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.1),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            widget.isVideo ? Icons.videocam : Icons.call,
+            size: 15,
+            color: const Color(0xFF81C784),
+          ),
+          const SizedBox(width: 6),
+          Text(
+            _format(_elapsed),
+            style: const TextStyle(
+              color: Colors.white,
+              fontWeight: FontWeight.w600,
+              fontSize: 13,
+              fontFeatures: [FontFeature.tabularFigures()],
+            ),
           ),
         ],
       ),

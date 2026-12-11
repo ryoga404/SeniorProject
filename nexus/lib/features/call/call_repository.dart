@@ -21,8 +21,8 @@ abstract class CallRepository {
     required CallKind kind,
   });
 
-  /// 通話参加中の生存通知（heartbeat）
-  Future<void> heartbeat(String roomId);
+  /// 通話参加中の生存通知（heartbeat）。通話がまだ進行中なら true、終了済みなら false
+  Future<bool> heartbeat(String roomId);
 
   /// 通話から退出する（最後の1人が抜けると通話終了）
   Future<bool> leaveCall(String roomId);
@@ -128,7 +128,7 @@ class InMemoryCallRepository implements CallRepository {
   }
 
   @override
-  Future<void> heartbeat(String roomId) async {}
+  Future<bool> heartbeat(String roomId) async => _activeByRoom.containsKey(roomId);
 
   @override
   Future<bool> leaveCall(String roomId) async {
