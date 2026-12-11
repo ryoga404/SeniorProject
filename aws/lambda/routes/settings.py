@@ -1,4 +1,4 @@
-"""Settings routes (ApiAcademicConfigStore)."""
+"""Settings routes (ApiAcademicConfigStore & ApiTimetablePeriodConfigStore)."""
 
 from __future__ import annotations
 
@@ -10,9 +10,18 @@ from errors import ApiError
 from routes.common import is_admin
 
 ACADEMIC_CONFIG_KEY = "academic_config"
+TIMETABLE_CONFIG_KEY = "timetable_config"
 MAX_ACADEMIC_TERMS = 6
 MAX_ACADEMIC_GRADES = 12
 COMMON_GRADE_LABEL = "共通"
+MAX_TIMETABLE_PERIODS = 8
+DEFAULT_TIMETABLE_PERIODS: tuple[dict[str, int], ...] = (
+    {"period": 1, "startMinute": 540, "endMinute": 630},
+    {"period": 2, "startMinute": 640, "endMinute": 730},
+    {"period": 3, "startMinute": 780, "endMinute": 870},
+    {"period": 4, "startMinute": 880, "endMinute": 970},
+    {"period": 5, "startMinute": 980, "endMinute": 1070},
+)
 
 
 def _parse_academic_config(body: dict[str, Any]) -> dict[str, Any]:
@@ -81,6 +90,77 @@ def _parse_academic_config(body: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _default_timetable_config() -> dict[str, Any]:
+    return {"periods": [dict(item) for item in DEFAULT_TIMETABLE_PERIODS]}
+
+
+def _is_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _parse_timetable_config(body: dict[str, Any]) -> dict[str, Any]:
+    raw_periods = body.get("periods")
+    if not isinstance(raw_periods, list):
+        raise ApiError(400, "INVALID_TIMETABLE_CONFIG", "時限の一覧（periods）が不正です")
+    if not raw_periods or len(raw_periods) > MAX_TIMETABLE_PERIODS:
+        raise ApiError(
+            400,
+            "INVALID_TIMETABLE_CONFIG",
+            f"時限数は1〜{MAX_TIMETABLE_PERIODS}の範囲で設定してください",
+        )
+
+    periods: list[dict[str, int]] = []
+    previous_end = 0
+    for index, item in enumerate(raw_periods, start=1):
+        if not isinstance(item, dict):
+            raise ApiError(400, "INVALID_TIMETABLE_CONFIG", "時限の形式が不正です")
+        raw_period = item.get("period")
+        start_minute = item.get("startMinute")
+        end_minute = item.get("endMinute")
+        if not _is_int(raw_period) or raw_period != index:
+            raise ApiError(400, "INVALID_TIMETABLE_CONFIG", "時限番号が連番ではありません")
+        if not _is_int(start_minute) or not _is_int(end_minute):
+            raise ApiError(400, "INVALID_TIMETABLE_CONFIG", "各時限の開始・終了時刻を正しく設定してください")
+        if start_minute < 0 or start_minute >= 1440 or end_minute <= start_minute or end_minute > 1440:
+            raise ApiError(400, "INVALID_TIMETABLE_CONFIG", "各時限の開始・終了時刻を正しく設定してください")
+        if start_minute < previous_end:
+            raise ApiError(400, "INVALID_TIMETABLE_CONFIG", "時限の時間帯が重ならないように設定してください")
+        previous_end = end_minute
+        periods.append(
+            {
+                "period": index,
+                "startMinute": start_minute,
+                "endMinute": end_minute,
+            }
+        )
+
+    return {"periods": periods}
+
+
+def load_timetable_config(tx_id: str | None = None) -> dict[str, Any]:
+    row = db.query_one(
+        "SELECT value FROM app_config WHERE key = :key LIMIT 1",
+        {"key": TIMETABLE_CONFIG_KEY},
+        tx_id=tx_id,
+    )
+    if not row or not row.get("value"):
+        return _default_timetable_config()
+    try:
+        parsed = json.loads(row["value"])
+    except (TypeError, json.JSONDecodeError):
+        return _default_timetable_config()
+    if not isinstance(parsed, dict):
+        return _default_timetable_config()
+    try:
+        return _parse_timetable_config(parsed)
+    except ApiError:
+        return _default_timetable_config()
+
+
+def get_timetable_period_count(tx_id: str | None = None) -> int:
+    return len(load_timetable_config(tx_id=tx_id)["periods"])
+
+
 def handle(
     method: str,
     path: str,
@@ -88,39 +168,64 @@ def handle(
     query: dict[str, str],
     caller: dict[str, Any] | None,
 ) -> tuple[int, Any] | None:
-    if path != "/settings/academic":
+    if path == "/settings/academic":
+        assert caller is not None
+
+        if method == "GET":
+            row = db.query_one(
+                "SELECT value FROM app_config WHERE key = :key LIMIT 1",
+                {"key": ACADEMIC_CONFIG_KEY},
+            )
+            if not row or not row.get("value"):
+                raise ApiError(404, "ACADEMIC_CONFIG_NOT_FOUND", "学期・学年の設定がまだ保存されていません")
+            try:
+                parsed = json.loads(row["value"])
+            except (TypeError, json.JSONDecodeError) as exc:
+                raise ApiError(404, "ACADEMIC_CONFIG_NOT_FOUND", "学期・学年の設定がまだ保存されていません") from exc
+            if not isinstance(parsed, dict):
+                raise ApiError(404, "ACADEMIC_CONFIG_NOT_FOUND", "学期・学年の設定がまだ保存されていません")
+            return 200, parsed
+
+        if method == "PUT":
+            if not is_admin(caller["role"]):
+                raise ApiError(403, "SETTINGS_PERMISSION_DENIED", "学期・学年の設定を変更できるのは管理者のみです")
+            normalized = _parse_academic_config(body)
+            encoded = json.dumps(normalized, ensure_ascii=False)
+            db.execute(
+                """
+                INSERT INTO app_config (key, value, updated_at)
+                VALUES (:key, :val, NOW())
+                ON CONFLICT (key) DO UPDATE
+                  SET value = EXCLUDED.value, updated_at = NOW()
+                """,
+                {"key": ACADEMIC_CONFIG_KEY, "val": encoded},
+            )
+            return 200, {"ok": True, **normalized}
+
         return None
-    assert caller is not None
 
-    if method == "GET":
-        row = db.query_one(
-            "SELECT value FROM app_config WHERE key = :key LIMIT 1",
-            {"key": ACADEMIC_CONFIG_KEY},
-        )
-        if not row or not row.get("value"):
-            raise ApiError(404, "ACADEMIC_CONFIG_NOT_FOUND", "学期・学年の設定がまだ保存されていません")
-        try:
-            parsed = json.loads(row["value"])
-        except (TypeError, json.JSONDecodeError) as exc:
-            raise ApiError(404, "ACADEMIC_CONFIG_NOT_FOUND", "学期・学年の設定がまだ保存されていません") from exc
-        if not isinstance(parsed, dict):
-            raise ApiError(404, "ACADEMIC_CONFIG_NOT_FOUND", "学期・学年の設定がまだ保存されていません")
-        return 200, parsed
+    if path == "/settings/timetable":
+        assert caller is not None
 
-    if method == "PUT":
-        if not is_admin(caller["role"]):
-            raise ApiError(403, "SETTINGS_PERMISSION_DENIED", "学期・学年の設定を変更できるのは管理者のみです")
-        normalized = _parse_academic_config(body)
-        encoded = json.dumps(normalized, ensure_ascii=False)
-        db.execute(
-            """
-            INSERT INTO app_config (key, value, updated_at)
-            VALUES (:key, :val, NOW())
-            ON CONFLICT (key) DO UPDATE
-              SET value = EXCLUDED.value, updated_at = NOW()
-            """,
-            {"key": ACADEMIC_CONFIG_KEY, "val": encoded},
-        )
-        return 200, {"ok": True, **normalized}
+        if method == "GET":
+            return 200, load_timetable_config()
+
+        if method == "PUT":
+            if not is_admin(caller["role"]):
+                raise ApiError(403, "SETTINGS_PERMISSION_DENIED", "時間割の設定を変更できるのは管理者のみです")
+            normalized = _parse_timetable_config(body)
+            encoded = json.dumps(normalized, ensure_ascii=False)
+            db.execute(
+                """
+                INSERT INTO app_config (key, value, updated_at)
+                VALUES (:key, :val, NOW())
+                ON CONFLICT (key) DO UPDATE
+                  SET value = EXCLUDED.value, updated_at = NOW()
+                """,
+                {"key": TIMETABLE_CONFIG_KEY, "val": encoded},
+            )
+            return 200, {"ok": True, **normalized}
+
+        return None
 
     return None
