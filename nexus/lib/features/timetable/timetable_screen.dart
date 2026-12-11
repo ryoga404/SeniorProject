@@ -33,6 +33,16 @@ Key timetableCellKey(String classId, DateTime date, int period) {
   return ValueKey('cell_${classId}_${date.year}$m${d}_$period');
 }
 
+/// 時間割の表示の単位。週間（1週間の一覧）・日別（1日だけ）・月間（1か月のカレンダー）
+enum _TimetableViewMode { week, day, month }
+
+/// 月間表示の日付のマス（クラス × 日付）のキー。テストでマスを探すのに使う。
+Key timetableMonthCellKey(String classId, DateTime date) {
+  final m = date.month.toString().padLeft(2, '0');
+  final d = date.day.toString().padLeft(2, '0');
+  return ValueKey('month_cell_${classId}_${date.year}$m$d');
+}
+
 /// 行事のマス（クラス × 日付）のキー。テストでマスを探すのに使う。
 Key timetableEventCellKey(String classId, DateTime date) {
   final m = date.month.toString().padLeft(2, '0');
@@ -51,7 +61,8 @@ Key timetableEventCellKey(String classId, DateTime date) {
 ///
 /// グリッドは左右スワイプ（または < > ボタン）で前後の週に移動でき、曜日の下に
 /// その週の日付が出る。授業は日付ごとに登録でき、週ごとに内容が違ってよい。
-/// 右上の「週間 / 日別」で、1週間の一覧と1日だけの表示を切り替える。
+/// 右上の「週間 / 日別 / 月間」で、1週間の一覧・1日だけの表示・1か月のカレンダーを切り替える。
+/// 月間表示では、日付をタップするとその日の日別表示に移る。
 ///
 /// 各タブは曜日 × 時限のグリッド。曜日の見出しと1限のあいだに「行事」の行があり、
 /// 何限かは決まっていないその日の予定（遠足・健康診断など）を、クラス × 日付に1件載せられる。
@@ -160,8 +171,35 @@ class _TimetableScreenState extends State<TimetableScreen>
   bool _editMode = false;
   bool _onlyMine = true;
 
-  /// true なら「日別」（1日だけ）、false なら「週間」
-  bool _dayView = false;
+  /// 表示の単位（週間・日別・月間）
+  _TimetableViewMode _mode = _TimetableViewMode.week;
+  bool get _dayView => _mode == _TimetableViewMode.day;
+  bool get _monthView => _mode == _TimetableViewMode.month;
+
+  /// 切り替えボタンを押したときに移る次の単位（週間 → 日別 → 月間 → 週間）
+  _TimetableViewMode get _nextMode => switch (_mode) {
+    _TimetableViewMode.week => _TimetableViewMode.day,
+    _TimetableViewMode.day => _TimetableViewMode.month,
+    _TimetableViewMode.month => _TimetableViewMode.week,
+  };
+
+  static String _modeLabel(_TimetableViewMode mode) => switch (mode) {
+    _TimetableViewMode.week => '週間',
+    _TimetableViewMode.day => '日別',
+    _TimetableViewMode.month => '月間',
+  };
+
+  String get _prevTooltip => switch (_mode) {
+    _TimetableViewMode.week => '前の週',
+    _TimetableViewMode.day => '前の日',
+    _TimetableViewMode.month => '前の月',
+  };
+
+  String get _nextTooltip => switch (_mode) {
+    _TimetableViewMode.week => '次の週',
+    _TimetableViewMode.day => '次の日',
+    _TimetableViewMode.month => '次の月',
+  };
 
   TabController? _tabController;
   List<String> _tabIds = const [];
@@ -192,10 +230,16 @@ class _TimetableScreenState extends State<TimetableScreen>
   bool get _filtering =>
       !widget.viewer.isEveryone && (_onlyMine || widget.viewer.isStudent);
 
-  /// 表示中の週の年度。週の月曜日で決める
-  int get _weekYear => currentSchoolYear(
-    timetableDateOf(_weekReference(_weekPage), TimetableDay.monday),
-  );
+  /// 表示中の期間の年度。週間・日別は週の月曜日、月間は月の1日で決める
+  int get _weekYear {
+    final reference = _weekReference(_weekPage);
+    if (_monthView) {
+      return currentSchoolYear(DateTime(reference.year, reference.month, 1));
+    }
+    return currentSchoolYear(
+      timetableDateOf(reference, TimetableDay.monday),
+    );
+  }
 
   /// 表示中の週の年度に登録されているクラス
   List<SchoolClass> get _yearClasses => [
@@ -221,7 +265,9 @@ class _TimetableScreenState extends State<TimetableScreen>
     super.initState();
     _periodSettings.addListener(_onPeriodSettingsChanged);
     _selectedClassId = widget.initialClassId;
-    _dayView = widget.initialDayView;
+    _mode = widget.initialDayView
+        ? _TimetableViewMode.day
+        : _TimetableViewMode.week;
     _pageAnchorDate = timetableDateOnly(widget.initialDate ?? DateTime.now());
     _load();
   }
@@ -272,18 +318,14 @@ class _TimetableScreenState extends State<TimetableScreen>
     if (_filtering && widget.viewer.teacherName != null) {
       return widget.repository.findAll();
     }
-    final monday = timetableDateOf(_weekReference(page), TimetableDay.monday);
-    final sunday = timetableDateOf(_weekReference(page), TimetableDay.sunday);
-    return widget.repository.findAll(from: monday, to: sunday);
+    final (from, to) = _rangeForPage(page);
+    return widget.repository.findAll(from: from, to: to);
   }
 
   /// [page] 週目の週（月〜日）の行事を読み込む
   Future<List<TimetableEvent>> _loadEventsForPage(int page) {
-    final reference = _weekReference(page);
-    return widget.repository.findEvents(
-      from: timetableDateOf(reference, TimetableDay.monday),
-      to: timetableDateOf(reference, TimetableDay.sunday),
-    );
+    final (from, to) = _rangeForPage(page);
+    return widget.repository.findEvents(from: from, to: to);
   }
 
   static Map<(String, DateTime), TimetableEvent> _eventMap(
@@ -535,7 +577,9 @@ class _TimetableScreenState extends State<TimetableScreen>
     final monday = timetableDateOf(reference, TimetableDay.monday);
     final sunday = timetableDateOf(reference, TimetableDay.sunday);
     final day = TimetableDay.values[reference.weekday - 1];
-    final label = _dayView
+    final label = _monthView
+        ? '${reference.year}年${reference.month}月'
+        : _dayView
         ? '${reference.month}/${reference.day}(${day.label})'
         : '${monday.month}/${monday.day}〜${sunday.month}/${sunday.day}';
     final showFilter = !widget.viewer.isEveryone && !widget.viewer.isStudent;
@@ -562,7 +606,7 @@ class _TimetableScreenState extends State<TimetableScreen>
       child: Row(
         children: [
           compactNavIcon(
-            tooltip: _dayView ? '前の日' : '前の週',
+            tooltip: _prevTooltip,
             icon: Icons.chevron_left,
             onTap: () => _goToPage(_weekPage - 1),
           ),
@@ -580,13 +624,13 @@ class _TimetableScreenState extends State<TimetableScreen>
             ),
           ),
           compactNavIcon(
-            tooltip: _dayView ? '次の日' : '次の週',
+            tooltip: _nextTooltip,
             icon: Icons.chevron_right,
             onTap: () => _goToPage(_weekPage + 1),
           ),
           const SizedBox(width: 4),
           Tooltip(
-            message: _dayView ? '週間表示に切替' : '日別表示に切替',
+            message: '${_modeLabel(_nextMode)}表示に切替',
             child: Material(
               color: Colors.white,
               shape: RoundedRectangleBorder(
@@ -595,14 +639,14 @@ class _TimetableScreenState extends State<TimetableScreen>
               ),
               clipBehavior: Clip.antiAlias,
               child: InkWell(
-                onTap: () => _setDayView(!_dayView),
+                onTap: () => _setMode(_nextMode),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 8,
                     vertical: 8,
                   ),
                   child: Text(
-                    _dayView ? '日別' : '週間',
+                    _modeLabel(_mode),
                     style: const TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
@@ -788,6 +832,16 @@ class _TimetableScreenState extends State<TimetableScreen>
   /// [page] に対応する日付。週間表示では週単位、日別表示では日単位で進める
   DateTime _weekReference(int page) {
     final pageOffset = page - _pageRange;
+    if (_monthView) {
+      // 月間表示は月単位。中央のページは今開いている日付、前後のページは月の1日
+      return pageOffset == 0
+          ? _pageAnchorDate
+          : DateTime(
+              _pageAnchorDate.year,
+              _pageAnchorDate.month + pageOffset,
+              1,
+            );
+    }
     final dayOffset = pageOffset * (_dayView ? 1 : 7);
     return DateTime(
       _pageAnchorDate.year,
@@ -805,17 +859,40 @@ class _TimetableScreenState extends State<TimetableScreen>
     );
   }
 
-  void _setDayView(bool value) {
-    if (_dayView == value) return;
-    final reference = _weekReference(_weekPage);
+  /// [page] の表示で読み込む期間。週間・日別は週（月〜日）、
+  /// 月間は、月の最初の週の月曜日から最後の週の日曜日まで（カレンダーに出る全日）
+  (DateTime, DateTime) _rangeForPage(int page) {
+    final reference = _weekReference(page);
+    if (_monthView) {
+      final first = DateTime(reference.year, reference.month, 1);
+      final last = DateTime(reference.year, reference.month + 1, 0);
+      return (
+        timetableDateOf(first, TimetableDay.monday),
+        timetableDateOf(last, TimetableDay.sunday),
+      );
+    }
+    return (
+      timetableDateOf(reference, TimetableDay.monday),
+      timetableDateOf(reference, TimetableDay.sunday),
+    );
+  }
+
+  /// 表示の単位を切り替える。[date] を渡すと、その日付を開く（省略すると今見ている日付のまま）
+  void _setMode(_TimetableViewMode mode, {DateTime? date}) {
+    if (_mode == mode && date == null) return;
+    final reference = date == null
+        ? _weekReference(_weekPage)
+        : timetableDateOnly(date);
     setState(() {
       _pageAnchorDate = reference;
       _weekPage = _pageRange;
-      _dayView = value;
+      _mode = mode;
     });
     if (_weekController.hasClients) {
       _weekController.jumpToPage(_pageRange);
     }
+    // 月間は読み込む期間が違うので、読み直す
+    _loadWeekEntries(_pageRange);
   }
 
   /// 日付と週間／日別の切り替え
@@ -825,7 +902,9 @@ class _TimetableScreenState extends State<TimetableScreen>
     final monday = timetableDateOf(reference, TimetableDay.monday);
     final sunday = timetableDateOf(reference, TimetableDay.sunday);
     final day = TimetableDay.values[reference.weekday - 1];
-    final label = _dayView
+    final label = _monthView
+        ? '${reference.year}年${reference.month}月'
+        : _dayView
         ? '${reference.month}/${reference.day}（${day.label}）'
         : '${monday.month}/${monday.day}（月）〜'
               '${sunday.month}/${sunday.day}（日）';
@@ -841,7 +920,7 @@ class _TimetableScreenState extends State<TimetableScreen>
           mainAxisSize: MainAxisSize.min,
           children: [
             _SquareButton(
-              tooltip: _dayView ? '前の日' : '前の週',
+              tooltip: _prevTooltip,
               icon: Icons.chevron_left,
               onTap: () => _goToPage(_weekPage - 1),
             ),
@@ -860,7 +939,7 @@ class _TimetableScreenState extends State<TimetableScreen>
             ),
             SizedBox(width: compact ? 8 : 12),
             _SquareButton(
-              tooltip: _dayView ? '次の日' : '次の週',
+              tooltip: _nextTooltip,
               icon: Icons.chevron_right,
               onTap: () => _goToPage(_weekPage + 1),
             ),
@@ -877,9 +956,9 @@ class _TimetableScreenState extends State<TimetableScreen>
             ),
             SizedBox(width: compact ? 8 : 12),
             _ViewToggle(
-              dayView: _dayView,
+              mode: _mode,
               compact: compact,
-              onChanged: _setDayView,
+              onChanged: _setMode,
             ),
           ],
         ),
@@ -891,7 +970,8 @@ class _TimetableScreenState extends State<TimetableScreen>
   /// 週が変わって年度が変わると、その年度のクラスのタブに切り替わる。
   Widget _buildWeekPager() {
     // 狭い画面の週間表示では曜日列を横スクロールするため、PageView 横スワイプとの競合を防ぐ
-    final disablePageSwipe = !_dayView && isCompactViewport(context);
+    final disablePageSwipe =
+        _mode == _TimetableViewMode.week && isCompactViewport(context);
     return PageView.builder(
       controller: _weekController,
       physics: disablePageSwipe ? const NeverScrollableScrollPhysics() : null,
@@ -908,6 +988,7 @@ class _TimetableScreenState extends State<TimetableScreen>
       itemBuilder: (context, page) {
         final classId = _selectedClassId;
         if (classId == null) return _buildEmpty();
+        if (_monthView) return _buildMonthGrid(classId, _weekReference(page));
         return _buildGrid(classId, _weekReference(page));
       },
     );
@@ -970,6 +1051,107 @@ class _TimetableScreenState extends State<TimetableScreen>
           style: theme.textTheme.labelSmall?.copyWith(fontSize: 9),
         ),
       ],
+    );
+  }
+
+  /// 月間表示。クラスの1か月分をカレンダー（月〜日 × 週）で見せる。
+  /// 各日には、行事と、その日の授業（時限と科目名）を出す。日付をタップすると、その日の日別表示に移る
+  Widget _buildMonthGrid(String classId, DateTime reference) {
+    final theme = Theme.of(context);
+    final first = DateTime(reference.year, reference.month, 1);
+    final last = DateTime(reference.year, reference.month + 1, 0);
+    final start = timetableDateOf(first, TimetableDay.monday);
+    final end = timetableDateOf(last, TimetableDay.sunday);
+    final weeks = <List<DateTime>>[];
+    for (
+      var cursor = start;
+      !cursor.isAfter(end);
+      cursor = DateTime(cursor.year, cursor.month, cursor.day + 7)
+    ) {
+      weeks.add([
+        for (var i = 0; i < 7; i++)
+          DateTime(cursor.year, cursor.month, cursor.day + i),
+      ]);
+    }
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compact = isCompactViewport(context);
+        const headerHeight = 36.0;
+        final fitted = (constraints.maxHeight - headerHeight) / weeks.length;
+        final rowHeight = math.max(compact ? 84.0 : 104.0, fitted);
+        return SingleChildScrollView(
+          child: DecoratedBox(
+            decoration: const BoxDecoration(
+              border: Border(
+                top: BorderSide(color: _kLine, width: 1),
+                left: BorderSide(color: _kLine, width: 1),
+              ),
+            ),
+            position: DecorationPosition.foreground,
+            child: Column(
+              children: [
+                SizedBox(
+                  height: headerHeight,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (final day in TimetableDay.values)
+                        Expanded(
+                          child: _frame(
+                            child: Center(
+                              child: Text(
+                                day.label,
+                                style: theme.textTheme.titleSmall?.copyWith(
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                for (final week in weeks)
+                  SizedBox(
+                    height: rowHeight,
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (final date in week)
+                          Expanded(
+                            child: _frame(
+                              highlight: _isToday(date),
+                              child: _TimetableMonthCell(
+                                key: timetableMonthCellKey(classId, date),
+                                date: date,
+                                inMonth: date.month == reference.month,
+                                compact: compact,
+                                event: _events[(classId, date)],
+                                entries: [
+                                  for (
+                                    var p = 1;
+                                    p <= _periodConfig.periodCount;
+                                    p++
+                                  )
+                                    if (_entries[(classId, date, p)] != null)
+                                      _entries[(classId, date, p)]!,
+                                ],
+                                onTap: () => _setMode(
+                                  _TimetableViewMode.day,
+                                  date: date,
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -1266,16 +1448,16 @@ class _SquareButton extends StatelessWidget {
   }
 }
 
-/// 「週間 / 日別」の切り替え。選ばれている方を設定中のテーマカラーにする
+/// 「週間 / 日別 / 月間」の切り替え。選ばれている方を設定中のテーマカラーにする
 class _ViewToggle extends StatelessWidget {
   const _ViewToggle({
-    required this.dayView,
+    required this.mode,
     required this.onChanged,
     this.compact = false,
   });
 
-  final bool dayView;
-  final ValueChanged<bool> onChanged;
+  final _TimetableViewMode mode;
+  final ValueChanged<_TimetableViewMode> onChanged;
   final bool compact;
 
   @override
@@ -1286,14 +1468,20 @@ class _ViewToggle extends StatelessWidget {
         _segment(
           context,
           '週間',
-          selected: !dayView,
-          onTap: () => onChanged(false),
+          selected: mode == _TimetableViewMode.week,
+          onTap: () => onChanged(_TimetableViewMode.week),
         ),
         _segment(
           context,
           '日別',
-          selected: dayView,
-          onTap: () => onChanged(true),
+          selected: mode == _TimetableViewMode.day,
+          onTap: () => onChanged(_TimetableViewMode.day),
+        ),
+        _segment(
+          context,
+          '月間',
+          selected: mode == _TimetableViewMode.month,
+          onTap: () => onChanged(_TimetableViewMode.month),
         ),
       ],
     );
@@ -1431,6 +1619,139 @@ class _TimetableCell extends StatelessWidget {
                     child: Icon(Icons.add, size: 16, color: scheme.outline),
                   )
                 : null,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 月間表示の1日分のマス。日付・行事・その日の授業（時限と科目名）を出す。
+/// 休講は赤、科目試験は青で、週間表示と同じ色分け。タップするとその日の日別表示に移る
+class _TimetableMonthCell extends StatelessWidget {
+  const _TimetableMonthCell({
+    super.key,
+    required this.date,
+    required this.inMonth,
+    required this.compact,
+    required this.event,
+    required this.entries,
+    required this.onTap,
+  });
+
+  final DateTime date;
+
+  /// 表示中の月の日か。前後の月の日は薄く出す
+  final bool inMonth;
+  final bool compact;
+  final TimetableEvent? event;
+
+  /// その日の授業（時限の順）
+  final List<TimetableEntry> entries;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final fontSize = compact ? 9.0 : 10.5;
+    final event = this.event;
+
+    Widget line({
+      required String text,
+      required Color background,
+      required Color foreground,
+      IconData? icon,
+      BorderSide? side,
+    }) {
+      return Container(
+        width: double.infinity,
+        margin: const EdgeInsets.only(bottom: 2),
+        padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 1),
+        decoration: BoxDecoration(
+          color: background,
+          borderRadius: BorderRadius.circular(3),
+          border: side == null ? null : Border.fromBorderSide(side),
+        ),
+        child: Row(
+          children: [
+            if (icon != null) ...[
+              Icon(icon, size: fontSize + 1, color: foreground),
+              const SizedBox(width: 2),
+            ],
+            Expanded(
+              child: Text(
+                text,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: fontSize,
+                  fontWeight: FontWeight.w600,
+                  color: foreground,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return InkWell(
+      onTap: onTap,
+      child: Opacity(
+        opacity: inMonth ? 1 : 0.45,
+        child: Padding(
+          padding: const EdgeInsets.all(3),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '${date.day}',
+                style: theme.textTheme.labelMedium?.copyWith(
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Expanded(
+                child: ClipRect(
+                  child: SingleChildScrollView(
+                    physics: const NeverScrollableScrollPhysics(),
+                    child: Column(
+                      children: [
+                        if (event != null)
+                          line(
+                            text: event.title,
+                            background: scheme.tertiaryContainer,
+                            foreground: scheme.onTertiaryContainer,
+                            icon: Icons.flag_outlined,
+                          ),
+                        for (final entry in entries)
+                          () {
+                            final notice = TimetableNotice.fromStored(
+                              entry.notice,
+                            );
+                            final cancelled = notice.isCancelled;
+                            final exam = entry.isExam;
+                            return line(
+                              text: '${entry.period} ${entry.subjectName}',
+                              background: cancelled
+                                  ? scheme.errorContainer
+                                  : exam
+                                  ? _kExamBackground
+                                  : scheme.primaryContainer,
+                              foreground: cancelled || notice.isClassroomChanged
+                                  ? scheme.error
+                                  : exam
+                                  ? _kExamForeground
+                                  : scheme.onPrimaryContainer,
+                            );
+                          }(),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       ),
