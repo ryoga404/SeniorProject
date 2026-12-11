@@ -71,7 +71,8 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     // チャットの通知は、内容をポップアップで見せる代わりに、その会話を開く
     final roomId = notification.refId;
     final openChat = widget.onOpenChatRoom;
-    if (notification.kind == NotificationKind.chatMessage &&
+    if ((notification.kind == NotificationKind.chatMessage ||
+            notification.kind == NotificationKind.chatCall) &&
         roomId != null &&
         openChat != null) {
       openChat(roomId);
@@ -361,7 +362,10 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
 
   /// まとめる単位。チャットは会話ごと、クラスルームと時間割はそれぞれクラスごと
   static String _groupKey(AppNotification n) {
-    if (n.kind == NotificationKind.chatMessage) return 'chat:${n.refId}';
+    if (n.kind == NotificationKind.chatMessage ||
+        n.kind == NotificationKind.chatCall) {
+      return 'chat:${n.refId}';
+    }
     if (n.kind.isClassRoom) return 'classroom:${n.classId}';
     return 'timetable:${n.classId}';
   }
@@ -530,6 +534,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   static IconData _iconFor(NotificationKind kind) => switch (kind) {
     NotificationKind.timetableAdded => Icons.event_available_outlined,
     NotificationKind.chatMessage => Icons.chat_bubble_outline,
+    NotificationKind.chatCall => Icons.call_outlined,
     NotificationKind.timetableUpdated => Icons.edit_calendar_outlined,
     NotificationKind.classPostCreated => Icons.campaign_outlined,
     NotificationKind.classPostEdited => Icons.edit_note_outlined,

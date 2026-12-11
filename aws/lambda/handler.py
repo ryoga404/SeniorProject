@@ -10,11 +10,13 @@ from urllib.parse import unquote
 
 import auth_jwt
 import db
+import livekit_token
 import s3_media
 from errors import ApiError
 from routes import (
     application as application_routes,
     auth as auth_routes,
+    call as call_routes,
     chat as chat_routes,
     class_room as class_room_routes,
     notification as notification_routes,
@@ -43,6 +45,7 @@ _ROUTERS = (
     timetable_routes.handle,
     class_room_routes.handle,
     notification_routes.handle,
+    call_routes.handle,
     chat_routes.handle,
     application_routes.handle,
     records_routes.handle,
@@ -150,6 +153,15 @@ def _handle_admin_invoke(event: dict[str, Any]) -> dict[str, Any]:
     if action == "s3_smoke_test":
         meta = s3_media.head_object("pending/vpc-endpoint-smoke-check")
         return {"ok": True, "exists": meta is not None}
+
+    if action == "set_livekit_config":
+        url = str(event.get("url") or "").strip()
+        api_key = str(event.get("apiKey") or "").strip()
+        api_secret = str(event.get("apiSecret") or "").strip()
+        if not (url and api_key and api_secret):
+            return {"ok": False, "error": "url, apiKey, and apiSecret are required"}
+        livekit_token.save_livekit_config(url, api_key, api_secret)
+        return {"ok": True}
 
     return {"ok": False, "error": f"Unknown admin action: {action}"}
 

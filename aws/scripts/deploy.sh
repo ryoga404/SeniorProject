@@ -34,8 +34,20 @@ VPC_SUBNET_IDS="${VPC_SUBNET_IDS:-$(aws rds describe-db-subnet-groups --profile 
 LAMBDA_SG_ID="${LAMBDA_SG_ID:-$(aws ec2 describe-security-groups --profile "${PROFILE}" --region "${REGION}" \
   --filters "Name=group-name,Values=${LAMBDA_SG_NAME}" \
   --query 'SecurityGroups[0].GroupId' --output text)}"
+FIRST_SUBNET_ID="${VPC_SUBNET_IDS%%,*}"
+VPC_ID="${VPC_ID:-$(aws ec2 describe-subnets --profile "${PROFILE}" --region "${REGION}" \
+  --subnet-ids "${FIRST_SUBNET_ID}" \
+  --query 'Subnets[0].VpcId' --output text)}"
+PRIVATE_RT_IDS="${PRIVATE_RT_IDS:-$(aws ec2 describe-route-tables --profile "${PROFILE}" --region "${REGION}" \
+  --filters "Name=association.subnet-id,Values=${VPC_SUBNET_IDS}" \
+  --query 'RouteTables[*].RouteTableId' --output text | tr '\t' '\n' | sort -u | paste -sd, -)}"
+if [[ -z "${PRIVATE_RT_IDS}" || "${PRIVATE_RT_IDS}" == "None" ]]; then
+  PRIVATE_RT_IDS="$(aws ec2 describe-route-tables --profile "${PROFILE}" --region "${REGION}" \
+    --filters "Name=vpc-id,Values=${VPC_ID}" "Name=association.main,Values=true" \
+    --query 'RouteTables[0].RouteTableId' --output text)"
+fi
 echo "    Endpoint=${DB_ENDPOINT}:${DB_PORT} (ResourceId=${DB_RESOURCE_ID})"
-echo "    VpcSubnetIds=${VPC_SUBNET_IDS} LambdaSG=${LAMBDA_SG_ID}"
+echo "    VpcId=${VPC_ID} VpcSubnetIds=${VPC_SUBNET_IDS} RouteTables=${PRIVATE_RT_IDS} LambdaSG=${LAMBDA_SG_ID}"
 
 echo "==> Step 2: Validating and deploying CloudFormation stack '${STACK_NAME}'..."
 STACK_STATUS="$(aws cloudformation describe-stacks --profile "${PROFILE}" --region "${REGION}" \
@@ -67,7 +79,9 @@ aws cloudformation deploy \
     "DbUser=${DB_USER}" \
     "VpcSubnetIds=${VPC_SUBNET_IDS}" \
     "LambdaSecurityGroupId=${LAMBDA_SG_ID}" \
-    "AllowDevEmailLogin=${ALLOW_DEV_EMAIL_LOGIN}"
+    "AllowDevEmailLogin=${ALLOW_DEV_EMAIL_LOGIN}" \
+    "VpcId=${VPC_ID}" \
+    "PrivateRouteTableIds=${PRIVATE_RT_IDS}"
 
 echo "==> Step 3: Installing pure-Python Lambda dependencies (pg8000)..."
 mkdir -p "${VENDOR_DIR}"
@@ -100,6 +114,31 @@ if [[ -f "${LAMBDA_DIR}/handler.py" ]]; then
     --region "${REGION}" \
     --function-name "${LAMBDA_NAME}"
   echo "    Lambda '${LAMBDA_NAME}' updated."
+fi
+
+if [[ -f "${LAMBDA_DIR}/ws_handler.py" ]]; then
+  echo "==> Step 4b: Packaging and updating WebSocket Lambda code..."
+  WS_LAMBDA_NAME="$(aws cloudformation describe-stacks --profile "${PROFILE}" --region "${REGION}" \
+    --stack-name "${STACK_NAME}" \
+    --query "Stacks[0].Outputs[?OutputKey=='CallWsFunctionName'].OutputValue" --output text)"
+  WS_TMP_DIR="$(mktemp -d -t nexus-ws-lambda-build)"
+  WS_TMP_ZIP="${WS_TMP_DIR}.zip"
+  cp "${LAMBDA_DIR}/ws_handler.py" "${WS_TMP_DIR}/"
+  (
+    cd "${WS_TMP_DIR}"
+    zip -rq "${WS_TMP_ZIP}" . -x "**/__pycache__/*" "*.pyc"
+  )
+  aws lambda update-function-code \
+    --profile "${PROFILE}" \
+    --region "${REGION}" \
+    --function-name "${WS_LAMBDA_NAME}" \
+    --zip-file "fileb://${WS_TMP_ZIP}" >/dev/null
+  aws lambda wait function-updated \
+    --profile "${PROFILE}" \
+    --region "${REGION}" \
+    --function-name "${WS_LAMBDA_NAME}"
+  rm -rf "${WS_TMP_DIR}" "${WS_TMP_ZIP}"
+  echo "    WebSocket Lambda '${WS_LAMBDA_NAME}' updated."
 fi
 
 echo "==> Step 5: Verifying API health endpoint..."

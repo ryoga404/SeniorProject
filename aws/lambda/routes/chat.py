@@ -67,6 +67,7 @@ def _msg_json(row: dict[str, Any]) -> dict[str, Any]:
         "id": int(row["message_id"]),
         "roomId": row["room_id"],
         "senderId": row["sender_id"],
+        "messageType": row.get("message_type") or "text",
         "body": "" if deleted else (row.get("body") or ""),
         "sentAt": row["sent_at"],
         "hasImage": False if deleted else bool(row.get("has_image")),

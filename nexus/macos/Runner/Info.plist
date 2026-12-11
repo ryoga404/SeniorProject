@@ -28,5 +28,9 @@
 	<string>MainMenu</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
+	<key>NSCameraUsageDescription</key>
+	<string>チャットでのビデオ通話のためにカメラを使用します。</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>チャットでの音声通話・ビデオ通話のためにマイクを使用します。</string>
 </dict>
 </plist>

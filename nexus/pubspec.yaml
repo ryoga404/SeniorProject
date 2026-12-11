@@ -55,6 +55,9 @@ dependencies:
   web: ^1.1.2
   camera: ^0.12.2
   sensors_plus: ^7.1.1
+  # チャットからの1対1・グループ音声/ビデオ通話（LiveKit Cloud）とリアルタイム着信（WebSocket）
+  livekit_client: ^2.15.0
+  web_socket_channel: ^3.0.3
 
 dev_dependencies:
   flutter_test:

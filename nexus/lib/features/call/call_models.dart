@@ -1,0 +1,178 @@
+import 'package:flutter/foundation.dart';
+
+/// 通話の種別（音声のみ／ビデオあり）
+enum CallKind {
+  audio('audio'),
+  video('video');
+
+  const CallKind(this.apiValue);
+
+  final String apiValue;
+
+  bool get isVideo => this == CallKind.video;
+
+  String get label => isVideo ? 'ビデオ通話' : '音声通話';
+
+  static CallKind fromApi(String? value) {
+    return value == 'video' ? CallKind.video : CallKind.audio;
+  }
+}
+
+/// 通話関連の想定内エラー（そのまま画面に表示できる日本語メッセージを持つ）
+class CallException implements Exception {
+  const CallException(this.message, {this.code = 'CALL_ERROR'});
+
+  final String message;
+  final String code;
+
+  @override
+  String toString() => message;
+}
+
+/// WebSocket 接続用の使い捨てチケット
+@immutable
+class WsTicket {
+  const WsTicket({
+    required this.ticket,
+    required this.wsUrl,
+    required this.expiresInSeconds,
+  });
+
+  final String ticket;
+  final String wsUrl;
+  final int expiresInSeconds;
+
+  Uri get connectUri {
+    final base = Uri.parse(wsUrl);
+    return base.replace(
+      queryParameters: {
+        ...base.queryParameters,
+        'ticket': ticket,
+      },
+    );
+  }
+}
+
+/// チャットルームで進行中の通話情報
+@immutable
+class ActiveCallInfo {
+  const ActiveCallInfo({
+    required this.callId,
+    required this.roomId,
+    required this.kind,
+    required this.startedBy,
+    required this.startedByName,
+    required this.startedAt,
+    required this.participantIds,
+    required this.roomKind,
+    required this.roomName,
+  });
+
+  final String callId;
+  final String roomId;
+  final CallKind kind;
+  final String startedBy;
+  final String startedByName;
+  final DateTime startedAt;
+  final List<String> participantIds;
+  final String roomKind;
+  final String roomName;
+
+  bool get isGroup => roomKind == 'group';
+
+  /// ポップアップや通話画面の見出し（グループならグループ名、1対1なら発信者名）
+  String get displayTitle {
+    if (isGroup && roomName.trim().isNotEmpty) {
+      return roomName.trim();
+    }
+    return startedByName.trim().isNotEmpty ? startedByName.trim() : startedBy;
+  }
+
+  ActiveCallInfo copyWith({
+    List<String>? participantIds,
+    CallKind? kind,
+  }) {
+    return ActiveCallInfo(
+      callId: callId,
+      roomId: roomId,
+      kind: kind ?? this.kind,
+      startedBy: startedBy,
+      startedByName: startedByName,
+      startedAt: startedAt,
+      participantIds: participantIds ?? this.participantIds,
+      roomKind: roomKind,
+      roomName: roomName,
+    );
+  }
+
+  factory ActiveCallInfo.fromJson(Map<String, dynamic> json) {
+    final rawParticipants = (json['participantIds'] as List?) ?? const [];
+    return ActiveCallInfo(
+      callId: (json['callId'] as String?) ?? '',
+      roomId: (json['roomId'] as String?) ?? '',
+      kind: CallKind.fromApi(json['kind'] as String?),
+      startedBy: (json['startedBy'] as String?) ?? '',
+      startedByName: (json['startedByName'] as String?) ?? '',
+      startedAt: DateTime.tryParse('${json['startedAt'] ?? ''}')?.toLocal() ??
+          DateTime.now(),
+      participantIds: [for (final p in rawParticipants) '$p'],
+      roomKind: (json['roomKind'] as String?) ?? 'direct',
+      roomName: (json['roomName'] as String?) ?? '',
+    );
+  }
+}
+
+/// 通話参加 API の返却値（LiveKit 接続先とトークンを含む）
+@immutable
+class CallJoinResult {
+  const CallJoinResult({
+    required this.call,
+    required this.livekitUrl,
+    required this.token,
+    required this.startedNew,
+  });
+
+  final ActiveCallInfo call;
+  final String livekitUrl;
+  final String token;
+  final bool startedNew;
+}
+
+/// WebSocket 経由で届くリアルタイム通話イベント
+@immutable
+class CallSignalEvent {
+  const CallSignalEvent({
+    required this.type,
+    this.call,
+    this.callId,
+    this.roomId,
+    this.reason,
+    this.declinedBy,
+    this.endedBy,
+  });
+
+  final String type;
+  final ActiveCallInfo? call;
+  final String? callId;
+  final String? roomId;
+  final String? reason;
+  final String? declinedBy;
+  final String? endedBy;
+
+  static CallSignalEvent? tryParse(Map<String, dynamic> json) {
+    final type = json['type'] as String?;
+    if (type == null || type.isEmpty || type == 'pong') return null;
+    final rawCall = json['call'];
+    return CallSignalEvent(
+      type: type,
+      call: rawCall is Map<String, dynamic>
+          ? ActiveCallInfo.fromJson(rawCall)
+          : null,
+      callId: json['callId'] as String?,
+      roomId: json['roomId'] as String?,
+      reason: json['reason'] as String?,
+      declinedBy: json['declinedBy'] as String?,
+      endedBy: json['endedBy'] as String?,
+    );
+  }
+}

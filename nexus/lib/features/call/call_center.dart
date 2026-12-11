@@ -1,0 +1,477 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+
+import '../auth/auth_session.dart';
+import 'call_models.dart';
+import 'call_repository.dart';
+import 'call_ws_client.dart';
+
+/// 通話セッションのメディア接続（LiveKit）を差し替え可能にするファクトリ型。
+/// 本番は `LiveKitCallSession`、テストは偽セッションを渡す。
+typedef CallSessionFactory = CallMediaSession Function();
+
+/// 画面側から扱う通話参加者の表示状態（LiveKit 依存を分離してテスト可能にする）。
+@immutable
+class CallParticipantView {
+  const CallParticipantView({
+    required this.identity,
+    required this.displayName,
+    required this.isLocal,
+    required this.isAudioEnabled,
+    required this.isVideoEnabled,
+    required this.isScreenShareEnabled,
+    required this.isSpeaking,
+    this.videoTrack,
+    this.screenShareTrack,
+  });
+
+  final String identity;
+  final String displayName;
+  final bool isLocal;
+  final bool isAudioEnabled;
+  final bool isVideoEnabled;
+  final bool isScreenShareEnabled;
+  final bool isSpeaking;
+
+  /// LiveKit の `VideoTrack`（テストでは null）
+  final Object? videoTrack;
+
+  /// LiveKit の画面共有用 `VideoTrack`（テストでは null）
+  final Object? screenShareTrack;
+}
+
+/// メディア（LiveKit）接続を抽象化したセッションインターフェース。
+abstract class CallMediaSession extends ChangeNotifier {
+  bool get isConnected;
+  bool get isConnecting;
+  bool get isMicrophoneEnabled;
+  bool get isCameraEnabled;
+  bool get isScreenShareEnabled;
+  bool get isSpeakerOn;
+  bool get canSwitchCamera;
+  bool get canShareScreen;
+  String? get statusMessage;
+  String? get errorMessage;
+  List<CallParticipantView> get participants;
+
+  Future<void> connect({
+    required String url,
+    required String token,
+    required CallKind initialKind,
+    required String localIdentity,
+    required String localDisplayName,
+  });
+
+  Future<void> toggleMicrophone();
+  Future<void> toggleCamera();
+  Future<void> switchCamera();
+  Future<void> toggleScreenShare();
+  Future<void> toggleSpeaker();
+  Future<void> disconnect();
+}
+
+/// ログイン中のユーザーの通話・着信ポップアップ・ルーム別通話中状態をまとめて管理する窓口。
+class CallCenter extends ChangeNotifier {
+  CallCenter({
+    required this.repository,
+    required this.sessionFactory,
+    AuthSession? session,
+    CallSignalTransport? transport,
+    this.incomingRingTimeout = const Duration(seconds: 45),
+    this.heartbeatInterval = const Duration(seconds: 30),
+  }) : _session = session {
+    _transport =
+        transport ??
+        WebSocketCallSignalTransport(
+          repository: repository,
+          onReconnected: () => unawaited(syncActiveCalls()),
+        );
+    _signalSub = _transport.events.listen(_onSignalEvent);
+    session?.addListener(_onSessionChanged);
+    _onSessionChanged();
+  }
+
+  final CallRepository repository;
+  final CallSessionFactory sessionFactory;
+  final Duration incomingRingTimeout;
+  final Duration heartbeatInterval;
+
+  final AuthSession? _session;
+  late final CallSignalTransport _transport;
+  StreamSubscription<CallSignalEvent>? _signalSub;
+
+  String? _userId;
+  String _displayName = '';
+  bool _disposed = false;
+  bool _paused = false;
+
+  final Map<String, ActiveCallInfo> _activeCallsByRoom = {};
+  ActiveCallInfo? _incomingCall;
+  ActiveCallInfo? _currentCall;
+  CallMediaSession? _currentMedia;
+  CallKind _currentInitialKind = CallKind.audio;
+  String? _lastNoticeMessage;
+  bool _joining = false;
+
+  Timer? _incomingTimer;
+  Timer? _heartbeatTimer;
+
+  String? get userId => _userId;
+  ActiveCallInfo? get incomingCall => _incomingCall;
+  ActiveCallInfo? get currentCall => _currentCall;
+  CallMediaSession? get currentMedia => _currentMedia;
+  bool get isInCall => _currentCall != null;
+  bool get isJoining => _joining;
+  String? get lastNoticeMessage => _lastNoticeMessage;
+
+  Map<String, ActiveCallInfo> get activeCallsByRoom =>
+      Map.unmodifiable(_activeCallsByRoom);
+
+  ActiveCallInfo? activeCallForRoom(String roomId) =>
+      _activeCallsByRoom[roomId];
+
+  void clearNoticeMessage() {
+    if (_lastNoticeMessage == null) return;
+    _lastNoticeMessage = null;
+    notifyListeners();
+  }
+
+  void _onSessionChanged() {
+    final user = _session?.currentUser;
+    final nextId = user?.id;
+    _displayName = user?.displayName ?? '';
+    if (nextId == _userId) return;
+
+    _userId = nextId;
+    _incomingTimer?.cancel();
+    _incomingCall = null;
+    _activeCallsByRoom.clear();
+
+    if (nextId == null) {
+      unawaited(leaveCurrentCall());
+      _transport.stop();
+    } else if (!_paused) {
+      _transport.start();
+      unawaited(syncActiveCalls());
+    }
+    notifyListeners();
+  }
+
+  /// バックグラウンド移行時に WebSocket を停止・復帰時に再接続する（通話中は維持）。
+  void setLifecyclePaused(bool paused) {
+    if (_paused == paused) return;
+    _paused = paused;
+    if (_userId == null) return;
+    if (paused && !isInCall) {
+      _transport.stop();
+    } else if (!paused) {
+      _transport.start();
+      unawaited(syncActiveCalls());
+    }
+  }
+
+  /// 参加中チャットルームのアクティブ通話一覧をサーバーと同期する。
+  Future<void> syncActiveCalls() async {
+    if (_userId == null || _disposed) return;
+    try {
+      final calls = await repository.listActiveCalls();
+      if (_disposed) return;
+      _activeCallsByRoom
+        ..clear()
+        ..addEntries(calls.map((c) => MapEntry(c.roomId, c)));
+      // 着信中だった通話が終了していればポップアップも閉じる
+      final incoming = _incomingCall;
+      if (incoming != null && !_activeCallsByRoom.containsKey(incoming.roomId)) {
+        _dismissIncoming();
+      }
+      notifyListeners();
+    } catch (e) {
+      debugPrint('[通話] アクティブ通話の同期に失敗: $e');
+    }
+  }
+
+  /// 指定ルームの通話状態を最新化する（チャットルームを開いたときに呼ぶ）。
+  Future<void> refreshRoomCall(String roomId) async {
+    if (_userId == null || _disposed) return;
+    try {
+      final active = await repository.roomCall(roomId);
+      if (_disposed) return;
+      if (active == null) {
+        _activeCallsByRoom.remove(roomId);
+      } else {
+        _activeCallsByRoom[roomId] = active;
+      }
+      notifyListeners();
+    } catch (e) {
+      debugPrint('[通話] ルーム通話状態の取得に失敗: $e');
+    }
+  }
+
+  void _onSignalEvent(CallSignalEvent event) {
+    if (_disposed || _userId == null) return;
+    switch (event.type) {
+      case 'call.incoming':
+        final call = event.call;
+        if (call == null) return;
+        _activeCallsByRoom[call.roomId] = call;
+        // 自分が開始した通話、または既に同じ通話に参加中なら着信ポップアップは出さない
+        final alreadyInSame = _currentCall?.callId == call.callId;
+        if (call.startedBy != _userId && !alreadyInSame && !isInCall) {
+          _showIncoming(call);
+        }
+        notifyListeners();
+      case 'call.updated':
+        final call = event.call;
+        if (call == null) return;
+        _activeCallsByRoom[call.roomId] = call;
+        if (_currentCall?.callId == call.callId) {
+          _currentCall = call;
+        }
+        if (_incomingCall?.callId == call.callId) {
+          _incomingCall = call;
+        }
+        notifyListeners();
+      case 'call.declined':
+        final rid = event.roomId;
+        if (rid != null && _currentCall?.roomId == rid) {
+          _lastNoticeMessage = '相手が応答できませんでした';
+          unawaited(_teardownMediaOnly());
+          _activeCallsByRoom.remove(rid);
+          notifyListeners();
+        }
+      case 'call.ended':
+        final rid = event.roomId;
+        if (rid != null) {
+          _activeCallsByRoom.remove(rid);
+        }
+        if (_incomingCall != null &&
+            (_incomingCall!.callId == event.callId ||
+                _incomingCall!.roomId == rid)) {
+          _dismissIncoming();
+        }
+        if (_currentCall != null &&
+            (_currentCall!.callId == event.callId ||
+                _currentCall!.roomId == rid)) {
+          if (event.endedBy != null &&
+              event.endedBy != _userId &&
+              _lastNoticeMessage == null) {
+            _lastNoticeMessage = '相手が通話を終了しました';
+          }
+          unawaited(_teardownMediaOnly());
+        }
+        notifyListeners();
+    }
+  }
+
+  void _showIncoming(ActiveCallInfo call) {
+    _incomingTimer?.cancel();
+    _incomingCall = call;
+    _incomingTimer = Timer(incomingRingTimeout, () {
+      if (_disposed) return;
+      if (_incomingCall?.callId == call.callId) {
+        _dismissIncoming();
+        notifyListeners();
+      }
+    });
+  }
+
+  void _dismissIncoming() {
+    _incomingTimer?.cancel();
+    _incomingTimer = null;
+    _incomingCall = null;
+  }
+
+  /// チャットルームから通話を開始、または進行中の通話へ参加する。
+  ///
+  /// サーバー側の通話参加APIが完了したら即座に状態を切り替えて通話画面を開けるようにし、
+  /// LiveKit の WebRTC 接続（失敗時の TURN リレー自動再試行を含む）は通話画面上で進行する。
+  Future<ActiveCallInfo> startOrJoinCall({
+    required String roomId,
+    required CallKind kind,
+  }) async {
+    final uid = _userId;
+    if (uid == null) {
+      throw const CallException('通話するにはログインが必要です');
+    }
+    if (_joining) {
+      throw const CallException('通話へ接続中です。しばらくお待ちください');
+    }
+    if (_currentCall != null && _currentCall!.roomId != roomId) {
+      throw const CallException('別の通話に参加中です。先に現在の通話を終了してください');
+    }
+    if (_currentCall != null && _currentCall!.roomId == roomId) {
+      return _currentCall!;
+    }
+
+    _joining = true;
+    _dismissIncoming();
+    notifyListeners();
+
+    try {
+      final result = await repository.joinCall(roomId: roomId, kind: kind);
+      final media = sessionFactory();
+      final initialKind = result.startedNew ? kind : result.call.kind;
+      _currentMedia = media;
+      _currentCall = result.call;
+      _currentInitialKind = initialKind;
+      _activeCallsByRoom[roomId] = result.call;
+      _startHeartbeat(roomId);
+      notifyListeners();
+
+      unawaited(
+        _connectMediaSession(
+          media: media,
+          result: result,
+          initialKind: initialKind,
+          uid: uid,
+        ),
+      );
+      return result.call;
+    } finally {
+      _joining = false;
+      if (!_disposed) notifyListeners();
+    }
+  }
+
+  Future<void> _connectMediaSession({
+    required CallMediaSession media,
+    required CallJoinResult result,
+    required CallKind initialKind,
+    required String uid,
+  }) async {
+    try {
+      await media.connect(
+        url: result.livekitUrl,
+        token: result.token,
+        initialKind: initialKind,
+        localIdentity: uid,
+        localDisplayName: _displayName.isNotEmpty ? _displayName : uid,
+      );
+    } catch (e) {
+      // CallScreen 上でエラー表示と再接続ボタンを出すため、ここでは例外を握りつぶす
+      debugPrint('[通話] メディア接続に失敗: $e');
+    }
+  }
+
+  /// 通話画面上で接続失敗したときに、新しいトークンを取得して再接続を試みる。
+  Future<void> retryCurrentCallConnection() async {
+    final active = _currentCall;
+    final uid = _userId;
+    if (active == null || uid == null || _joining) return;
+
+    final oldMedia = _currentMedia;
+    final newMedia = sessionFactory();
+    _currentMedia = newMedia;
+    notifyListeners();
+
+    if (oldMedia != null) {
+      unawaited(oldMedia.disconnect().catchError((_) {}));
+      oldMedia.dispose();
+    }
+
+    try {
+      final result = await repository.joinCall(
+        roomId: active.roomId,
+        kind: _currentInitialKind,
+      );
+      if (_currentCall?.roomId != active.roomId || _currentMedia != newMedia) {
+        unawaited(newMedia.disconnect().catchError((_) {}));
+        newMedia.dispose();
+        return;
+      }
+      _currentCall = result.call;
+      _activeCallsByRoom[active.roomId] = result.call;
+      notifyListeners();
+      await _connectMediaSession(
+        media: newMedia,
+        result: result,
+        initialKind: _currentInitialKind,
+        uid: uid,
+      );
+    } catch (e) {
+      debugPrint('[通話] 再接続に失敗: $e');
+    }
+  }
+
+  /// 着信ポップアップに応答して通話へ参加する。
+  Future<ActiveCallInfo?> acceptIncomingCall() async {
+    final incoming = _incomingCall;
+    if (incoming == null) return null;
+    return startOrJoinCall(roomId: incoming.roomId, kind: incoming.kind);
+  }
+
+  /// 着信ポップアップを拒否する。
+  Future<void> declineIncomingCall() async {
+    final incoming = _incomingCall;
+    if (incoming == null) return;
+    _dismissIncoming();
+    notifyListeners();
+    try {
+      final ended = await repository.declineCall(incoming.roomId);
+      if (ended) {
+        _activeCallsByRoom.remove(incoming.roomId);
+        notifyListeners();
+      }
+    } catch (e) {
+      debugPrint('[通話] 着信拒否APIの呼び出しに失敗: $e');
+    }
+  }
+
+  /// 現在の通話から退出する。
+  Future<void> leaveCurrentCall() async {
+    final active = _currentCall;
+    if (active == null) return;
+    await _teardownMediaOnly();
+    try {
+      final ended = await repository.leaveCall(active.roomId);
+      if (ended) {
+        _activeCallsByRoom.remove(active.roomId);
+      } else {
+        unawaited(refreshRoomCall(active.roomId));
+      }
+    } catch (e) {
+      debugPrint('[通話] 退出APIの呼び出しに失敗: $e');
+    }
+    if (!_disposed) notifyListeners();
+  }
+
+  Future<void> _teardownMediaOnly() async {
+    _heartbeatTimer?.cancel();
+    _heartbeatTimer = null;
+    final media = _currentMedia;
+    _currentMedia = null;
+    _currentCall = null;
+    if (media != null) {
+      try {
+        await media.disconnect();
+      } catch (_) {}
+      media.dispose();
+    }
+  }
+
+  void _startHeartbeat(String roomId) {
+    _heartbeatTimer?.cancel();
+    _heartbeatTimer = Timer.periodic(heartbeatInterval, (_) {
+      if (_disposed || _currentCall?.roomId != roomId) return;
+      unawaited(repository.heartbeat(roomId).catchError((_) {}));
+    });
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _session?.removeListener(_onSessionChanged);
+    _incomingTimer?.cancel();
+    _heartbeatTimer?.cancel();
+    unawaited(_signalSub?.cancel());
+    _transport.dispose();
+    final media = _currentMedia;
+    _currentMedia = null;
+    if (media != null) {
+      unawaited(media.disconnect().catchError((_) {}));
+      media.dispose();
+    }
+    super.dispose();
+  }
+}
