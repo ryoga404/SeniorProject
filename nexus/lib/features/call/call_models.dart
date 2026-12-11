@@ -176,3 +176,74 @@ class CallSignalEvent {
     );
   }
 }
+
+/// 通話の接続品質ランク
+enum CallConnectionQuality {
+  unknown('計測中'),
+  excellent('良好'),
+  good('標準'),
+  poor('不安定');
+
+  const CallConnectionQuality(this.label);
+
+  final String label;
+}
+
+/// 実際の WebRTC 通信経路
+enum CallTransportRoute {
+  unknown('確認中'),
+  udp('UDP'),
+  turn('TURN');
+
+  const CallTransportRoute(this.shortLabel);
+
+  final String shortLabel;
+
+  String get detailLabel => switch (this) {
+    CallTransportRoute.udp => '直接接続（UDP 優先・低遅延）',
+    CallTransportRoute.turn => '中継サーバー経由（TURN・4G/制限回線）',
+    CallTransportRoute.unknown => '接続経路を確認中',
+  };
+}
+
+/// 通話画面の診断 HUD へ表示するリアルタイム通信統計
+@immutable
+class CallConnectionMetrics {
+  const CallConnectionMetrics({
+    this.quality = CallConnectionQuality.unknown,
+    this.route = CallTransportRoute.unknown,
+    this.singlePeerConnection = true,
+    this.audioJitterBufferMs,
+    this.audioJitterMs,
+    this.audioPacketsLost,
+    this.audioKbps,
+    this.videoFps,
+    this.videoResolution,
+    this.videoKbps,
+  });
+
+  final CallConnectionQuality quality;
+  final CallTransportRoute route;
+  final bool singlePeerConnection;
+
+  /// 音声ジッターバッファの平均保持遅延（ms）
+  final int? audioJitterBufferMs;
+
+  /// ネットワークジッター（ms）
+  final int? audioJitterMs;
+
+  /// 音声累積パケットロス数
+  final int? audioPacketsLost;
+
+  /// 音声受信ビットレート（kbps）
+  final int? audioKbps;
+
+  /// 映像受信 FPS
+  final int? videoFps;
+
+  /// 映像受信解像度（例: `640x360`）
+  final String? videoResolution;
+
+  /// 映像受信ビットレート（kbps）
+  final int? videoKbps;
+}

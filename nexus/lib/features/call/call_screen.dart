@@ -15,6 +15,9 @@ const Key kCallCameraSwitchKey = ValueKey('call_camera_switch');
 const Key kCallScreenShareToggleKey = ValueKey('call_screen_share_toggle');
 const Key kCallEndButtonKey = ValueKey('call_end_button');
 const Key kCallRetryButtonKey = ValueKey('call_retry_button');
+const Key kCallQualityBadgeKey = ValueKey('call_quality_badge');
+const Key kCallDiagnosticsDialogKey = ValueKey('call_diagnostics_dialog');
+const Key kCallLowBandwidthToggleKey = ValueKey('call_low_bandwidth_toggle');
 
 Key callParticipantTileKey(String identity) =>
     ValueKey('call_participant_$identity');
@@ -109,7 +112,7 @@ class _CallScreenState extends State<CallScreen> {
                   : call.participantIds.length;
               return Column(
                 children: [
-                  _buildTopBar(call, title, count),
+                  _buildTopBar(call, media, title, count),
                   if (media.errorMessage != null)
                     Padding(
                       padding: const EdgeInsets.symmetric(
@@ -162,7 +165,100 @@ class _CallScreenState extends State<CallScreen> {
     );
   }
 
-  Widget _buildTopBar(ActiveCallInfo call, String title, int participantCount) {
+  Color _qualityColor(CallConnectionQuality q) => switch (q) {
+    CallConnectionQuality.excellent => const Color(0xFF66BB6A),
+    CallConnectionQuality.good => const Color(0xFFFFCA28),
+    CallConnectionQuality.poor => const Color(0xFFEF5350),
+    CallConnectionQuality.unknown => Colors.white60,
+  };
+
+  void _showDiagnostics(CallMediaSession media) {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => ListenableBuilder(
+        listenable: media,
+        builder: (_, _) {
+          final m = media.metrics;
+          String ms(int? v) => v == null ? '計測中' : '$v ms';
+          String kbps(int? v) => v == null ? '計測中' : '$v kbps';
+          return AlertDialog(
+            key: kCallDiagnosticsDialogKey,
+            backgroundColor: const Color(0xFF1D2230),
+            titleTextStyle: const TextStyle(
+              color: Colors.white,
+              fontSize: 17,
+              fontWeight: FontWeight.w700,
+            ),
+            contentTextStyle: const TextStyle(
+              color: Colors.white70,
+              fontSize: 13.5,
+              height: 1.5,
+            ),
+            title: const Row(
+              children: [
+                Icon(Icons.network_check, color: Color(0xFF81C784), size: 20),
+                SizedBox(width: 8),
+                Text('通話の通信診断'),
+              ],
+            ),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _DiagRow(label: '接続品質', value: m.quality.label),
+                _DiagRow(label: '通信経路', value: m.route.detailLabel),
+                _DiagRow(
+                  label: '接続モード',
+                  value: m.singlePeerConnection ? 'Single PC (v1)' : 'Dual PC',
+                ),
+                const Divider(color: Colors.white12, height: 18),
+                _DiagRow(label: '音声バッファ遅延', value: ms(m.audioJitterBufferMs)),
+                _DiagRow(label: '音声ジッター', value: ms(m.audioJitterMs)),
+                _DiagRow(
+                  label: '音声パケットロス',
+                  value: m.audioPacketsLost == null
+                      ? '計測中'
+                      : '${m.audioPacketsLost} パケット',
+                ),
+                _DiagRow(label: '音声受信速度', value: kbps(m.audioKbps)),
+                if (m.videoResolution != null || m.videoFps != null) ...[
+                  const Divider(color: Colors.white12, height: 18),
+                  _DiagRow(
+                    label: '映像解像度 / FPS',
+                    value:
+                        '${m.videoResolution ?? '-'} / ${m.videoFps ?? '-'} fps',
+                  ),
+                  _DiagRow(label: '映像受信速度', value: kbps(m.videoKbps)),
+                ],
+                if (m.route == CallTransportRoute.turn) ...[
+                  const SizedBox(height: 10),
+                  const Text(
+                    '※ 4G回線等の制限により中継サーバー（TURN）経由で接続しています。Wi-Fi へ切り替えると遅延が減る場合があります。',
+                    style: TextStyle(color: Color(0xFFFFCC80), fontSize: 12),
+                  ),
+                ],
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: const Text('閉じる'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildTopBar(
+    ActiveCallInfo call,
+    CallMediaSession media,
+    String title,
+    int participantCount,
+  ) {
+    final m = media.metrics;
+    final qColor = _qualityColor(m.quality);
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
       child: Row(
@@ -171,7 +267,7 @@ class _CallScreenState extends State<CallScreen> {
             startedAt: call.startedAt,
             isVideo: call.kind.isVideo,
           ),
-          const SizedBox(width: 12),
+          const SizedBox(width: 10),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -196,6 +292,36 @@ class _CallScreenState extends State<CallScreen> {
               ],
             ),
           ),
+          InkWell(
+            key: kCallQualityBadgeKey,
+            borderRadius: BorderRadius.circular(20),
+            onTap: () => _showDiagnostics(media),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.signal_cellular_alt, size: 15, color: qColor),
+                  const SizedBox(width: 4),
+                  Text(
+                    m.audioJitterBufferMs != null
+                        ? '${m.route.shortLabel} ${m.audioJitterBufferMs}ms'
+                        : m.route.shortLabel,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
             decoration: BoxDecoration(
@@ -499,6 +625,16 @@ class _CallScreenState extends State<CallScreen> {
               onPressed: media.toggleScreenShare,
             ),
           _ControlButton(
+            key: kCallLowBandwidthToggleKey,
+            icon: media.isLowBandwidthMode
+                ? Icons.speed
+                : Icons.data_saver_on_outlined,
+            label: media.isLowBandwidthMode ? '省データON' : '省データ',
+            active: media.isLowBandwidthMode,
+            highlight: media.isLowBandwidthMode,
+            onPressed: media.toggleLowBandwidthMode,
+          ),
+          _ControlButton(
             key: kCallEndButtonKey,
             icon: Icons.call_end,
             label: '終了',
@@ -616,30 +752,34 @@ class _ParticipantTile extends StatelessWidget {
         ? const Color(0xFF66BB6A)
         : Colors.white.withValues(alpha: 0.12);
 
-    return Container(
-      decoration: BoxDecoration(
-        color: const Color(0xFF1E2230),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: borderColor,
-          width: participant.isSpeaking ? 2.5 : 1,
+    return RepaintBoundary(
+      child: Container(
+        decoration: BoxDecoration(
+          color: const Color(0xFF1E2230),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: borderColor,
+            width: participant.isSpeaking ? 2.5 : 1,
+          ),
         ),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          if (track is lk.VideoTrack)
-            lk.VideoTrackRenderer(
-              track,
-              fit: showScreenShare
-                  ? lk.VideoViewFit.contain
-                  : lk.VideoViewFit.cover,
-              mirrorMode: participant.isLocal && !showScreenShare
-                  ? lk.VideoViewMirrorMode.mirror
-                  : lk.VideoViewMirrorMode.off,
-            )
-          else
+        clipBehavior: Clip.antiAlias,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            if (track is lk.VideoTrack)
+              lk.VideoTrackRenderer(
+                track,
+                key: ValueKey(
+                  'lk_video_${track.sid ?? participant.identity}_${showScreenShare ? 'screen' : 'cam'}',
+                ),
+                fit: showScreenShare
+                    ? lk.VideoViewFit.contain
+                    : lk.VideoViewFit.cover,
+                mirrorMode: participant.isLocal && !showScreenShare
+                    ? lk.VideoViewMirrorMode.mirror
+                    : lk.VideoViewMirrorMode.off,
+              )
+            else
             Center(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -709,6 +849,40 @@ class _ParticipantTile extends StatelessWidget {
                   ),
                 ),
               ],
+            ),
+          ),
+        ],
+        ),
+      ),
+    );
+  }
+}
+
+class _DiagRow extends StatelessWidget {
+  const _DiagRow({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              label,
+              style: const TextStyle(color: Colors.white60, fontSize: 13),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Text(
+            value,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
             ),
           ),
         ],

@@ -74,6 +74,7 @@ class _FakeMediaSession extends CallMediaSession {
   bool _cam = false;
   bool _screen = false;
   bool _speaker = true;
+  bool _lowBandwidth = false;
   String _localId = '';
   String _localName = '';
 
@@ -100,6 +101,20 @@ class _FakeMediaSession extends CallMediaSession {
 
   @override
   bool get canShareScreen => true;
+
+  @override
+  bool get isLowBandwidthMode => _lowBandwidth;
+
+  @override
+  CallConnectionMetrics get metrics => const CallConnectionMetrics(
+    quality: CallConnectionQuality.excellent,
+    route: CallTransportRoute.udp,
+    singlePeerConnection: true,
+    audioJitterBufferMs: 42,
+    audioJitterMs: 8,
+    audioPacketsLost: 0,
+    audioKbps: 24,
+  );
 
   @override
   String? get statusMessage => null;
@@ -163,6 +178,12 @@ class _FakeMediaSession extends CallMediaSession {
   @override
   Future<void> toggleSpeaker() async {
     _speaker = !_speaker;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> toggleLowBandwidthMode() async {
+    _lowBandwidth = !_lowBandwidth;
     notifyListeners();
   }
 
@@ -248,6 +269,20 @@ void main() {
     await tester.pump();
     expect(media.isScreenShareEnabled, isTrue);
 
+    await tester.tap(find.byKey(kCallLowBandwidthToggleKey));
+    await tester.pump();
+    expect(media.isLowBandwidthMode, isTrue);
+
+    await tester.tap(find.byKey(kCallQualityBadgeKey));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.byKey(kCallDiagnosticsDialogKey), findsOneWidget);
+    expect(find.text('42 ms'), findsOneWidget);
+    await tester.tap(find.text('閉じる'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.byKey(kCallDiagnosticsDialogKey), findsNothing);
+
     await tester.tap(find.byKey(kCallEndButtonKey));
     await tester.pumpAndSettle();
 
@@ -295,7 +330,8 @@ void main() {
         ),
       ),
     );
-    await tester.pump();
+    // 着信していない間は 60fps 空回りアニメーションが無く pumpAndSettle が即座に完了すること
+    await tester.pumpAndSettle();
 
     final incoming = ActiveCallInfo(
       callId: 'call:incoming1',
