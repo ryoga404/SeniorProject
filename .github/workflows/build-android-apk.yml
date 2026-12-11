@@ -61,7 +61,7 @@ jobs:
         env:
           API_BASE_URL: ${{ vars.API_BASE_URL }}
         run: |
-          ARGS=(--release --no-tree-shake-icons --no-pub --target-platform android-arm64)
+          ARGS=(--release --no-tree-shake-icons --no-pub --target-platform android-arm64 --dart-define=CALL_FEATURE_ENABLED=true)
           if [ -n "$API_BASE_URL" ]; then
             ARGS+=("--dart-define=API_BASE_URL=$API_BASE_URL")
           fi
