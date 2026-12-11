@@ -1231,6 +1231,58 @@ class ChatAndNotificationRoutesTest(unittest.TestCase):
         self.assertEqual(len(executed), 1)
         self.assertIn("hidden_before_message_id = 0", executed[0][0])
 
+    def test_chat_room_reads_returns_member_read_positions_and_rejects_non_member(self) -> None:
+        caller = {"user_id": "u1", "role": "student"}
+
+        def fake_query_one(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
+            if "FROM chat_room_members" in sql and (params or {}).get("uid") == "u1":
+                return {"room_id": "D:u1:u2"}
+            return None
+
+        def fake_query(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
+            if "SELECT user_id, last_read_message_id" in sql:
+                self.assertIn("left_at IS NULL", sql)
+                self.assertEqual(params, {"rid": "D:u1:u2"})
+                return [
+                    {"user_id": "u1", "last_read_message_id": 15},
+                    {"user_id": "u2", "last_read_message_id": 12},
+                ]
+            return []
+
+        with mock.patch.object(db, "query_one", side_effect=fake_query_one), \
+             mock.patch.object(db, "query", side_effect=fake_query):
+            status, payload = chat_routes.handle("GET", "/chat/rooms/D:u1:u2/reads", {}, {}, caller)  # type: ignore[misc]
+        self.assertEqual(status, 200)
+        self.assertEqual(payload, {"reads": {"u1": 15, "u2": 12}})
+
+        # Non-member is rejected with 403 CHAT_ROOM_ACCESS
+        with mock.patch.object(db, "query_one", return_value=None):
+            with self.assertRaises(ApiError) as ctx_403:
+                chat_routes.handle("GET", "/chat/rooms/D:u1:u2/reads", {}, {}, {"user_id": "outsider", "role": "student"})
+        self.assertEqual(ctx_403.exception.status_code, 403)
+        self.assertEqual(ctx_403.exception.code, "CHAT_ROOM_ACCESS")
+
+        # End-to-end dispatch via lambda_handler with URL-encoded direct roomId
+        token = auth_jwt.encode_jwt("u1", "student")
+
+        def fake_handler_query_one(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
+            if "FROM users" in sql:
+                return {"user_id": "u1", "role": "student"}
+            if "FROM chat_room_members" in sql:
+                self.assertEqual((params or {}).get("rid"), "D:u1:u2")
+                return {"room_id": "D:u1:u2"}
+            return None
+
+        with mock.patch.object(db, "query_one", side_effect=fake_handler_query_one), \
+             mock.patch.object(db, "query", side_effect=fake_query), \
+             mock.patch.object(db, "close_conn"):
+            res = handler.lambda_handler(
+                _make_event("GET", "/chat/rooms/D%3Au1%3Au2/reads", token=token),
+                None,
+            )
+        self.assertEqual(res["statusCode"], 200)
+        self.assertEqual(json.loads(res["body"]), {"reads": {"u1": 15, "u2": 12}})
+
     def test_notification_batch_handles_unknown_kind_without_fk_crash(self) -> None:
         caller = {"user_id": "u1", "role": "teacher"}
         captured: list[list[dict[str, Any]]] = []

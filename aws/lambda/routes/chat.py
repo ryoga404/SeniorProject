@@ -587,6 +587,24 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
             )
             return 200, {"ok": True}
 
+        if len(parts) == 4 and parts[3] == "reads" and method == "GET":
+            _require_member(room_id, uid)
+            rows = db.query(
+                """
+                SELECT user_id, last_read_message_id
+                FROM chat_room_members
+                WHERE room_id = :rid AND left_at IS NULL
+                ORDER BY sort_order ASC, joined_at ASC, user_id ASC
+                """,
+                {"rid": room_id},
+            )
+            return 200, {
+                "reads": {
+                    str(r["user_id"]): int(r.get("last_read_message_id") or 0)
+                    for r in rows
+                }
+            }
+
         if len(parts) == 4 and parts[3] == "hide" and method == "POST":
             with db.transaction() as tx:
                 _require_member(room_id, uid, tx_id=tx)
