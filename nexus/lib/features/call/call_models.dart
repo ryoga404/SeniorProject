@@ -220,6 +220,8 @@ class CallConnectionMetrics {
     this.videoFps,
     this.videoResolution,
     this.videoKbps,
+    this.localVideoFps,
+    this.localVideoResolution,
   });
 
   final CallConnectionQuality quality;
@@ -246,6 +248,12 @@ class CallConnectionMetrics {
 
   /// 映像受信ビットレート（kbps）
   final int? videoKbps;
+
+  /// 自分のカメラ送信 FPS
+  final int? localVideoFps;
+
+  /// 自分のカメラ送信解像度（例: `320x180`）
+  final String? localVideoResolution;
 }
 
 /// 端末の着信プッシュ登録情報（Android FCM / 将来 iOS APNs VoIP 共通）。

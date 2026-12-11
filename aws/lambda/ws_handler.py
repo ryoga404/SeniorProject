@@ -242,11 +242,16 @@ def _handle_stream(event: dict[str, Any]) -> dict[str, Any]:
             except json.JSONDecodeError:
                 envelope = None
             if isinstance(envelope, dict):
+                ev_type = str(envelope.get("type") or "")
                 sent_count, invalid_pks = push_dispatcher.dispatch_call_event(
                     envelope,
                     push_regs,
                 )
                 push_delivered += sent_count
+                print(
+                    f"[ws_handler] event={ev_type} targets={len(targets)} "
+                    f"ws={delivered} push={sent_count}/{len(push_regs)} invalid={len(invalid_pks)}"
+                )
                 for pk in invalid_pks:
                     try:
                         _ddb().delete_item(

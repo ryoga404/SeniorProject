@@ -18,6 +18,8 @@ class CallPushService {
     this.pendingActionLoader,
     this.fullScreenPermissionLoader,
     this.openFullScreenSettingsHandler,
+    this.sleepCallReadinessLoader,
+    this.openAppSettingsHandler,
   }) : _pushChannel = pushChannel ?? _defaultPushChannel,
        _ringtoneChannel = ringtoneChannel ?? _defaultRingtoneChannel {
     if (_isMobileNative && onStartRinging == null) {
@@ -43,6 +45,8 @@ class CallPushService {
   final Future<NativeCallAction?> Function()? pendingActionLoader;
   final Future<bool> Function()? fullScreenPermissionLoader;
   final Future<void> Function()? openFullScreenSettingsHandler;
+  final Future<SleepCallReadiness> Function()? sleepCallReadinessLoader;
+  final Future<void> Function()? openAppSettingsHandler;
 
   final StreamController<PushRegistration> _tokenRefreshController =
       StreamController<PushRegistration>.broadcast();
@@ -177,6 +181,51 @@ class CallPushService {
     } catch (_) {}
   }
 
+  Future<SleepCallReadiness> getSleepCallReadiness() async {
+    if (sleepCallReadinessLoader != null) {
+      return sleepCallReadinessLoader!();
+    }
+    if (fullScreenPermissionLoader != null) {
+      final ok = await fullScreenPermissionLoader!();
+      return SleepCallReadiness(
+        notificationsEnabled: true,
+        fullScreenIntentAllowed: ok,
+        ignoringBatteryOptimizations: true,
+      );
+    }
+    if (!_isMobileNative) return const SleepCallReadiness.ready();
+    try {
+      final raw = await _pushChannel.invokeMethod<Map<Object?, Object?>>(
+        'getSleepCallReadiness',
+      );
+      if (raw == null) return const SleepCallReadiness.ready();
+      return SleepCallReadiness(
+        notificationsEnabled: (raw['notificationsEnabled'] as bool?) ?? true,
+        fullScreenIntentAllowed:
+            (raw['fullScreenIntentAllowed'] as bool?) ?? true,
+        ignoringBatteryOptimizations:
+            (raw['ignoringBatteryOptimizations'] as bool?) ?? true,
+      );
+    } on MissingPluginException {
+      return const SleepCallReadiness.ready();
+    } catch (_) {
+      return const SleepCallReadiness.ready();
+    }
+  }
+
+  Future<void> openAppSettings() async {
+    if (openAppSettingsHandler != null) {
+      await openAppSettingsHandler!();
+      return;
+    }
+    if (!_isMobileNative) return;
+    try {
+      await _pushChannel.invokeMethod<void>('openAppSettings');
+    } on MissingPluginException {
+      // ignore
+    } catch (_) {}
+  }
+
   Future<bool> canUseFullScreenIntent() async {
     if (fullScreenPermissionLoader != null) {
       return fullScreenPermissionLoader!();
@@ -257,4 +306,42 @@ class CallPushService {
     unawaited(_callActionController.close());
     unawaited(_foregroundPushController.close());
   }
+}
+
+/// Android 端末でスリープ着信を確実に表示するための権限状態。
+@immutable
+class SleepCallReadiness {
+  const SleepCallReadiness({
+    required this.notificationsEnabled,
+    required this.fullScreenIntentAllowed,
+    required this.ignoringBatteryOptimizations,
+  });
+
+  const SleepCallReadiness.ready()
+    : notificationsEnabled = true,
+      fullScreenIntentAllowed = true,
+      ignoringBatteryOptimizations = true;
+
+  final bool notificationsEnabled;
+  final bool fullScreenIntentAllowed;
+  final bool ignoringBatteryOptimizations;
+
+  bool get needsAnySetting =>
+      !notificationsEnabled ||
+      !fullScreenIntentAllowed ||
+      !ignoringBatteryOptimizations;
+
+  @override
+  bool operator ==(Object other) =>
+      other is SleepCallReadiness &&
+      other.notificationsEnabled == notificationsEnabled &&
+      other.fullScreenIntentAllowed == fullScreenIntentAllowed &&
+      other.ignoringBatteryOptimizations == ignoringBatteryOptimizations;
+
+  @override
+  int get hashCode => Object.hash(
+    notificationsEnabled,
+    fullScreenIntentAllowed,
+    ignoringBatteryOptimizations,
+  );
 }

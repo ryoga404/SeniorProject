@@ -401,6 +401,15 @@ class _ChatScreenState extends State<ChatScreen> {
         if (!center.needsFullScreenCallPermission) {
           return const SizedBox.shrink();
         }
+        final r = center.sleepCallReadiness;
+        final missing = <String>[
+          if (!r.notificationsEnabled) '通知',
+          if (!r.fullScreenIntentAllowed) '全画面通知',
+          if (!r.ignoringBatteryOptimizations) 'バッテリー制限なし',
+        ];
+        final label = missing.isEmpty
+            ? 'スリープ中に着信画面を表示するにはアプリ権限を許可してください'
+            : 'スリープ着信には「${missing.join('・')}」の許可が必要です';
         return Material(
           color: const Color(0xFFFFF8E1),
           child: Padding(
@@ -413,10 +422,13 @@ class _ChatScreenState extends State<ChatScreen> {
                   color: Color(0xFFE65100),
                 ),
                 const SizedBox(width: 8),
-                const Expanded(
+                Expanded(
                   child: Text(
-                    'スリープ中に着信画面を表示するには「全画面通知」を許可してください',
-                    style: TextStyle(fontSize: 12, color: Color(0xFF4E342E)),
+                    label,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: Color(0xFF4E342E),
+                    ),
                   ),
                 ),
                 TextButton(

@@ -750,4 +750,57 @@ void main() {
     callCenter.dispose();
     callRepo.dispose();
   });
+
+  testWidgets('1対1通話では相手が繋がるまで「呼び出し中」となり、接続後から経過カウントが始まる', (
+    tester,
+  ) async {
+    final session = await _signedInSession(_u1);
+    final me = session.currentUser!;
+    final transport = _FakeSignalTransport();
+    final roomId = 'D:${me.id}:${_u2.id}';
+    final callRepo = InMemoryCallRepository(
+      currentUserId: () => me.id,
+      userNames: {me.id: me.displayName, _u2.id: _u2.displayName},
+    );
+    final callCenter = CallCenter(
+      repository: callRepo,
+      sessionFactory: () => _FakeMediaSession(initialSpeaker: false),
+      session: session,
+      transport: transport,
+    );
+
+    final started = await callCenter.startOrJoinCall(
+      roomId: roomId,
+      kind: CallKind.audio,
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: CallScreen(callCenter: callCenter),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 2));
+
+    expect(callCenter.peerConnectedAt, isNull);
+    expect(find.text('呼び出し中'), findsOneWidget);
+
+    // 相手が参加するとカウントが開始される
+    transport.emit(
+      CallSignalEvent(
+        type: 'call.updated',
+        call: started.copyWith(participantIds: [me.id, _u2.id]),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 2));
+
+    expect(callCenter.peerConnectedAt, isNotNull);
+    expect(find.text('呼び出し中'), findsNothing);
+    expect(find.textContaining('00:'), findsOneWidget);
+
+    await callCenter.leaveCurrentCall();
+    callCenter.dispose();
+    callRepo.dispose();
+  });
 }
