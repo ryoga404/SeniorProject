@@ -5,9 +5,6 @@ import '../auth/mono_form_theme.dart';
 /// サイドバーの背景（白）。申請画面などと同じモノトーン
 const Color kSidebarColor = Colors.white;
 
-/// サイドバーで、今開いている項目の背景に使う薄いグレー
-const Color kSidebarSelectedColor = kMonoSoft;
-
 /// この幅以上ならサイドバーを常時表示し、未満ならドロワー（または非表示）にする
 const double kSidebarWideBreakpoint = 700;
 
@@ -218,16 +215,18 @@ class SidebarItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // 今開いている項目は、薄いグレーの角丸の背景と太めの文字で示す
+    // 今開いている項目は、設定中のテーマカラーの背景と太めの文字で示す
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 1),
       child: Material(
-        color: selected ? kSidebarSelectedColor : Colors.transparent,
+        color: selected
+            ? Theme.of(context).colorScheme.secondaryContainer
+            : Colors.transparent,
         borderRadius: BorderRadius.circular(8),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onTap,
-          hoverColor: kMonoSoft,
+          hoverColor: Theme.of(context).colorScheme.secondaryContainer,
           child: ConstrainedBox(
             constraints: const BoxConstraints(minHeight: 44),
             child: Padding(

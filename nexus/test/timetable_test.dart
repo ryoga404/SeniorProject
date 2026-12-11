@@ -709,7 +709,7 @@ void main() {
 
       // 機能画面では共通モノトーンテーマのプライマリ色を使う
       expect(scheme.primary, kMonoInk);
-      expect(scheme.primaryContainer, kMonoSoft);
+      expect(scheme.primaryContainer, scheme.secondaryContainer);
       final homeContext = tester.element(find.byType(HomeScreen));
       expect(Theme.of(homeContext).colorScheme.primary, isNot(kMonoInk));
       expect(

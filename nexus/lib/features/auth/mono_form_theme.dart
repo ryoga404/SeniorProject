@@ -7,7 +7,7 @@ const Color kMonoLine = Color(0xFFDADADA);
 const Color kMonoSoft = Color(0xFFF0F0F0);
 const Color kMonoBackground = Color(0xFFF7F7F7);
 
-/// 入力フォーム用のモノトーンのテーマ。入力欄・ボタン・選択部品の色をまとめて白黒にする。
+/// 入力フォーム用のテーマ。文字や操作色はモノトーンにし、選択背景には設定色を使う。
 ///
 /// 入力チェックのエラー表示だけは、見落とさないよう標準の赤のままにしている
 ThemeData monoFormTheme(ThemeData base) {
@@ -20,6 +20,7 @@ ThemeData monoFormTheme(ThemeData base) {
   final buttonShape = RoundedRectangleBorder(
     borderRadius: BorderRadius.circular(10),
   );
+  final selectionColor = base.colorScheme.secondaryContainer;
 
   return base.copyWith(
     scaffoldBackgroundColor: kMonoBackground,
@@ -35,12 +36,12 @@ ThemeData monoFormTheme(ThemeData base) {
       onSurfaceVariant: kMonoGrey,
       outline: kMonoGrey,
       outlineVariant: kMonoLine,
-      primaryContainer: kMonoSoft,
+      primaryContainer: selectionColor,
       onPrimaryContainer: kMonoInk,
-      tertiaryContainer: kMonoSoft,
+      tertiaryContainer: selectionColor,
       onTertiaryContainer: kMonoInk,
       surfaceTint: Colors.transparent,
-      secondaryContainer: kMonoSoft,
+      secondaryContainer: selectionColor,
       onSecondaryContainer: kMonoInk,
     ),
     textTheme: base.textTheme.apply(
@@ -99,7 +100,7 @@ ThemeData monoFormTheme(ThemeData base) {
       foregroundColor: Colors.white,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
     ),
-    tabBarTheme: const TabBarThemeData(
+    tabBarTheme: TabBarThemeData(
       labelColor: kMonoInk,
       unselectedLabelColor: kMonoGrey,
       indicatorColor: kMonoInk,
@@ -144,7 +145,7 @@ ThemeData monoFormTheme(ThemeData base) {
     navigationBarTheme: NavigationBarThemeData(
       backgroundColor: Colors.white,
       surfaceTintColor: Colors.transparent,
-      indicatorColor: kMonoSoft,
+      indicatorColor: selectionColor,
       elevation: 0,
       height: 64,
       iconTheme: WidgetStateProperty.resolveWith(
@@ -171,7 +172,7 @@ ThemeData monoFormTheme(ThemeData base) {
       side: const BorderSide(color: kMonoGrey, width: 1.5),
     ),
     chipTheme: base.chipTheme.copyWith(
-      backgroundColor: kMonoSoft,
+      backgroundColor: selectionColor,
       side: const BorderSide(color: kMonoLine),
       labelStyle: const TextStyle(color: kMonoInk),
       deleteIconColor: kMonoGrey,
@@ -179,13 +180,11 @@ ThemeData monoFormTheme(ThemeData base) {
     segmentedButtonTheme: SegmentedButtonThemeData(
       style: ButtonStyle(
         backgroundColor: WidgetStateProperty.resolveWith(
-          (states) =>
-              states.contains(WidgetState.selected) ? kMonoInk : Colors.white,
+          (states) => states.contains(WidgetState.selected)
+              ? selectionColor
+              : Colors.white,
         ),
-        foregroundColor: WidgetStateProperty.resolveWith(
-          (states) =>
-              states.contains(WidgetState.selected) ? Colors.white : kMonoInk,
-        ),
+        foregroundColor: const WidgetStatePropertyAll(kMonoInk),
         side: const WidgetStatePropertyAll(BorderSide(color: kMonoLine)),
       ),
     ),

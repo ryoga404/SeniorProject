@@ -5,6 +5,7 @@ import 'package:nexus/features/settings/attendance_settings.dart';
 import 'package:nexus/features/settings/feature_settings.dart';
 import 'package:nexus/features/settings/grade_settings.dart';
 import 'package:nexus/features/settings/settings_screen.dart';
+import 'package:nexus/features/settings/theme_color_settings.dart';
 import 'package:nexus/features/shell/app_sidebar.dart';
 
 /// 2つのアコーディオンを、どちらか1つだけ開くようにつないだ画面（ホーム画面と同じつなぎ方）
@@ -145,8 +146,35 @@ void main() {
     test('項目の名前', () {
       expect(
         [for (final s in SettingsSection.values) s.label],
-        ['機能追加', '出席設定', '成績設定', '学期・学年', '時間割', '承認ルート'],
+        ['機能追加', '出席設定', '成績設定', '学期・学年', '時間割', '承認ルート', 'テーマカラー'],
       );
+    });
+
+    testWidgets('テーマカラーはパレットの丸ボタンだけで選択できる', (tester) async {
+      final settings = ThemeColorSettings();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: SettingsScreen(
+            settings: FeatureSettings(),
+            themeColorSettings: settings,
+            showFeatureToggles: false,
+            section: SettingsSection.themeColor,
+          ),
+        ),
+      );
+
+      expect(find.byIcon(Icons.palette_outlined), findsOneWidget);
+      expect(find.byKey(const ValueKey('theme_color_blue')), findsOneWidget);
+      expect(find.byKey(const ValueKey('theme_color_green')), findsOneWidget);
+      expect(find.byKey(const ValueKey('theme_color_yellow')), findsOneWidget);
+      expect(find.byKey(const ValueKey('theme_color_red')), findsOneWidget);
+      expect(find.byKey(const ValueKey('theme_color_orange')), findsOneWidget);
+      expect(find.text('薄い青'), findsNothing);
+      expect(find.text('薄い緑'), findsNothing);
+
+      await tester.tap(find.byKey(const ValueKey('theme_color_green')));
+      await tester.pumpAndSettle();
+      expect(settings.color, ThemeColorOption.green);
     });
   });
 }

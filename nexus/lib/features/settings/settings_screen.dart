@@ -15,6 +15,7 @@ import 'attendance_settings.dart';
 import 'feature_settings.dart';
 import 'grade_settings.dart';
 import 'timetable_settings_view.dart';
+import 'theme_color_settings.dart';
 import '../timetable/timetable_period_config.dart';
 
 /// テスト用のキー
@@ -60,7 +61,8 @@ enum SettingsSection {
   grade('成績設定'),
   academic('学期・学年'),
   timetable('時間割'),
-  approval('承認ルート');
+  approval('承認ルート'),
+  themeColor('テーマカラー');
 
   const SettingsSection(this.label);
 
@@ -73,13 +75,14 @@ enum SettingsSection {
 /// [section] を渡すと、その項目だけを表示する（サイドバーの「設定」アコーディオンから開くとき）。
 /// 省略すると、下記のようにタブで切り替える。
 ///
-/// 管理者には上部のタブで機能・出席・成績・学期/学年・時間割・承認ルートの設定を出す。
+/// 管理者には機能・出席・成績・学期/学年・時間割・承認ルートを出す。
+/// 全ユーザーに端末内だけで保存するテーマカラー設定を出す。
 /// - 機能追加: ホーム画面に出す機能ボタンを、機能ごとに有効／無効にする
 /// - 学期・学年: 前期・後期、夏期・冬期などの学期と、学年の数・名前を自由に決める
 /// - 出席設定: 「◯回の遅刻・早退で1欠課」「◯回の欠課で1欠席」の換算ルール（公欠は数えない）
 /// - 承認ルート: 申請の種類ごとの承認の次数（1次・2次…）と、各次数を承認できるロール
 ///
-/// 管理者以外（[attendanceSettings] を渡さない場合を含む）は、従来どおり機能の切り替えだけを出す。
+/// 管理者以外には、そのロールで使える機能設定とテーマカラー設定を出す。
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({
     super.key,
@@ -88,6 +91,7 @@ class SettingsScreen extends StatelessWidget {
     this.gradeSettings,
     this.academicSettings,
     this.timetablePeriodSettings,
+    this.themeColorSettings,
     this.loadUsedTermIds,
     this.loadMaxUsedGrade,
     this.applicationRepository,
@@ -108,7 +112,7 @@ class SettingsScreen extends StatelessWidget {
   /// 承認ルートを保存する人（管理者）のユーザーID
   final String? approvalActorUserId;
 
-  /// 機能の有効／無効の切り替えを出すか。学生は機能の切り替えをしないので false（白紙の設定画面になる）
+  /// 機能の有効／無効の切り替えを出すか。学生は機能の切り替えをしないので false
   final bool showFeatureToggles;
 
   /// 機能の切り替えに出す機能を絞る。そのロールで使わない（サイドバーに出さない）機能は false を返す。
@@ -127,6 +131,9 @@ class SettingsScreen extends StatelessWidget {
   /// 時限数と各授業時間。管理者にだけ表示する
   final TimetablePeriodSettings? timetablePeriodSettings;
 
+  /// 端末内だけで保存する、全ユーザー向けのテーマカラー設定
+  final ThemeColorSettings? themeColorSettings;
+
   /// 科目で使われている学期の値。渡すと、使われている学期は削除できない
   final Future<Set<String>> Function()? loadUsedTermIds;
 
@@ -139,6 +146,7 @@ class SettingsScreen extends StatelessWidget {
     final grade = gradeSettings;
     final academic = academicSettings;
     final timetable = timetablePeriodSettings;
+    final themeColors = themeColorSettings;
     final approvalRepository = applicationRepository;
     final approvalActor = approvalActorUserId;
     final showApprovalRoute =
@@ -148,6 +156,7 @@ class SettingsScreen extends StatelessWidget {
         grade == null &&
         academic == null &&
         timetable == null &&
+        themeColors == null &&
         !showApprovalRoute) {
       return Scaffold(
         appBar: shellEmbedded
@@ -164,13 +173,14 @@ class SettingsScreen extends StatelessWidget {
       );
     }
     final tabs = <(SettingsSection, Widget)>[
-      (
-        SettingsSection.features,
-        _FeatureSettingsView(
-          settings: settings,
-          isFeatureVisible: isFeatureVisible,
+      if (showFeatureToggles)
+        (
+          SettingsSection.features,
+          _FeatureSettingsView(
+            settings: settings,
+            isFeatureVisible: isFeatureVisible,
+          ),
         ),
-      ),
       if (attendance != null)
         (
           SettingsSection.attendance,
@@ -196,6 +206,11 @@ class SettingsScreen extends StatelessWidget {
             repository: approvalRepository,
             actorUserId: approvalActor,
           ),
+        ),
+      if (themeColors != null)
+        (
+          SettingsSection.themeColor,
+          _ThemeColorSettingsView(settings: themeColors),
         ),
     ];
     // 項目を指定されたときは、その項目だけを表示する
@@ -233,6 +248,82 @@ class SettingsScreen extends StatelessWidget {
                 ],
               )
             : tabView,
+      ),
+    );
+  }
+}
+
+class _ThemeColorSettingsView extends StatelessWidget {
+  const _ThemeColorSettingsView({required this.settings});
+
+  final ThemeColorSettings settings;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return ListenableBuilder(
+      listenable: settings,
+      builder: (context, _) => ListView(
+        padding: const EdgeInsets.all(20),
+        children: [
+          Row(
+            children: [
+              Icon(Icons.palette_outlined, color: theme.colorScheme.onSurface),
+              const SizedBox(width: 10),
+              Text('テーマカラー', style: theme.textTheme.titleMedium),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            '色の設定はこの端末内だけに保存され、AWSには送信されません。',
+            style: theme.textTheme.bodySmall,
+          ),
+          const SizedBox(height: 20),
+          Wrap(
+            spacing: 16,
+            runSpacing: 16,
+            children: [
+              for (final option in ThemeColorOption.values)
+                Semantics(
+                  button: true,
+                  selected: settings.color == option,
+                  label: option.label,
+                  child: InkWell(
+                    key: ValueKey('theme_color_${option.name}'),
+                    customBorder: const CircleBorder(),
+                    onTap: () async {
+                      final saved = await settings.setColor(option);
+                      if (!saved && context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('テーマカラーを保存できませんでした')),
+                        );
+                      }
+                    },
+                    child: Container(
+                      width: 52,
+                      height: 52,
+                      decoration: BoxDecoration(
+                        color: option.color,
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: settings.color == option
+                              ? theme.colorScheme.onSurface
+                              : theme.colorScheme.outlineVariant,
+                          width: settings.color == option ? 2 : 1,
+                        ),
+                      ),
+                      child: settings.color == option
+                          ? Icon(
+                              Icons.check,
+                              color: theme.colorScheme.onSurface,
+                            )
+                          : null,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ],
       ),
     );
   }

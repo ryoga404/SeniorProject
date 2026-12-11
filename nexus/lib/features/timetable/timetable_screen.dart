@@ -17,9 +17,6 @@ import 'timetable_period_config.dart';
 import 'timetable_repository.dart';
 import 'timetable_viewer.dart';
 
-/// 今日の列・選択中ボタンに使う淡いグレー
-const Color _kAccent = kMonoSoft;
-
 /// 格子線の色
 const Color _kLine = kMonoLine;
 
@@ -923,12 +920,14 @@ class _TimetableScreenState extends State<TimetableScreen>
         date.day == now.day;
   }
 
-  /// 格子の1マス分の枠。右と下に線を引き、今日の列は淡いグレーにする
+  /// 格子の1マス分の枠。右と下に線を引き、今日の列はテーマカラーにする
   Widget _frame({required Widget child, bool highlight = false}) {
     const side = BorderSide(color: _kLine, width: 1);
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: highlight ? _kAccent : null,
+        color: highlight
+            ? Theme.of(context).colorScheme.secondaryContainer
+            : null,
         border: const Border(right: side, bottom: side),
       ),
       child: child,
@@ -1267,7 +1266,7 @@ class _SquareButton extends StatelessWidget {
   }
 }
 
-/// 「週間 / 日別」の切り替え。選ばれている方を淡いグレーにする
+/// 「週間 / 日別」の切り替え。選ばれている方を設定中のテーマカラーにする
 class _ViewToggle extends StatelessWidget {
   const _ViewToggle({
     required this.dayView,
@@ -1307,7 +1306,9 @@ class _ViewToggle extends StatelessWidget {
     required VoidCallback onTap,
   }) {
     return Material(
-      color: selected ? _kAccent : Colors.white,
+      color: selected
+          ? Theme.of(context).colorScheme.secondaryContainer
+          : Colors.white,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(8),
         side: const BorderSide(color: _kLine),

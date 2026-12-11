@@ -38,6 +38,7 @@ import 'features/settings/attendance_settings.dart';
 import 'features/settings/feature_settings.dart';
 import 'features/settings/grade_settings.dart';
 import 'features/settings/settings_screen.dart';
+import 'features/settings/theme_color_settings.dart';
 import 'features/shell/app_shell.dart';
 import 'features/shell/app_sidebar.dart';
 import 'features/shell/mobile_more_menu.dart';
@@ -93,6 +94,7 @@ class HomeScreen extends StatefulWidget {
     this.canEditTimetable = true,
     this.timetableViewer = const TimetableViewer.everyone(),
     this.featureSettings,
+    this.themeColorSettings,
     this.attendanceSettings,
     this.timetablePeriodSettings,
     this.gradeSettings,
@@ -126,6 +128,9 @@ class HomeScreen extends StatefulWidget {
 
   /// 機能の有効／無効。省略するとすべて有効で始まる
   final FeatureSettings? featureSettings;
+
+  /// 端末内だけで保存するテーマカラー設定
+  final ThemeColorSettings? themeColorSettings;
 
   /// 出席設定（遅刻・早退→欠課、欠課→欠席の換算ルール）。管理者の設定画面の「出席設定」タブで変え、
   /// 出席管理・出席・成績の集計と評価不可の判定に使う。省略するとメモリ上の既定値で始める
@@ -589,9 +594,9 @@ class _HomeScreenState extends State<HomeScreen> {
     SettingsSection? settingsSection,
     String? title,
   }) async {
-    final featureScreen = Theme(
-      data: monoScreenTheme(Theme.of(context)),
-      child: screen,
+    final featureScreen = Builder(
+      builder: (context) =>
+          Theme(data: monoScreenTheme(Theme.of(context)), child: screen),
     );
     // 設定の項目を開いたら「設定」を、その他の機能を開いたら「その他機能」を開いておく
     // （どちらか1つだけ開くので、もう一方は閉じる）
@@ -699,11 +704,11 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   /// サイドバーの「設定」アコーディオンに並べる項目。このロールで使えるものだけ。
-  /// 管理者はすべて（承認ルートは申請の保存先とログインがあるとき）、管理者以外は「機能追加」だけ、
-  /// 学生は機能の切り替えをしないので空（設定はアコーディオンにせず、ひとつの項目として出す）
+  /// テーマカラーは全ユーザー共通で、各端末内だけに保存する。
   List<SettingsSection> _settingsSections(AppUser? user) {
     final isAdmin = user == null || user.role.isAdmin;
     return [
+      if (widget.themeColorSettings != null) SettingsSection.themeColor,
       if (!(user?.role.isStudent ?? false)) SettingsSection.features,
       if (isAdmin) ...[
         SettingsSection.attendance,
@@ -718,7 +723,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   /// 設定画面。[section] を渡すと、その項目だけを開く（サイドバーの「設定」アコーディオンから）。
-  /// 管理者以外は、出席設定などを渡さないので「機能追加」だけになる
+  /// テーマカラーは全ユーザーに渡し、管理者向けの設定は管理者だけに渡す。
   void _openSettings({SettingsSection? section}) {
     final user = widget.session?.currentUser;
     final isAdmin = user == null || user.role.isAdmin;
@@ -726,6 +731,7 @@ class _HomeScreenState extends State<HomeScreen> {
       SettingsScreen(
         section: section,
         settings: _settings,
+        themeColorSettings: widget.themeColorSettings,
         attendanceSettings: isAdmin ? _attendanceSettings : null,
         gradeSettings: isAdmin ? _gradeSettings : null,
         // 学期・学年（前期・後期や、1〜4年など）の設定も管理者だけが変えられる
@@ -1439,6 +1445,7 @@ IconData _settingsIcon(SettingsSection section) => switch (section) {
   SettingsSection.academic => CupertinoIcons.calendar,
   SettingsSection.timetable => CupertinoIcons.time,
   SettingsSection.approval => CupertinoIcons.arrow_branch,
+  SettingsSection.themeColor => Icons.palette_outlined,
 };
 
 class _MobileNavItem {

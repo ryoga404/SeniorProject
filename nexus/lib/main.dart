@@ -44,6 +44,7 @@ import 'features/settings/academic_config.dart';
 import 'features/settings/attendance_settings.dart';
 import 'features/settings/feature_settings.dart';
 import 'features/settings/grade_settings.dart';
+import 'features/settings/theme_color_settings.dart';
 import 'features/records/records_repository.dart';
 import 'features/subject/subject_repository.dart';
 import 'features/timetable/timetable_repository.dart';
@@ -141,6 +142,7 @@ Future<void> main() async {
 
   // 機能の有効／無効は端末に保存されているものを復元する
   final featureSettingsFuture = FeatureSettings.load();
+  final themeColorSettingsFuture = ThemeColorSettings.load();
   // 成績設定（評価段階・評価名・基準点）も端末に保存されているものを復元する
   final gradeSettingsFuture = GradeSettings.load();
 
@@ -210,6 +212,7 @@ Future<void> main() async {
   final initFuture = session.initialize();
 
   final featureSettings = await featureSettingsFuture;
+  final themeColorSettings = await themeColorSettingsFuture;
   final attendanceSettings = await attendanceSettingsFuture;
   AttendanceSettings.shared = attendanceSettings;
   final gradeSettings = await gradeSettingsFuture;
@@ -272,6 +275,7 @@ Future<void> main() async {
       scaffoldMessengerKey: _messengerKey,
       session: session,
       featureSettings: featureSettings,
+      themeColorSettings: themeColorSettings,
       attendanceSettings: attendanceSettings,
       timetablePeriodSettings: timetablePeriodSettings,
       gradeSettings: gradeSettings,
@@ -307,10 +311,14 @@ const List<String> _kJapaneseFontFallback = [
   'sans-serif',
 ];
 
-/// アプリ全体の見た目。配色・レイアウトはそのままに、文字を読みやすく整える
-/// （日本語フォント・行間・字間・太さ、タイトルや入力欄の細かい調整）。
-ThemeData _buildTheme() {
+/// アプリ全体の見た目。選択状態のアクセントカラーと、読みやすい日本語表示を設定する。
+ThemeData _buildTheme(Color selectionColor) {
   final base = ThemeData(colorSchemeSeed: Colors.indigo, useMaterial3: true);
+  final colorScheme = base.colorScheme.copyWith(
+    primaryContainer: selectionColor,
+    secondaryContainer: selectionColor,
+    tertiaryContainer: selectionColor,
+  );
   final text = base.textTheme
       .apply(fontFamilyFallback: _kJapaneseFontFallback)
       .copyWith(
@@ -331,6 +339,7 @@ ThemeData _buildTheme() {
         ),
       );
   return base.copyWith(
+    colorScheme: colorScheme,
     textTheme: text,
     primaryTextTheme: base.primaryTextTheme.apply(
       fontFamilyFallback: _kJapaneseFontFallback,
@@ -364,6 +373,7 @@ class NexusApp extends StatelessWidget {
     bool canEditTimetable = true,
     TimetableViewer timetableViewer = const TimetableViewer.everyone(),
     FeatureSettings? featureSettings,
+    ThemeColorSettings? themeColorSettings,
     AttendanceSettings? attendanceSettings,
     TimetablePeriodSettings? timetablePeriodSettings,
     GradeSettings? gradeSettings,
@@ -382,6 +392,8 @@ class NexusApp extends StatelessWidget {
         notificationRepository ?? InMemoryNotificationRepository();
     final resolvedPeriodSettings =
         timetablePeriodSettings ?? TimetablePeriodSettings.shared;
+    final resolvedThemeColorSettings =
+        themeColorSettings ?? ThemeColorSettings();
     final resolvedAttendanceSettings =
         attendanceSettings ?? AttendanceSettings.shared;
     final resolvedTimetable =
@@ -427,6 +439,7 @@ class NexusApp extends StatelessWidget {
       canEditTimetable: canEditTimetable,
       timetableViewer: timetableViewer,
       featureSettings: featureSettings,
+      themeColorSettings: resolvedThemeColorSettings,
       attendanceSettings: attendanceSettings,
       timetablePeriodSettings: timetablePeriodSettings,
       gradeSettings: gradeSettings,
@@ -463,6 +476,7 @@ class NexusApp extends StatelessWidget {
     required this.canEditTimetable,
     required this.timetableViewer,
     required this.featureSettings,
+    required this.themeColorSettings,
     required this.attendanceSettings,
     required this.timetablePeriodSettings,
     required this.gradeSettings,
@@ -500,6 +514,9 @@ class NexusApp extends StatelessWidget {
 
   /// 機能の有効／無効。省略するとメモリ上のみ（保存しない）で全機能が有効。
   final FeatureSettings? featureSettings;
+
+  /// 端末内だけで保存するテーマカラー
+  final ThemeColorSettings themeColorSettings;
 
   /// 出席設定（換算ルール）。省略するとメモリ上の既定値で動く。管理者の設定画面で変えられる。
   final AttendanceSettings? attendanceSettings;
@@ -543,6 +560,7 @@ class NexusApp extends StatelessWidget {
         canEditTimetable: canEditTimetable,
         timetableViewer: timetableViewer,
         featureSettings: featureSettings,
+        themeColorSettings: themeColorSettings,
         attendanceSettings: attendanceSettings,
         timetablePeriodSettings: timetablePeriodSettings,
         gradeSettings: gradeSettings,
@@ -555,26 +573,29 @@ class NexusApp extends StatelessWidget {
     );
 
     final auth = session;
-    return MaterialApp(
-      scaffoldMessengerKey: scaffoldMessengerKey,
-      title: 'NEXUS',
-      debugShowCheckedModeBanner: false,
-      theme: _buildTheme(),
-      home: auth == null
-          ? homeFor()
-          : ListenableBuilder(
-              listenable: auth,
-              builder: (context, _) {
-                if (!auth.ready) {
-                  return const Scaffold(body: Center(child: _LoadingLetters()));
-                }
-                // ログインしていない間はログイン画面（ユーザーがいないときは初期管理者の作成）
-                if (auth.currentUser == null) {
-                  return LoginScreen(session: auth);
-                }
-                return homeFor();
-              },
-            ),
+    return ListenableBuilder(
+      listenable: themeColorSettings,
+      builder: (context, _) => MaterialApp(
+        scaffoldMessengerKey: scaffoldMessengerKey,
+        title: 'NEXUS',
+        debugShowCheckedModeBanner: false,
+        theme: _buildTheme(themeColorSettings.color.color),
+        home: auth == null
+            ? homeFor()
+            : ListenableBuilder(
+                listenable: auth,
+                builder: (context, _) {
+                  if (!auth.ready) {
+                    return const Scaffold(body: Center(child: _LoadingLetters()));
+                  }
+                  // ログインしていない間はログイン画面（ユーザーがいないときは初期管理者の作成）
+                  if (auth.currentUser == null) {
+                    return LoginScreen(session: auth);
+                  }
+                  return homeFor();
+                },
+              ),
+      ),
     );
   }
 }

@@ -20,7 +20,7 @@ class MoreMenuItem {
   final IconData icon;
   final VoidCallback onTap;
 
-  /// いま開いている画面の項目か（アイコンの背景を黒にする）
+  /// いま開いている画面の項目か（アイコン背景に枠を付ける）
   final bool selected;
   final Key? itemKey;
 }
@@ -240,6 +240,7 @@ class _MoreTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final selected = item.selected;
+    final selectionColor = Theme.of(context).colorScheme.secondaryContainer;
     return KeyedSubtree(
       key: item.itemKey,
       child: Semantics(
@@ -260,14 +261,13 @@ class _MoreTile extends StatelessWidget {
                   width: 52,
                   height: 52,
                   decoration: BoxDecoration(
-                    color: selected ? kMonoInk : kMonoSoft,
+                    color: selectionColor,
                     borderRadius: BorderRadius.circular(16),
+                    border: selected
+                        ? Border.all(color: kMonoInk, width: 1.5)
+                        : null,
                   ),
-                  child: Icon(
-                    item.icon,
-                    size: 26,
-                    color: selected ? Colors.white : kMonoInk,
-                  ),
+                  child: Icon(item.icon, size: 26, color: kMonoInk),
                 ),
                 const SizedBox(height: 8),
                 Text(
