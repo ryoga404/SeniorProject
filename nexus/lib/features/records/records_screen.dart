@@ -1,12 +1,15 @@
 import 'package:flutter/material.dart';
 
+import '../application/application_mono.dart';
 import '../auth/user.dart';
 import '../subject/subject.dart';
 import '../subject/subject_repository.dart';
 import '../class_room/local_file_service.dart';
 import '../school_class/course.dart';
 import '../school_class/school_class.dart';
+import '../settings/academic_config.dart';
 import '../shell/app_shell.dart';
+import '../shell/mono_list_widgets.dart';
 import 'attendance_pdf.dart' show AttendancePdfFonts;
 import 'attendance_rules.dart';
 import 'grade_report_pdf.dart';
@@ -72,6 +75,7 @@ class _AcademicRecordsScreenState extends State<AcademicRecordsScreen>
   bool _loading = true;
   String? _error;
   bool _exporting = false;
+  String? _selectedTerm;
 
   bool get _canEdit => widget.user.role != UserRole.student;
 
@@ -306,6 +310,7 @@ class _AcademicRecordsScreenState extends State<AcademicRecordsScreen>
                 children: [_attendanceView(), _gradesView()],
               );
     return Scaffold(
+      backgroundColor: kAppBg,
       appBar: shellEmbedded
           ? null
           : AppBar(title: const Text('出席・成績'), bottom: tabBar),
@@ -326,42 +331,131 @@ class _AcademicRecordsScreenState extends State<AcademicRecordsScreen>
     for (final record in _attendance) {
       bySubject.putIfAbsent(record.subjectId, () => []).add(record);
     }
-    final bottomPad = MediaQuery.paddingOf(context).bottom + (_canEdit ? 88 : 16);
+    final compact = isCompactViewport(context);
+    final bottomPad = MediaQuery.paddingOf(context).bottom + (_canEdit ? 88 : 24);
+    final entries = bySubject.entries.toList()
+      ..sort((a, b) => _subjectLabel(a.key).compareTo(_subjectLabel(b.key)));
+
+    var blockedCount = 0;
+    var warningCount = 0;
+    for (final entry in entries) {
+      final subject = _subjectsById[entry.key];
+      final tally = AttendanceTally.of(entry.value, widget.rules);
+      if (isEvaluationBlocked(subject, tally)) {
+        blockedCount++;
+      } else {
+        final limit = subject?.absenceLimit;
+        if (limit != null && limit >= 1 && tally.convertedAbsences >= limit * 0.7) {
+          warningCount++;
+        }
+      }
+    }
+
     return Stack(
       children: [
-        ListView(
-          padding: EdgeInsets.fromLTRB(12, 12, 12, bottomPad),
-          children: [
-            if (!_canEdit)
-              const Padding(
-                padding: EdgeInsets.only(bottom: 8),
-                child: Text('自分の出席記録のみ表示しています'),
-              ),
-            for (final entry in bySubject.entries)
-              Builder(
-                builder: (context) {
-                  final tally = AttendanceTally.of(entry.value, widget.rules);
-                  final blocked =
-                      isEvaluationBlocked(_subjectsById[entry.key], tally);
-                  return ListTile(
-                    title: Text(_subjectLabel(entry.key)),
-                    subtitle: Text(attendanceTallyLabel(tally)),
-                    trailing: blocked
-                        ? Text(
-                            '評価不可',
-                            style: TextStyle(
-                              color: Theme.of(context).colorScheme.error,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          )
-                        : null,
-                  );
-                },
-              ),
-          ],
+        RefreshIndicator(
+          color: kAppInk,
+          onRefresh: _load,
+          child: ListView(
+            padding: EdgeInsets.fromLTRB(
+              compact ? 12 : 16,
+              12,
+              compact ? 12 : 16,
+              bottomPad,
+            ),
+            physics: const AlwaysScrollableScrollPhysics(),
+            children: [
+              if (entries.isEmpty)
+                const _EmptyRecordsCard(
+                  icon: Icons.event_available_outlined,
+                  message: '出席の記録はまだありません',
+                )
+              else ...[
+                _AttendanceSummaryCard(
+                  subjectCount: entries.length,
+                  recordCount: _attendance.length,
+                  blockedCount: blockedCount,
+                  warningCount: warningCount,
+                  rules: widget.rules,
+                ),
+                const SizedBox(height: 12),
+                for (var i = 0; i < entries.length; i++) ...[
+                  _AttendanceSubjectCard(
+                    subjectName: _subjectLabel(entries[i].key),
+                    subject: _subjectsById[entries[i].key],
+                    tally: AttendanceTally.of(entries[i].value, widget.rules),
+                    onTap: () => _showSubjectAttendanceHistory(
+                      _subjectLabel(entries[i].key),
+                      entries[i].value,
+                    ),
+                  ),
+                  if (i < entries.length - 1) const SizedBox(height: 10),
+                ],
+              ],
+            ],
+          ),
         ),
         if (_canEdit) _addButton(_addAttendance),
       ],
+    );
+  }
+
+  Future<void> _showSubjectAttendanceHistory(
+    String subjectName,
+    List<AttendanceRecord> records,
+  ) async {
+    final sorted = List<AttendanceRecord>.from(records)
+      ..sort((a, b) {
+        final byDate = b.date.compareTo(a.date);
+        return byDate != 0 ? byDate : b.period.compareTo(a.period);
+      });
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('$subjectName の出欠履歴'),
+        content: SizedBox(
+          width: 420,
+          child: ListView.separated(
+            shrinkWrap: true,
+            itemCount: sorted.length,
+            separatorBuilder: (_, _) => const Divider(height: 1, color: kAppLine),
+            itemBuilder: (context, index) {
+              final r = sorted[index];
+              final dateText =
+                  '${r.date.year}/${r.date.month}/${r.date.day} ・ ${r.period == 0 ? 'HR' : '${r.period}限'}';
+              return ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: Text(
+                  dateText,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: kAppInk,
+                  ),
+                ),
+                subtitle: r.note.isEmpty
+                    ? null
+                    : Text(
+                        r.note,
+                        style: const TextStyle(fontSize: 12, color: kAppGrey),
+                      ),
+                trailing: _StatusPill(
+                  label: r.status.label,
+                  emphasized: r.status == AttendanceStatus.absent ||
+                      r.status == AttendanceStatus.shortage,
+                ),
+              );
+            },
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('閉じる'),
+          ),
+        ],
+      ),
     );
   }
 
@@ -482,55 +576,137 @@ class _AcademicRecordsScreenState extends State<AcademicRecordsScreen>
       ..showSnackBar(SnackBar(content: Text(message)));
   }
 
-  Widget _gradesView() => Stack(
-        children: [
-          Column(
+  Widget _gradesView() {
+    final compact = isCompactViewport(context);
+    final bottomPad = MediaQuery.paddingOf(context).bottom + (_canEdit ? 88 : 24);
+    final academic = AcademicSettings.current;
+    final availableTerms = <String>{
+      for (final g in _grades) academic.normalizeTermKey(g.term),
+    }.toList()
+      ..sort((a, b) => academic.termIndex(a).compareTo(academic.termIndex(b)));
+
+    final selectedTerm = availableTerms.contains(_selectedTerm)
+        ? _selectedTerm
+        : null;
+    final filtered = selectedTerm == null
+        ? _grades
+        : [
+            for (final g in _grades)
+              if (academic.normalizeTermKey(g.term) == selectedTerm) g,
+          ];
+
+    final grouped = <String, List<GradeRecord>>{};
+    for (final g in filtered) {
+      (grouped[academic.normalizeTermKey(g.term)] ??= []).add(g);
+    }
+    final orderedTerms = grouped.keys.toList()
+      ..sort((a, b) => academic.termIndex(a).compareTo(academic.termIndex(b)));
+    for (final list in grouped.values) {
+      list.sort(
+        (a, b) => _subjectLabel(a.subjectId).compareTo(_subjectLabel(b.subjectId)),
+      );
+    }
+
+    final lowestLabel = widget.gradeScale.bands.last.label;
+    var earnedCredits = 0;
+    var hasCredits = false;
+    var totalScore = 0;
+    for (final g in filtered) {
+      totalScore += g.score;
+      final credits = _subjectsById[g.subjectId]?.credits;
+      if (credits != null) {
+        hasCredits = true;
+        if (widget.gradeScale.evaluate(g.score) != lowestLabel) {
+          earnedCredits += credits;
+        }
+      }
+    }
+
+    return Stack(
+      children: [
+        RefreshIndicator(
+          color: kAppInk,
+          onRefresh: _load,
+          child: ListView(
+            padding: EdgeInsets.fromLTRB(
+              compact ? 12 : 16,
+              12,
+              compact ? 12 : 16,
+              bottomPad,
+            ),
+            physics: const AlwaysScrollableScrollPhysics(),
             children: [
-              if (!_canEdit && widget.fileService != null)
+              if (!_canEdit && widget.fileService != null ||
+                  availableTerms.length > 1)
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-                  child: Align(
-                    alignment: Alignment.centerRight,
-                    child: OutlinedButton.icon(
-                      key: const ValueKey('grade_report_pdf_button'),
-                      onPressed: _exporting ? null : _exportGradePdf,
-                      icon: const Icon(Icons.picture_as_pdf_outlined),
-                      label: const Text('成績表をPDFに'),
-                    ),
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      if (availableTerms.length > 1)
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: [
+                            ChoiceChip(
+                              label: const Text('すべて'),
+                              selected: selectedTerm == null,
+                              onSelected: (_) =>
+                                  setState(() => _selectedTerm = null),
+                            ),
+                            for (final term in availableTerms)
+                              ChoiceChip(
+                                label: Text(gradeTermLabel(term)),
+                                selected: selectedTerm == term,
+                                onSelected: (_) =>
+                                    setState(() => _selectedTerm = term),
+                              ),
+                          ],
+                        )
+                      else
+                        const SizedBox.shrink(),
+                      if (!_canEdit && widget.fileService != null)
+                        OutlinedButton.icon(
+                          key: const ValueKey('grade_report_pdf_button'),
+                          onPressed: _exporting ? null : _exportGradePdf,
+                          icon: const Icon(Icons.picture_as_pdf_outlined),
+                          label: const Text('成績表をPDFに'),
+                        ),
+                    ],
                   ),
                 ),
-              Expanded(child: _gradeList()),
+              if (filtered.isEmpty)
+                const _EmptyRecordsCard(
+                  icon: Icons.assessment_outlined,
+                  message: '成績はまだ登録されていません',
+                )
+              else ...[
+                _GradeSummaryCard(
+                  count: filtered.length,
+                  averageScore: totalScore / filtered.length,
+                  earnedCredits: hasCredits ? earnedCredits : null,
+                ),
+                const SizedBox(height: 12),
+                for (var i = 0; i < orderedTerms.length; i++) ...[
+                  _GradeTermPanel(
+                    termLabel: gradeTermLabel(orderedTerms[i]),
+                    records: grouped[orderedTerms[i]]!,
+                    subjectLabelOf: _subjectLabel,
+                    creditsOf: (id) => _subjectsById[id]?.credits,
+                    scale: widget.gradeScale,
+                    showStudentId: _canEdit,
+                  ),
+                  if (i < orderedTerms.length - 1) const SizedBox(height: 12),
+                ],
+              ],
             ],
           ),
-          if (_canEdit) _addButton(_addGrade),
-        ],
-      );
-
-  Widget _gradeList() {
-    final bottomPad = MediaQuery.paddingOf(context).bottom + (_canEdit ? 88 : 16);
-    return ListView.builder(
-      padding: EdgeInsets.fromLTRB(12, 12, 12, bottomPad),
-      itemCount: _grades.length,
-      itemBuilder: (context, index) {
-        final record = _grades[index];
-        final details = [
-          if (_canEdit) record.studentId,
-          if (record.note.isNotEmpty) record.note,
-        ];
-        return ListTile(
-          title: Text(
-            '${_subjectLabel(record.subjectId)} ・ ${gradeTermLabel(record.term)} ・ ${record.score}点（${widget.gradeScale.evaluate(record.score)}）',
-          ),
-          // 学生本人の画面では自分の成績だけなので、ユーザーIDは出さない
-          subtitle: details.isEmpty
-              ? null
-              : Text(
-                  details.join('\n'),
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
-                ),
-        );
-      },
+        ),
+        if (_canEdit) _addButton(_addGrade),
+      ],
     );
   }
 
@@ -549,4 +725,463 @@ class _AcademicRecordsScreenState extends State<AcademicRecordsScreen>
           ),
         ),
       );
+}
+
+class _EmptyRecordsCard extends StatelessWidget {
+  const _EmptyRecordsCard({required this.icon, required this.message});
+
+  final IconData icon;
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 40, horizontal: 16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: kAppLine),
+      ),
+      child: Column(
+        children: [
+          Icon(icon, size: 32, color: kAppGrey),
+          const SizedBox(height: 8),
+          Text(message, style: const TextStyle(color: kAppGrey)),
+        ],
+      ),
+    );
+  }
+}
+
+class _AttendanceSummaryCard extends StatelessWidget {
+  const _AttendanceSummaryCard({
+    required this.subjectCount,
+    required this.recordCount,
+    required this.blockedCount,
+    required this.warningCount,
+    required this.rules,
+  });
+
+  final int subjectCount;
+  final int recordCount;
+  final int blockedCount;
+  final int warningCount;
+  final AttendanceRules rules;
+
+  @override
+  Widget build(BuildContext context) {
+    final errorColor = Theme.of(context).colorScheme.error;
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: kAppLine),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              const Icon(Icons.event_available_outlined, size: 18, color: kAppInk),
+              const Text(
+                '出席状況',
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.bold,
+                  color: kAppInk,
+                ),
+              ),
+              _StatusPill(label: '$subjectCount科目 ・ $recordCount回'),
+              if (blockedCount > 0)
+                _StatusPill(
+                  label: '評価不可 $blockedCount科目',
+                  color: errorColor,
+                  textColor: Colors.white,
+                ),
+              if (warningCount > 0)
+                _StatusPill(
+                  label: '上限接近 $warningCount科目',
+                  color: Colors.orange.shade800,
+                  textColor: Colors.white,
+                ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            '遅刻・早退${rules.lateEarlyPerShortage}回で1欠課 / 欠課${rules.shortagePerAbsence}回で1欠席（タップで履歴を確認）',
+            style: const TextStyle(fontSize: 12, color: kAppGrey),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AttendanceSubjectCard extends StatelessWidget {
+  const _AttendanceSubjectCard({
+    required this.subjectName,
+    required this.subject,
+    required this.tally,
+    required this.onTap,
+  });
+
+  final String subjectName;
+  final Subject? subject;
+  final AttendanceTally tally;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final errorColor = Theme.of(context).colorScheme.error;
+    final limit = subject?.absenceLimit;
+    final hasLimit = limit != null && limit >= 1;
+    final blocked = isEvaluationBlocked(subject, tally);
+    final warning = !blocked && hasLimit && tally.convertedAbsences >= limit * 0.7;
+    final remaining = hasLimit
+        ? (limit - tally.convertedAbsences).clamp(0, limit.toDouble()).toDouble()
+        : 0.0;
+    final ratio = hasLimit
+        ? (tally.convertedAbsences / limit).clamp(0.0, 1.0)
+        : 0.0;
+
+    final statusPill = blocked
+        ? _StatusPill(
+            label: '評価不可',
+            color: errorColor,
+            textColor: Colors.white,
+          )
+        : warning
+            ? _StatusPill(
+                label: '残り ${formatAbsenceDays(remaining)}日',
+                color: Colors.orange.shade800,
+                textColor: Colors.white,
+              )
+            : hasLimit
+                ? _StatusPill(label: '残り ${formatAbsenceDays(remaining)}日')
+                : _StatusPill(
+                    label: '換算欠席 ${formatAbsenceDays(tally.convertedAbsences)}日',
+                  );
+
+    return Material(
+      color: Colors.white,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: blocked ? errorColor : kAppLine),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      subjectName,
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.bold,
+                        color: kAppInk,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  statusPill,
+                ],
+              ),
+              if (hasLimit) ...[
+                const SizedBox(height: 10),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      '換算欠席 ${formatAbsenceDays(tally.convertedAbsences)}日 / 上限 $limit日',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: blocked ? errorColor : kAppGrey,
+                        fontWeight: blocked ? FontWeight.w600 : FontWeight.normal,
+                      ),
+                    ),
+                    Text(
+                      '${(ratio * 100).round()}%',
+                      style: const TextStyle(fontSize: 12, color: kAppGrey),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(999),
+                  child: LinearProgressIndicator(
+                    value: ratio,
+                    minHeight: 6,
+                    backgroundColor: kAppSoft,
+                    valueColor: AlwaysStoppedAnimation<Color>(
+                      blocked
+                          ? errorColor
+                          : warning
+                              ? Colors.orange.shade800
+                              : kAppInk,
+                    ),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  _StatusPill(label: '出席 ${tally.present}'),
+                  _StatusPill(
+                    label: '欠席 ${tally.absent}',
+                    emphasized: tally.absent > 0,
+                  ),
+                  _StatusPill(
+                    label: '欠課 ${tally.shortage}',
+                    emphasized: tally.shortage > 0,
+                  ),
+                  _StatusPill(
+                    label: '遅刻 ${tally.late}',
+                    emphasized: tally.late > 0,
+                  ),
+                  _StatusPill(
+                    label: '早退 ${tally.earlyLeave}',
+                    emphasized: tally.earlyLeave > 0,
+                  ),
+                  if (tally.excused > 0)
+                    _StatusPill(label: '公欠 ${tally.excused}'),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _GradeSummaryCard extends StatelessWidget {
+  const _GradeSummaryCard({
+    required this.count,
+    required this.averageScore,
+    this.earnedCredits,
+  });
+
+  final int count;
+  final double averageScore;
+  final int? earnedCredits;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: kAppLine),
+      ),
+      child: Row(
+        children: [
+          Expanded(child: _MetricTile(label: '登録科目', value: '$count件')),
+          Expanded(
+            child: _MetricTile(
+              label: '平均点',
+              value: '${averageScore.toStringAsFixed(1)}点',
+            ),
+          ),
+          if (earnedCredits != null)
+            Expanded(
+              child: _MetricTile(label: '修得見込単位', value: '$earnedCredits単位'),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MetricTile extends StatelessWidget {
+  const _MetricTile({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: const TextStyle(fontSize: 12, color: kAppGrey)),
+        const SizedBox(height: 2),
+        Text(
+          value,
+          style: const TextStyle(
+            fontSize: 17,
+            fontWeight: FontWeight.bold,
+            color: kAppInk,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _GradeTermPanel extends StatelessWidget {
+  const _GradeTermPanel({
+    required this.termLabel,
+    required this.records,
+    required this.subjectLabelOf,
+    required this.creditsOf,
+    required this.scale,
+    required this.showStudentId,
+  });
+
+  final String termLabel;
+  final List<GradeRecord> records;
+  final String Function(String subjectId) subjectLabelOf;
+  final int? Function(String subjectId) creditsOf;
+  final GradeScale scale;
+  final bool showStudentId;
+
+  @override
+  Widget build(BuildContext context) {
+    final lowestLabel = scale.bands.last.label;
+    final errorColor = Theme.of(context).colorScheme.error;
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: kAppLine),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
+            child: Row(
+              children: [
+                Text(
+                  termLabel,
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.bold,
+                    color: kAppInk,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                _StatusPill(label: '${records.length}件'),
+              ],
+            ),
+          ),
+          const Divider(height: 1, color: kAppLine),
+          for (var i = 0; i < records.length; i++) ...[
+            if (i > 0) const Divider(height: 1, color: kAppLine),
+            Builder(
+              builder: (context) {
+                final record = records[i];
+                final evaluation = scale.evaluate(record.score);
+                final isLowest = evaluation == lowestLabel;
+                final credits = creditsOf(record.subjectId);
+                final meta = [
+                  if (credits != null) '$credits単位',
+                  if (showStudentId) record.studentId,
+                  if (record.note.isNotEmpty) record.note,
+                ];
+                return Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 12,
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              subjectLabelOf(record.subjectId),
+                              style: const TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w600,
+                                color: kAppInk,
+                              ),
+                            ),
+                            if (meta.isNotEmpty) ...[
+                              const SizedBox(height: 2),
+                              Text(
+                                meta.join(' ・ '),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: kAppGrey,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Text(
+                        '${record.score}点',
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                          color: kAppInk,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      _StatusPill(
+                        label: evaluation,
+                        color: isLowest ? errorColor : kAppInk,
+                        textColor: Colors.white,
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _StatusPill extends StatelessWidget {
+  const _StatusPill({
+    required this.label,
+    this.color,
+    this.textColor,
+    this.emphasized = false,
+  });
+
+  final String label;
+  final Color? color;
+  final Color? textColor;
+  final bool emphasized;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+      decoration: BoxDecoration(
+        color: color ?? (emphasized ? kAppInk.withValues(alpha: 0.08) : kAppSoft),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 12,
+          fontWeight: color != null || emphasized ? FontWeight.w600 : FontWeight.w500,
+          color: textColor ?? kAppInk,
+        ),
+      ),
+    );
+  }
 }

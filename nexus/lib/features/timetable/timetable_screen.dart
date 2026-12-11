@@ -20,6 +20,9 @@ import 'timetable_viewer.dart';
 /// 格子線の色
 const Color _kLine = kMonoLine;
 
+/// 今日の列を囲む枠の太さ（目立つが、太すぎない程度）
+const double _kTodayBorderWidth = 2;
+
 const Color _kExamBackground = Color(0xFFDCEBFF);
 const Color _kExamForeground = Color(0xFF174EA6);
 
@@ -1001,25 +1004,45 @@ class _TimetableScreenState extends State<TimetableScreen>
         date.day == now.day;
   }
 
-  /// 格子の1マス分の枠。右と下に線を引き、今日の列はテーマカラーにする
-  Widget _frame({required Widget child, bool highlight = false}) {
+  /// 格子の1マス分の枠。右と下に線を引く。
+  ///
+  /// [highlight] のとき（今日の列）は、塗りつぶさず、左右に太め（2px）の枠線を重ねる。
+  /// 授業のマスがテーマカラーで塗られるので、同じ色で塗ると見分けがつかないため。
+  /// 列全体が1本の枠に見えるよう、一番上のマス（曜日の見出し）には [first]、
+  /// 一番下のマス（最後の時限）には [last] を渡して、上辺・下辺も引く
+  Widget _frame({
+    required Widget child,
+    bool highlight = false,
+    bool first = false,
+    bool last = false,
+  }) {
     const side = BorderSide(color: _kLine, width: 1);
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: highlight
-            ? Theme.of(context).colorScheme.secondaryContainer
-            : null,
-        border: const Border(right: side, bottom: side),
-      ),
+    final base = DecoratedBox(
+      decoration: const BoxDecoration(border: Border(right: side, bottom: side)),
       child: child,
+    );
+    if (!highlight) return base;
+    const mark = BorderSide(color: kMonoInk, width: _kTodayBorderWidth);
+    return DecoratedBox(
+      position: DecorationPosition.foreground,
+      decoration: BoxDecoration(
+        border: Border(
+          left: mark,
+          right: mark,
+          top: first ? mark : BorderSide.none,
+          bottom: last ? mark : BorderSide.none,
+        ),
+      ),
+      child: base,
     );
   }
 
-  /// 曜日の見出し。曜日の下にその日の日付を出し、今日の列は淡いグレーにする
+  /// 曜日の見出し。曜日の下にその日の日付を出し、今日の列は枠で囲む
   Widget _buildDayHeader(TimetableDay day, DateTime date) {
     final theme = Theme.of(context);
     return _frame(
       highlight: _isToday(date),
+      first: true,
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
@@ -1122,6 +1145,8 @@ class _TimetableScreenState extends State<TimetableScreen>
                           Expanded(
                             child: _frame(
                               highlight: _isToday(date),
+                              first: true,
+                              last: true,
                               child: _TimetableMonthCell(
                                 key: timetableMonthCellKey(classId, date),
                                 date: date,
@@ -1266,6 +1291,7 @@ class _TimetableScreenState extends State<TimetableScreen>
                             width: minDayColWidth,
                             child: _frame(
                               highlight: _isToday(date),
+                              last: period == _periodConfig.periodCount,
                               child: _TimetableCell(
                                 key: timetableCellKey(classId, date, period),
                                 entry: _entries[(classId, date, period)],
@@ -1385,6 +1411,7 @@ class _TimetableScreenState extends State<TimetableScreen>
                           Expanded(
                             child: _frame(
                               highlight: _isToday(date),
+                              last: period == _periodConfig.periodCount,
                               child: _TimetableCell(
                                 key: timetableCellKey(classId, date, period),
                                 entry: _entries[(classId, date, period)],
@@ -1554,7 +1581,7 @@ class _TimetableCell extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.all(2),
       child: Material(
-        // 空きマスは透明にして、今日の列の淡いグレーが見えるようにする
+        // 空きマスは透明にする（今日の列の枠はマスの外側に引くので、塗りは使わない）
         color: filled ? background : Colors.transparent,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(4),
@@ -1783,7 +1810,7 @@ class _TimetableEventCell extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.all(2),
       child: Material(
-        // 空きマスは透明にして、今日の列の淡いグレーが見えるようにする
+        // 空きマスは透明にする（今日の列の枠はマスの外側に引くので、塗りは使わない）
         color: filled ? scheme.tertiaryContainer : Colors.transparent,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
         clipBehavior: Clip.antiAlias,
