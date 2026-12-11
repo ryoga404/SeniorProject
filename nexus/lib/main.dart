@@ -15,6 +15,7 @@ import 'api/api_notification_repository.dart';
 import 'api/api_records_repository.dart';
 import 'api/api_subject_repository.dart';
 import 'api/api_timetable_repository.dart';
+import 'api/api_timetable_period_config_store.dart';
 import 'features/auth/auth_session.dart';
 import 'features/auth/emailjs_config.dart';
 import 'features/auth/emailjs_otp_sender.dart';
@@ -44,6 +45,7 @@ import 'features/settings/grade_settings.dart';
 import 'features/records/records_repository.dart';
 import 'features/subject/subject_repository.dart';
 import 'features/timetable/timetable_repository.dart';
+import 'features/timetable/timetable_period_config.dart';
 import 'features/timetable/timetable_viewer.dart';
 import 'home_screen.dart' deferred as home_screen;
 
@@ -123,7 +125,8 @@ class _PollingLifecycleObserver with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    final paused = state == AppLifecycleState.paused ||
+    final paused =
+        state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.detached;
     notificationCenter.setPollingPaused(paused);
@@ -151,15 +154,13 @@ Future<void> main() async {
 
   // 学期・学年の設定。科目・成績・成績表など、アプリ全体で同じものを使う。
   // 起動直後は端末に保存した前回の設定、ログイン後にAWSの共通設定を読み直す
-  final academicSettings =
-      AcademicSettings(store: ApiAcademicConfigStore(apiClient));
+  final academicSettings = AcademicSettings(
+    store: ApiAcademicConfigStore(apiClient),
+  );
   AcademicSettings.shared = academicSettings;
   await academicSettings.loadCached();
   final session = AuthSession(
-    ApiAuthRepository(
-      apiClient,
-      onTokenIssued: sessionStore.saveToken,
-    ),
+    ApiAuthRepository(apiClient, onTokenIssued: sessionStore.saveToken),
     sender: _createOtpSender(),
     store: sessionStore,
     onLogout: () => apiClient.setToken(null),
@@ -190,7 +191,14 @@ Future<void> main() async {
   final chatRepository = ApiChatRepository(apiClient);
   final applicationRepository = ApiApplicationRepository(apiClient);
   final academicRecordsRepository = ApiAcademicRecordsRepository(apiClient);
-  final timetableRepository = ApiTimetableRepository(apiClient);
+  final timetablePeriodSettings = TimetablePeriodSettings(
+    store: ApiTimetablePeriodConfigStore(apiClient),
+  );
+  TimetablePeriodSettings.shared = timetablePeriodSettings;
+  final timetableRepository = ApiTimetableRepository(
+    apiClient,
+    periodSettings: timetablePeriodSettings,
+  );
 
   // 起動時の認証確認（GET /auth/status）は UI 描画をブロックせずバックグラウンドで開始する。
   // NotificationCenter / ChatCenter は session の変更通知を購読して自動で追従する。
@@ -227,14 +235,19 @@ Future<void> main() async {
 
   // ログインしたとき（起動時の自動ログインを含む）に、学期・学年の共通設定を読み直す
   void refreshAcademicSettings() {
-    if (session.currentUser != null) unawaited(academicSettings.refresh());
+    if (session.currentUser != null) {
+      unawaited(academicSettings.refresh());
+      unawaited(
+        timetablePeriodSettings.refresh().catchError((Object error) {
+          debugPrint('[起動初期化] 時間割設定の取得に失敗: $error');
+        }),
+      );
+    }
   }
 
   session.addListener(refreshAcademicSettings);
   unawaited(
-    initFuture
-        .then((_) => refreshAcademicSettings())
-        .catchError((Object _) {}),
+    initFuture.then((_) => refreshAcademicSettings()).catchError((Object _) {}),
   );
 
   unawaited(
@@ -249,6 +262,7 @@ Future<void> main() async {
       session: session,
       featureSettings: featureSettings,
       attendanceSettings: attendanceSettings,
+      timetablePeriodSettings: timetablePeriodSettings,
       gradeSettings: gradeSettings,
       classRepository: classRepository,
       classRoomRepository: configuredClassRoomRepository,
@@ -307,8 +321,9 @@ ThemeData _buildTheme() {
       );
   return base.copyWith(
     textTheme: text,
-    primaryTextTheme:
-        base.primaryTextTheme.apply(fontFamilyFallback: _kJapaneseFontFallback),
+    primaryTextTheme: base.primaryTextTheme.apply(
+      fontFamilyFallback: _kJapaneseFontFallback,
+    ),
     appBarTheme: AppBarTheme(
       titleTextStyle: text.titleLarge?.copyWith(
         color: base.colorScheme.onSurface,
@@ -339,6 +354,7 @@ class NexusApp extends StatelessWidget {
     TimetableViewer timetableViewer = const TimetableViewer.everyone(),
     FeatureSettings? featureSettings,
     AttendanceSettings? attendanceSettings,
+    TimetablePeriodSettings? timetablePeriodSettings,
     GradeSettings? gradeSettings,
     AuthSession? session,
     NotificationRepository? notificationRepository,
@@ -348,9 +364,11 @@ class NexusApp extends StatelessWidget {
   }) {
     final classes = classRepository ?? InMemoryClassRepository();
     final rooms =
-        classRoomRepository ?? InMemoryClassRoomRepository(classRepository: classes);
+        classRoomRepository ??
+        InMemoryClassRoomRepository(classRepository: classes);
     // 時間割・クラスルームの通知は、同じ保存先に作る（省略時はメモリ上）
-    final notifications = notificationRepository ?? InMemoryNotificationRepository();
+    final notifications =
+        notificationRepository ?? InMemoryNotificationRepository();
     return NexusApp._(
       key: key,
       subjectRepository: subjectRepository,
@@ -359,6 +377,8 @@ class NexusApp extends StatelessWidget {
           InMemoryTimetableRepository(
             classRepository: classes,
             subjectRepository: subjectRepository,
+            periodSettings:
+                timetablePeriodSettings ?? TimetablePeriodSettings.shared,
             studentId: () {
               final user = session?.currentUser;
               return user != null && user.role.isStudent ? user.id : null;
@@ -368,7 +388,7 @@ class NexusApp extends StatelessWidget {
       classRoomRepository: rooms,
       applicationRepository:
           applicationRepository ?? InMemoryApplicationRepository(),
-        academicRecordsRepository:
+      academicRecordsRepository:
           academicRecordsRepository ?? InMemoryAcademicRecordsRepository(),
       localFileService: localFileService,
       imagePicker: imagePicker,
@@ -376,6 +396,7 @@ class NexusApp extends StatelessWidget {
       timetableViewer: timetableViewer,
       featureSettings: featureSettings,
       attendanceSettings: attendanceSettings,
+      timetablePeriodSettings: timetablePeriodSettings,
       gradeSettings: gradeSettings,
       session: session,
       notificationCenter: notificationCenter,
@@ -411,6 +432,7 @@ class NexusApp extends StatelessWidget {
     required this.timetableViewer,
     required this.featureSettings,
     required this.attendanceSettings,
+    required this.timetablePeriodSettings,
     required this.gradeSettings,
     required this.session,
     required this.notificationCenter,
@@ -450,6 +472,9 @@ class NexusApp extends StatelessWidget {
   /// 出席設定（換算ルール）。省略するとメモリ上の既定値で動く。管理者の設定画面で変えられる。
   final AttendanceSettings? attendanceSettings;
 
+  /// 時限数と各授業時間。管理者が設定し、時間割と申請承認の判定に使う。
+  final TimetablePeriodSettings? timetablePeriodSettings;
+
   /// 成績設定（評価段階・評価名・基準点）。省略するとメモリ上の既定値（秀・優・良・可・不可）で動く。
   final GradeSettings? gradeSettings;
 
@@ -487,6 +512,7 @@ class NexusApp extends StatelessWidget {
         timetableViewer: timetableViewer,
         featureSettings: featureSettings,
         attendanceSettings: attendanceSettings,
+        timetablePeriodSettings: timetablePeriodSettings,
         gradeSettings: gradeSettings,
         session: session,
         notificationCenter: notificationCenter,
@@ -583,12 +609,15 @@ Future<void>? _homeLibraryFuture;
 
 Future<void> _ensureHomeLibraryLoaded() {
   if (_homeLibraryLoaded) return Future<void>.value();
-  return _homeLibraryFuture ??= home_screen.loadLibrary().then((_) {
-    _homeLibraryLoaded = true;
-  }, onError: (Object error, StackTrace stack) {
-    _homeLibraryFuture = null;
-    Error.throwWithStackTrace(error, stack);
-  });
+  return _homeLibraryFuture ??= home_screen.loadLibrary().then(
+    (_) {
+      _homeLibraryLoaded = true;
+    },
+    onError: (Object error, StackTrace stack) {
+      _homeLibraryFuture = null;
+      Error.throwWithStackTrace(error, stack);
+    },
+  );
 }
 
 /// ログイン画面の表示まで `HomeScreen` および重い機能群（PDF・チャット等）を
@@ -637,18 +666,13 @@ class _DeferredHomeScreenState extends State<_DeferredHomeScreen> {
                 children: [
                   const Text('画面の読み込みに失敗しました'),
                   const SizedBox(height: 12),
-                  FilledButton(
-                    onPressed: _retry,
-                    child: const Text('再読み込み'),
-                  ),
+                  FilledButton(onPressed: _retry, child: const Text('再読み込み')),
                 ],
               ),
             ),
           );
         }
-        return const Scaffold(
-          body: Center(child: CircularProgressIndicator()),
-        );
+        return const Scaffold(body: Center(child: CircularProgressIndicator()));
       },
     );
   }

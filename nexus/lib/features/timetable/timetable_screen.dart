@@ -13,6 +13,7 @@ import '../shell/mono_list_widgets.dart';
 import '../subject/subject_repository.dart';
 import 'timetable_dialogs.dart';
 import 'timetable_entry.dart';
+import 'timetable_period_config.dart';
 import 'timetable_repository.dart';
 import 'timetable_viewer.dart';
 
@@ -81,6 +82,7 @@ class TimetableScreen extends StatefulWidget {
     this.embedded = false,
     this.loadTeachers,
     this.personalEditing = false,
+    this.periodSettings,
   });
 
   final TimetableRepository repository;
@@ -132,6 +134,9 @@ class TimetableScreen extends StatefulWidget {
   /// 行事は閲覧のみ
   final bool personalEditing;
 
+  /// 管理者が設定した時限数と授業時間帯
+  final TimetablePeriodSettings? periodSettings;
+
   @override
   State<TimetableScreen> createState() => _TimetableScreenState();
 }
@@ -170,11 +175,20 @@ class _TimetableScreenState extends State<TimetableScreen>
   static const int _pageRange = 520;
 
   /// 表示ページの中央。週間表示では週単位、日別表示では日単位で移動する
-  final PageController _weekController = PageController(initialPage: _pageRange);
+  final PageController _weekController = PageController(
+    initialPage: _pageRange,
+  );
   int _weekPage = _pageRange;
   DateTime _pageAnchorDate = DateTime.now();
 
   bool get _editing => widget.canEdit && _editMode;
+  TimetablePeriodSettings get _periodSettings =>
+      widget.periodSettings ?? TimetablePeriodSettings.shared;
+  TimetablePeriodConfig get _periodConfig => _periodSettings.config;
+
+  void _onPeriodSettingsChanged() {
+    if (mounted) setState(() {});
+  }
 
   /// 「自分に関連のみ」が効いているか
   /// 学生は常に効く（外せない）
@@ -183,14 +197,14 @@ class _TimetableScreenState extends State<TimetableScreen>
 
   /// 表示中の週の年度。週の月曜日で決める
   int get _weekYear => currentSchoolYear(
-        timetableDateOf(_weekReference(_weekPage), TimetableDay.monday),
-      );
+    timetableDateOf(_weekReference(_weekPage), TimetableDay.monday),
+  );
 
   /// 表示中の週の年度に登録されているクラス
   List<SchoolClass> get _yearClasses => [
-        for (final c in _allClasses)
-          if (c.year == _weekYear) c,
-      ];
+    for (final c in _allClasses)
+      if (c.year == _weekYear) c,
+  ];
 
   List<SchoolClass> get _visibleClasses {
     final classes = _yearClasses;
@@ -208,6 +222,7 @@ class _TimetableScreenState extends State<TimetableScreen>
   @override
   void initState() {
     super.initState();
+    _periodSettings.addListener(_onPeriodSettingsChanged);
     _selectedClassId = widget.initialClassId;
     _dayView = widget.initialDayView;
     _pageAnchorDate = timetableDateOnly(widget.initialDate ?? DateTime.now());
@@ -217,6 +232,12 @@ class _TimetableScreenState extends State<TimetableScreen>
   @override
   void didUpdateWidget(covariant TimetableScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final oldSettings =
+        oldWidget.periodSettings ?? TimetablePeriodSettings.shared;
+    if (!identical(oldSettings, _periodSettings)) {
+      oldSettings.removeListener(_onPeriodSettingsChanged);
+      _periodSettings.addListener(_onPeriodSettingsChanged);
+    }
     if (!identical(oldWidget.viewer, widget.viewer)) {
       setState(_syncTabs);
     }
@@ -224,6 +245,7 @@ class _TimetableScreenState extends State<TimetableScreen>
 
   @override
   void dispose() {
+    _periodSettings.removeListener(_onPeriodSettingsChanged);
     _tabController?.dispose();
     _weekController.dispose();
     super.dispose();
@@ -239,7 +261,8 @@ class _TimetableScreenState extends State<TimetableScreen>
       _allClasses = classes;
       _courseNames = {for (final c in courses) c.id: c.name};
       _entries = {
-        for (final e in all) (e.classId, timetableDateOnly(e.date), e.period): e,
+        for (final e in all)
+          (e.classId, timetableDateOnly(e.date), e.period): e,
       };
       _events = _eventMap(events);
       _loading = false;
@@ -252,14 +275,8 @@ class _TimetableScreenState extends State<TimetableScreen>
     if (_filtering && widget.viewer.teacherName != null) {
       return widget.repository.findAll();
     }
-    final monday = timetableDateOf(
-      _weekReference(page),
-      TimetableDay.monday,
-    );
-    final sunday = timetableDateOf(
-      _weekReference(page),
-      TimetableDay.sunday,
-    );
+    final monday = timetableDateOf(_weekReference(page), TimetableDay.monday);
+    final sunday = timetableDateOf(_weekReference(page), TimetableDay.sunday);
     return widget.repository.findAll(from: monday, to: sunday);
   }
 
@@ -274,8 +291,7 @@ class _TimetableScreenState extends State<TimetableScreen>
 
   static Map<(String, DateTime), TimetableEvent> _eventMap(
     List<TimetableEvent> events,
-  ) =>
-      {for (final e in events) (e.classId, timetableDateOnly(e.date)): e};
+  ) => {for (final e in events) (e.classId, timetableDateOnly(e.date)): e};
 
   Future<void> _loadWeekEntries(int page) async {
     final entries = await _loadEntriesForPage(page);
@@ -283,7 +299,8 @@ class _TimetableScreenState extends State<TimetableScreen>
     if (!mounted || page != _weekPage) return;
     setState(() {
       _entries = {
-        for (final e in entries) (e.classId, timetableDateOnly(e.date), e.period): e,
+        for (final e in entries)
+          (e.classId, timetableDateOnly(e.date), e.period): e,
       };
       _events = _eventMap(events);
       _syncTabs();
@@ -349,8 +366,7 @@ class _TimetableScreenState extends State<TimetableScreen>
     final entry = _entries[(classId, date, period)];
 
     // 学生は、教員が設定したマスは閲覧のみ
-    final locked =
-        widget.personalEditing && entry != null && !entry.isPersonal;
+    final locked = widget.personalEditing && entry != null && !entry.isPersonal;
     if (_editing && !locked) {
       final changed = await showTimetableEditDialog(
         context,
@@ -404,7 +420,9 @@ class _TimetableScreenState extends State<TimetableScreen>
       // 外側の単一シェル（AppBar / Drawer）内なら重複する AppBar を出さない
       return Scaffold(
         backgroundColor: kMonoBackground,
-        appBar: (wide || shellEmbedded) ? null : AppBar(title: const Text('時間割')),
+        appBar: (wide || shellEmbedded)
+            ? null
+            : AppBar(title: const Text('時間割')),
         body: _loading
             ? const Center(child: CircularProgressIndicator())
             : _buildMain(),
@@ -466,7 +484,10 @@ class _TimetableScreenState extends State<TimetableScreen>
             Padding(
               padding: const EdgeInsets.only(top: 6),
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 5,
+                ),
                 decoration: BoxDecoration(
                   color: kMonoSoft,
                   borderRadius: BorderRadius.circular(8),
@@ -500,9 +521,7 @@ class _TimetableScreenState extends State<TimetableScreen>
             child: Padding(
               padding: EdgeInsets.symmetric(vertical: compact ? 6 : 12),
               child: Text(
-                compact
-                    ? '※ 赤:休講・教室変更 / 青:科目試験（横スクロール・セルタップで詳細）'
-                    : '※ 休講は赤いマス・赤文字、教室変更は赤文字、科目試験は青いマス・青文字です。セルをタップすると詳細を表示します。',
+                compact ? '※ 赤:休講・教室変更 / 青:科目試験（横スクロール・セルタップで詳細）' : '※ 休講は赤いマス・赤文字、教室変更は赤文字、科目試験は青いマス・青文字です。セルをタップすると詳細を表示します。',
                 style: const TextStyle(fontSize: 11.5, color: Colors.black54),
               ),
             ),
@@ -528,19 +547,18 @@ class _TimetableScreenState extends State<TimetableScreen>
       required String tooltip,
       required IconData icon,
       required VoidCallback onTap,
-    }) =>
-        Tooltip(
-          message: tooltip,
-          child: InkWell(
-            onTap: onTap,
-            borderRadius: BorderRadius.circular(8),
-            child: SizedBox(
-              width: 34,
-              height: 40,
-              child: Icon(icon, size: 20, color: kMonoInk),
-            ),
-          ),
-        );
+    }) => Tooltip(
+      message: tooltip,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(8),
+        child: SizedBox(
+          width: 34,
+          height: 40,
+          child: Icon(icon, size: 20, color: kMonoInk),
+        ),
+      ),
+    );
 
     return SizedBox(
       height: 40,
@@ -696,7 +714,8 @@ class _TimetableScreenState extends State<TimetableScreen>
   Widget _buildEmpty() {
     final String message;
     if (_yearClasses.isEmpty) {
-      message = '$_weekYear年度のクラスがありません\n'
+      message =
+          '$_weekYear年度のクラスがありません\n'
           'ホームの「クラス」で作成すると、時間割を登録できます';
     } else if (_filtering) {
       message = widget.viewer.isStudent
@@ -751,8 +770,9 @@ class _TimetableScreenState extends State<TimetableScreen>
               widget.personalEditing
                   ? '教員が設定していないマスに、自分だけに見える授業を登録できます'
                   : 'マスをタップして授業を登録・編集できます',
-              style: theme.textTheme.bodySmall
-                  ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
             ),
           if (showFilter)
             FilterChip(
@@ -835,7 +855,9 @@ class _TimetableScreenState extends State<TimetableScreen>
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: compact
-                    ? theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600)
+                    ? theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      )
                     : theme.textTheme.titleMedium,
               ),
             ),
@@ -896,7 +918,9 @@ class _TimetableScreenState extends State<TimetableScreen>
 
   static bool _isToday(DateTime date) {
     final now = DateTime.now();
-    return date.year == now.year && date.month == now.month && date.day == now.day;
+    return date.year == now.year &&
+        date.month == now.month &&
+        date.day == now.day;
   }
 
   /// 格子の1マス分の枠。右と下に線を引き、今日の列は淡いグレーにする
@@ -921,15 +945,32 @@ class _TimetableScreenState extends State<TimetableScreen>
         children: [
           Text(
             day.label,
-            style: theme.textTheme.titleSmall
-                ?.copyWith(fontWeight: FontWeight.bold),
+            style: theme.textTheme.titleSmall?.copyWith(
+              fontWeight: FontWeight.bold,
+            ),
           ),
-          Text(
-            '${date.month}/${date.day}',
-            style: theme.textTheme.labelSmall,
-          ),
+          Text('${date.month}/${date.day}', style: theme.textTheme.labelSmall),
         ],
       ),
+    );
+  }
+
+  Widget _periodHeader(int period, ThemeData theme) {
+    final slot = _periodConfig.periods[period - 1];
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        Text(
+          '$period限',
+          style: theme.textTheme.titleSmall?.copyWith(
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        Text(
+          slot.timeRangeLabel,
+          style: theme.textTheme.labelSmall?.copyWith(fontSize: 9),
+        ),
+      ],
     );
   }
 
@@ -943,14 +984,14 @@ class _TimetableScreenState extends State<TimetableScreen>
     return LayoutBuilder(
       builder: (context, constraints) {
         final compact = isCompactViewport(context);
-        final periodColWidth = compact ? 52.0 : _periodColumnWidth;
+        final periodColWidth = compact ? 78.0 : _periodColumnWidth;
         const minDayColWidth = 92.0;
         final needsHorizontalScroll = !_dayView && compact;
 
         // 画面に余裕があれば縦に引き伸ばし、足りなければスクロールさせる
         final fitted =
             (constraints.maxHeight - _headerHeight - _eventRowHeight) /
-                kPeriodCount;
+            _periodConfig.periodCount;
         final rowHeight = math.max(_minRowHeight, fitted);
 
         if (needsHorizontalScroll) {
@@ -969,23 +1010,22 @@ class _TimetableScreenState extends State<TimetableScreen>
                     child: Center(
                       child: Text(
                         '行事',
-                        style: theme.textTheme.titleSmall
-                            ?.copyWith(fontWeight: FontWeight.bold),
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.bold,
+                        ),
                       ),
                     ),
                   ),
                 ),
-                for (var period = 1; period <= kPeriodCount; period++)
+                for (
+                  var period = 1;
+                  period <= _periodConfig.periodCount;
+                  period++
+                )
                   SizedBox(
                     height: rowHeight,
                     child: _frame(
-                      child: Center(
-                        child: Text(
-                          '$period限',
-                          style: theme.textTheme.titleSmall
-                              ?.copyWith(fontWeight: FontWeight.bold),
-                        ),
-                      ),
+                      child: Center(child: _periodHeader(period, theme)),
                     ),
                   ),
               ],
@@ -1030,7 +1070,11 @@ class _TimetableScreenState extends State<TimetableScreen>
                     ],
                   ),
                 ),
-                for (var period = 1; period <= kPeriodCount; period++)
+                for (
+                  var period = 1;
+                  period <= _periodConfig.periodCount;
+                  period++
+                )
                   SizedBox(
                     height: rowHeight,
                     child: Row(
@@ -1118,8 +1162,9 @@ class _TimetableScreenState extends State<TimetableScreen>
                           child: Center(
                             child: Text(
                               '行事',
-                              style: theme.textTheme.titleSmall
-                                  ?.copyWith(fontWeight: FontWeight.bold),
+                              style: theme.textTheme.titleSmall?.copyWith(
+                                fontWeight: FontWeight.bold,
+                              ),
                             ),
                           ),
                         ),
@@ -1139,7 +1184,11 @@ class _TimetableScreenState extends State<TimetableScreen>
                     ],
                   ),
                 ),
-                for (var period = 1; period <= kPeriodCount; period++)
+                for (
+                  var period = 1;
+                  period <= _periodConfig.periodCount;
+                  period++
+                )
                   SizedBox(
                     height: rowHeight,
                     child: Row(
@@ -1148,13 +1197,7 @@ class _TimetableScreenState extends State<TimetableScreen>
                         SizedBox(
                           width: periodColWidth,
                           child: _frame(
-                            child: Center(
-                              child: Text(
-                                '$period限',
-                                style: theme.textTheme.titleSmall
-                                    ?.copyWith(fontWeight: FontWeight.bold),
-                              ),
-                            ),
+                            child: Center(child: _periodHeader(period, theme)),
                           ),
                         ),
                         for (final date in dates)
@@ -1241,8 +1284,18 @@ class _ViewToggle extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        _segment(context, '週間', selected: !dayView, onTap: () => onChanged(false)),
-        _segment(context, '日別', selected: dayView, onTap: () => onChanged(true)),
+        _segment(
+          context,
+          '週間',
+          selected: !dayView,
+          onTap: () => onChanged(false),
+        ),
+        _segment(
+          context,
+          '日別',
+          selected: dayView,
+          onTap: () => onChanged(true),
+        ),
       ],
     );
   }
@@ -1292,20 +1345,22 @@ class _TimetableCell extends StatelessWidget {
     final scheme = theme.colorScheme;
     final entry = this.entry;
     final filled = entry != null;
-    final notice = entry == null ? null : TimetableNotice.fromStored(entry.notice);
+    final notice = entry == null
+        ? null
+        : TimetableNotice.fromStored(entry.notice);
     final isCancelled = notice?.isCancelled ?? false;
     final isClassroomChanged = notice?.isClassroomChanged ?? false;
     final isExam = entry?.isExam ?? false;
     final background = isCancelled
         ? scheme.errorContainer
         : isExam
-            ? _kExamBackground
-            : scheme.primaryContainer;
+        ? _kExamBackground
+        : scheme.primaryContainer;
     final foreground = isCancelled || isClassroomChanged
         ? scheme.error
         : isExam
-            ? _kExamForeground
-            : scheme.onPrimaryContainer;
+        ? _kExamForeground
+        : scheme.onPrimaryContainer;
 
     return Padding(
       padding: const EdgeInsets.all(2),
@@ -1317,8 +1372,8 @@ class _TimetableCell extends StatelessWidget {
           side: isCancelled
               ? BorderSide(color: scheme.error)
               : isExam
-                  ? const BorderSide(color: _kExamForeground)
-                  : BorderSide.none,
+              ? const BorderSide(color: _kExamForeground)
+              : BorderSide.none,
         ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
@@ -1371,14 +1426,10 @@ class _TimetableCell extends StatelessWidget {
                     ],
                   )
                 : editing
-                    ? Center(
-                        child: Icon(
-                          Icons.add,
-                          size: 16,
-                          color: scheme.outline,
-                        ),
-                      )
-                    : null,
+                ? Center(
+                    child: Icon(Icons.add, size: 16, color: scheme.outline),
+                  )
+                : null,
           ),
         ),
       ),
@@ -1442,14 +1493,14 @@ class _TimetableEventCell extends StatelessWidget {
                     ],
                   )
                 : editing
-                    ? Center(
-                        child: Icon(
-                          Icons.flag_outlined,
-                          size: 16,
-                          color: scheme.outline,
-                        ),
-                      )
-                    : null,
+                ? Center(
+                    child: Icon(
+                      Icons.flag_outlined,
+                      size: 16,
+                      color: scheme.outline,
+                    ),
+                  )
+                : null,
           ),
         ),
       ),

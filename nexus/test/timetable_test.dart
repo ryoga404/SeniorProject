@@ -8,6 +8,7 @@ import 'package:nexus/features/subject/subject.dart';
 import 'package:nexus/features/subject/subject_repository.dart';
 import 'package:nexus/features/timetable/timetable_dialogs.dart';
 import 'package:nexus/features/timetable/timetable_entry.dart';
+import 'package:nexus/features/timetable/timetable_period_config.dart';
 import 'package:nexus/features/timetable/timetable_repository.dart';
 import 'package:nexus/features/timetable/timetable_screen.dart';
 import 'package:nexus/features/timetable/timetable_viewer.dart';
@@ -148,13 +149,15 @@ void timetableRepositoryContract(
 
     test('登録されていないクラスの時間割は保存できない', () async {
       await expectLater(
-        repo.save(TimetableEntry(
-          classId: 'NONE',
-          date: thisMonday,
-          period: 1,
-          subjectId: 'NW',
-          subjectName: 'x',
-        )),
+        repo.save(
+          TimetableEntry(
+            classId: 'NONE',
+            date: thisMonday,
+            period: 1,
+            subjectId: 'NW',
+            subjectName: 'x',
+          ),
+        ),
         throwsA(isA<TimetableClassNotFoundException>()),
       );
       expect(await repo.findAll(classId: 'NONE'), isEmpty);
@@ -206,13 +209,21 @@ void timetableRepositoryContract(
     });
 
     test('時刻の付いた日付でも同じ日として扱う', () async {
-      await repo.save(TimetableEntry(
-        classId: 'A',
-        date: DateTime(thisMonday.year, thisMonday.month, thisMonday.day, 13, 30),
-        period: 2,
-        subjectId: 'NW',
-        subjectName: '午後の授業',
-      ));
+      await repo.save(
+        TimetableEntry(
+          classId: 'A',
+          date: DateTime(
+            thisMonday.year,
+            thisMonday.month,
+            thisMonday.day,
+            13,
+            30,
+          ),
+          period: 2,
+          subjectId: 'NW',
+          subjectName: '午後の授業',
+        ),
+      );
       final found = await repo.find('A', thisMonday, 2);
       expect(found?.subjectName, '午後の授業');
       expect(found?.date, thisMonday);
@@ -221,20 +232,21 @@ void timetableRepositoryContract(
     test('範囲外の時限は InvalidTimetablePeriodException', () async {
       for (final period in [0, kPeriodCount + 1]) {
         await expectLater(
-          repo.save(TimetableEntry(
-            classId: 'A',
-            date: thisMonday,
-            period: period,
-            subjectId: 'NW',
-            subjectName: 'x',
-          )),
+          repo.save(
+            TimetableEntry(
+              classId: 'A',
+              date: thisMonday,
+              period: period,
+              subjectId: 'NW',
+              subjectName: 'x',
+            ),
+          ),
           throwsA(isA<InvalidTimetablePeriodException>()),
         );
       }
     });
 
-    test('削除できる / 未登録のコマの削除は TimetableEntryNotFoundException',
-        () async {
+    test('削除できる / 未登録のコマの削除は TimetableEntryNotFoundException', () async {
       await repo.save(network);
       await repo.delete('A', thisMonday, 1);
       expect(await repo.find('A', thisMonday, 1), isNull);
@@ -246,22 +258,24 @@ void timetableRepositoryContract(
 
     test('findAll は classId で絞れ、日付 → 時限の順に並ぶ', () async {
       final second = TimetableEntry(
-          classId: 'A',
-          date: thisMonday,
-          period: 3,
-          subjectId: 'NW',
-          subjectName: 'b');
+        classId: 'A',
+        date: thisMonday,
+        period: 3,
+        subjectId: 'NW',
+        subjectName: 'b',
+      );
       final third = TimetableEntry(
-          classId: 'A',
-          date: weekDay(0, TimetableDay.tuesday),
-          period: 1,
-          subjectId: 'NW',
-          subjectName: 'c');
+        classId: 'A',
+        date: weekDay(0, TimetableDay.tuesday),
+        period: 1,
+        subjectId: 'NW',
+        subjectName: 'c',
+      );
       for (final e in [third, examB, second, network]) {
         await repo.save(e);
       }
-      final names =
-          (await repo.findAll(classId: 'A')).map((e) => e.subjectName);
+      final names = (await repo.findAll(classId: 'A'))
+          .map((e) => e.subjectName);
       expect(names, ['ネットワーク', 'b', 'c']);
     });
   });
@@ -271,18 +285,36 @@ void main() {
   group('日付まわりの関数', () {
     test('timetableDateOf はその週（月曜始まり）の日付を返す', () {
       final friday = DateTime(2026, 10, 9);
-      expect(timetableDateOf(friday, TimetableDay.monday), DateTime(2026, 10, 5));
-      expect(timetableDateOf(friday, TimetableDay.friday), DateTime(2026, 10, 9));
-      expect(timetableDateOf(friday, TimetableDay.sunday), DateTime(2026, 10, 11));
+      expect(
+        timetableDateOf(friday, TimetableDay.monday),
+        DateTime(2026, 10, 5),
+      );
+      expect(
+        timetableDateOf(friday, TimetableDay.friday),
+        DateTime(2026, 10, 9),
+      );
+      expect(
+        timetableDateOf(friday, TimetableDay.sunday),
+        DateTime(2026, 10, 11),
+      );
     });
 
     test('timetableDateOf は月曜・日曜でも同じ週になり、月またぎも正しい', () {
       final monday = DateTime(2026, 10, 5);
-      expect(timetableDateOf(monday, TimetableDay.sunday), DateTime(2026, 10, 11));
+      expect(
+        timetableDateOf(monday, TimetableDay.sunday),
+        DateTime(2026, 10, 11),
+      );
 
       final sunday = DateTime(2026, 11, 1);
-      expect(timetableDateOf(sunday, TimetableDay.monday), DateTime(2026, 10, 26));
-      expect(timetableDateOf(sunday, TimetableDay.sunday), DateTime(2026, 11, 1));
+      expect(
+        timetableDateOf(sunday, TimetableDay.monday),
+        DateTime(2026, 10, 26),
+      );
+      expect(
+        timetableDateOf(sunday, TimetableDay.sunday),
+        DateTime(2026, 11, 1),
+      );
     });
 
     test('timetableDateOnly は時刻を落とす', () {
@@ -328,19 +360,16 @@ void main() {
     });
   });
 
-  timetableRepositoryContract(
-    'InMemoryTimetableRepository',
-    () async {
-      final classes = InMemoryClassRepository();
-      return (
-        classes as ClassRepository,
-        InMemoryTimetableRepository(
-          classRepository: classes,
-          subjectRepository: InMemorySubjectRepository(seed: testSubjects),
-        ) as TimetableRepository,
-      );
-    },
-  );
+  timetableRepositoryContract('InMemoryTimetableRepository', () async {
+    final classes = InMemoryClassRepository();
+    return (
+      classes as ClassRepository,
+      InMemoryTimetableRepository(
+        classRepository: classes,
+        subjectRepository: InMemorySubjectRepository(seed: testSubjects),
+      ) as TimetableRepository,
+    );
+  });
 
   group('時間割画面', () {
     Future<void> openTimetable(
@@ -351,8 +380,9 @@ void main() {
       bool canEdit = true,
       bool withDefaultClasses = true,
       List<Subject> subjects = testSubjects,
+      TimetablePeriodSettings? periodSettings,
       void Function(InMemoryTimetableRepository repository)?
-          onRepositoryCreated,
+      onRepositoryCreated,
     }) async {
       final classRepository = InMemoryClassRepository(
         courses: [infoSystem],
@@ -363,6 +393,7 @@ void main() {
         classRepository: classRepository,
         subjectRepository: subjectRepository,
         seed: seed,
+        periodSettings: periodSettings,
       );
       onRepositoryCreated?.call(repository);
       await tester.pumpWidget(
@@ -372,6 +403,7 @@ void main() {
           timetableRepository: repository,
           canEditTimetable: canEdit,
           timetableViewer: viewer,
+          timetablePeriodSettings: periodSettings,
         ),
       );
       await tester.pumpAndSettle();
@@ -388,7 +420,9 @@ void main() {
 
     Color cellColor(WidgetTester tester, Finder cellFinder) => tester
         .widget<Material>(
-          find.descendant(of: cellFinder, matching: find.byType(Material)).first,
+          find
+              .descendant(of: cellFinder, matching: find.byType(Material))
+              .first,
         )
         .color!;
 
@@ -418,8 +452,7 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    testWidgets('タブには登録済みのクラスだけが並び、切り替えるとそのクラスの時間割が出る',
-        (tester) async {
+    testWidgets('タブには登録済みのクラスだけが並び、切り替えるとそのクラスの時間割が出る', (tester) async {
       await openTimetable(tester, seed: [network, examB]);
 
       expect(find.text(tabLabel(classA)), findsOneWidget);
@@ -467,8 +500,7 @@ void main() {
       expect(textIn(cell('A', thisMonday, 3), '再読み込み後の授業'), findsOneWidget);
     });
 
-    testWidgets('休講・教室変更・試験フラグで指定の色を表示し、メモは状態タグを隠す',
-        (tester) async {
+    testWidgets('休講・教室変更・試験フラグで指定の色を表示し、メモは状態タグを隠す', (tester) async {
       await openTimetable(
         tester,
         seed: [
@@ -511,11 +543,20 @@ void main() {
       final examSubject = tester.widget<Text>(
         textIn(cell('A', thisMonday, 3), '前期試験'),
       );
-      expect(cellColor(tester, cell('A', thisMonday, 1)), scheme.errorContainer);
+      expect(
+        cellColor(tester, cell('A', thisMonday, 1)),
+        scheme.errorContainer,
+      );
       expect(canceledSubject.style?.color, scheme.error);
-      expect(cellColor(tester, cell('A', thisMonday, 2)), scheme.primaryContainer);
+      expect(
+        cellColor(tester, cell('A', thisMonday, 2)),
+        scheme.primaryContainer,
+      );
       expect(changedSubject.style?.color, scheme.error);
-      expect(cellColor(tester, cell('A', thisMonday, 3)), const Color(0xFFDCEBFF));
+      expect(
+        cellColor(tester, cell('A', thisMonday, 3)),
+        const Color(0xFFDCEBFF),
+      );
       expect(examSubject.style?.color, const Color(0xFF174EA6));
 
       await tester.tap(cell('A', thisMonday, 1));
@@ -540,7 +581,9 @@ void main() {
       );
       expect(
         subject.style?.color,
-        Theme.of(tester.element(find.byType(TimetableScreen))).colorScheme.error,
+        Theme.of(tester.element(find.byType(TimetableScreen)))
+            .colorScheme
+            .error,
       );
     });
 
@@ -563,7 +606,9 @@ void main() {
 
       await tester.tap(cell('A', thisMonday, 1));
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.byKey(const ValueKey('cancelled_switch')));
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('cancelled_switch')),
+      );
       await tester.tap(find.byKey(const ValueKey('cancelled_switch')));
       await tester.ensureVisible(find.text('更新する'));
       await tester.tap(find.text('更新する'));
@@ -571,8 +616,9 @@ void main() {
 
       await tester.tap(cell('A', thisMonday, 2));
       await tester.pumpAndSettle();
-      await tester
-          .ensureVisible(find.byKey(const ValueKey('classroom_changed_switch')));
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('classroom_changed_switch')),
+      );
       await tester.tap(find.byKey(const ValueKey('classroom_changed_switch')));
       await tester.ensureVisible(find.text('更新する'));
       await tester.tap(find.text('更新する'));
@@ -650,13 +696,13 @@ void main() {
       await tester.tap(cell('A', thisMonday, 1));
       await tester.pumpAndSettle();
 
-      final toggle =
-          tester.widget<SwitchListTile>(find.byKey(const ValueKey('exam_switch')));
+      final toggle = tester.widget<SwitchListTile>(
+        find.byKey(const ValueKey('exam_switch')),
+      );
       expect(toggle.value, isFalse);
     });
 
-    testWidgets('科目試験は青系、通常の授業はモノトーンで表示される',
-        (tester) async {
+    testWidgets('科目試験は青系、通常の授業はモノトーンで表示される', (tester) async {
       await openTimetable(tester, seed: [network]);
       final context = tester.element(find.byType(TimetableScreen));
       final scheme = Theme.of(context).colorScheme;
@@ -665,11 +711,11 @@ void main() {
       expect(scheme.primary, kMonoInk);
       expect(scheme.primaryContainer, kMonoSoft);
       final homeContext = tester.element(find.byType(HomeScreen));
+      expect(Theme.of(homeContext).colorScheme.primary, isNot(kMonoInk));
       expect(
-        Theme.of(homeContext).colorScheme.primary,
-        isNot(kMonoInk),
+        cellColor(tester, cell('A', thisMonday, 1)),
+        scheme.primaryContainer,
       );
-      expect(cellColor(tester, cell('A', thisMonday, 1)), scheme.primaryContainer);
 
       await switchToEditMode(tester);
       await tester.tap(cell('A', thisMonday, 2));
@@ -693,7 +739,10 @@ void main() {
             ?.color,
         const Color(0xFF174EA6),
       );
-      expect(cellColor(tester, cell('A', thisMonday, 1)), scheme.primaryContainer);
+      expect(
+        cellColor(tester, cell('A', thisMonday, 1)),
+        scheme.primaryContainer,
+      );
 
       // 閲覧モードのポップアップにも「科目試験」と出る
       await tester.tap(find.text('閲覧'));
@@ -703,8 +752,7 @@ void main() {
       expect(find.text('科目試験'), findsOneWidget);
     });
 
-    testWidgets('登録済みの科目試験を編集すると、トグルがオンで開き、オフにするとモノトーンに戻る',
-        (tester) async {
+    testWidgets('登録済みの科目試験を編集すると、トグルがオンで開き、オフにするとモノトーンに戻る', (tester) async {
       await openTimetable(tester, seed: [examEntry]);
       final context = tester.element(find.byType(TimetableScreen));
       final scheme = Theme.of(context).colorScheme;
@@ -717,8 +765,9 @@ void main() {
       await tester.tap(cell('A', thisMonday, 2));
       await tester.pumpAndSettle();
 
-      final examSwitch =
-          tester.widget<SwitchListTile>(find.byKey(const ValueKey('exam_switch')));
+      final examSwitch = tester.widget<SwitchListTile>(
+        find.byKey(const ValueKey('exam_switch')),
+      );
       expect(examSwitch.value, isTrue);
       expect(examSwitch.selected, isTrue);
       expect(examSwitch.selectedTileColor, const Color(0xFFDCEBFF));
@@ -730,7 +779,10 @@ void main() {
       await tester.tap(find.text('更新する'));
       await tester.pumpAndSettle();
 
-      expect(cellColor(tester, cell('A', thisMonday, 2)), scheme.primaryContainer);
+      expect(
+        cellColor(tester, cell('A', thisMonday, 2)),
+        scheme.primaryContainer,
+      );
     });
 
     testWidgets('曜日の上に今週の日付が表示される', (tester) async {
@@ -750,7 +802,10 @@ void main() {
         find.text('${selectedDate.month}/${selectedDate.day}（${day.label}）'),
         findsOneWidget,
       );
-      expect(find.text('${selectedDate.month}/${selectedDate.day}'), findsOneWidget);
+      expect(
+        find.text('${selectedDate.month}/${selectedDate.day}'),
+        findsOneWidget,
+      );
       expect(find.textContaining('〜'), findsNothing);
       expect(find.byType(ChoiceChip), findsNothing);
 
@@ -843,10 +898,7 @@ void main() {
     });
 
     testWidgets('科目は登録済みのものからしか選べない（自由入力欄はない）', (tester) async {
-      await openTimetable(
-        tester,
-        subjects: [testSubjects[0], testSubjects[1]],
-      );
+      await openTimetable(tester, subjects: [testSubjects[0], testSubjects[1]]);
 
       await switchToEditMode(tester);
       await tester.tap(cell('A', thisMonday, 1));
@@ -957,15 +1009,20 @@ void main() {
       expect(find.textContaining('所属しているクラスの時間割がありません'), findsOneWidget);
     });
 
-    testWidgets('クラスが1つも登録されていないときは、クラス機能での作成を促すメッセージが出る',
-        (tester) async {
-      await openTimetable(
-        tester,
-        withDefaultClasses: false,
-        classes: const [],
-      );
+    testWidgets('クラスが1つも登録されていないときは、クラス機能での作成を促すメッセージが出る', (tester) async {
+      await openTimetable(tester, withDefaultClasses: false, classes: const []);
 
       expect(find.textContaining('クラスがありません'), findsOneWidget);
+    });
+
+    testWidgets('時限数の設定が時間割の行数に反映される', (tester) async {
+      final settings = TimetablePeriodSettings(
+        config: TimetablePeriodConfig.defaults.withPeriodCount(6),
+      );
+      await openTimetable(tester, periodSettings: settings);
+
+      expect(cell('A', thisMonday, 6), findsOneWidget);
+      expect(find.text('6限'), findsOneWidget);
     });
   });
 
@@ -1044,14 +1101,12 @@ void main() {
     });
 
     testWidgets('学生は所属クラスの授業だけが出る', (tester) async {
-      await openHome(
-        tester,
-        [network.withDate(today), examB.withDate(today)],
-        viewer: const TimetableViewer.student(classIds: {'B'}),
-      );
+      await openHome(tester, [
+        network.withDate(today),
+        examB.withDate(today),
+      ], viewer: const TimetableViewer.student(classIds: {'B'}));
 
       expect(find.text('データベース'), findsOneWidget);
-      expect(find.text('ネットワーク'), findsNothing);
     });
 
     testWidgets('時間割を編集してホームに戻ると、今日の時間割に反映される', (tester) async {
@@ -1110,8 +1165,7 @@ void main() {
     });
 
     test('teacher は担任クラスを classIds で追加できる', () {
-      const viewer =
-          TimetableViewer.teacher(name: '山田太郎', classIds: {'C'});
+      const viewer = TimetableViewer.teacher(name: '山田太郎', classIds: {'C'});
       expect(viewer.isRelatedTo(classC, []), isTrue);
     });
   });

@@ -48,6 +48,7 @@ import 'features/subject/subject_repository.dart';
 import 'features/timetable/timetable_entry.dart';
 import 'features/timetable/timetable_repository.dart';
 import 'features/timetable/timetable_screen.dart';
+import 'features/timetable/timetable_period_config.dart';
 import 'features/timetable/timetable_viewer.dart';
 
 /// テスト用のキー
@@ -93,6 +94,7 @@ class HomeScreen extends StatefulWidget {
     this.timetableViewer = const TimetableViewer.everyone(),
     this.featureSettings,
     this.attendanceSettings,
+    this.timetablePeriodSettings,
     this.gradeSettings,
     this.session,
     this.notificationCenter,
@@ -128,6 +130,9 @@ class HomeScreen extends StatefulWidget {
   /// 出席設定（遅刻・早退→欠課、欠課→欠席の換算ルール）。管理者の設定画面の「出席設定」タブで変え、
   /// 出席管理・出席・成績の集計と評価不可の判定に使う。省略するとメモリ上の既定値で始める
   final AttendanceSettings? attendanceSettings;
+
+  /// 管理者が設定した時限数と授業時間帯
+  final TimetablePeriodSettings? timetablePeriodSettings;
 
   /// 成績設定（評価段階・評価名・基準点）。管理者の設定画面の「成績設定」タブで変え、
   /// 成績表（PDF）の評価に使う。省略するとメモリ上の既定値で始める
@@ -221,6 +226,7 @@ class _HomeScreenState extends State<HomeScreen> {
           embedded: true,
           loadTeachers: widget.session?.repository.allUsers,
           personalEditing: !_isStaff,
+          periodSettings: widget.timetablePeriodSettings,
         );
       },
     );
@@ -230,7 +236,9 @@ class _HomeScreenState extends State<HomeScreen> {
   final ValueNotifier<List<TimetableEntry>?> _today = ValueNotifier(null);
 
   /// 今日の行事（今日の授業があるクラス、学生なら所属クラスのもの）
-  final ValueNotifier<List<TimetableEvent>> _todayEvents = ValueNotifier(const []);
+  final ValueNotifier<List<TimetableEvent>> _todayEvents = ValueNotifier(
+    const [],
+  );
 
   /// ホームに戻ってきたときに増やす。重要（タグ付きの投稿）・お知らせ（未読の投稿）のカードが、
   /// これを受けて読み直す（掲示板で読んだ・タグを付け外しした結果をホームに反映する）
@@ -239,7 +247,8 @@ class _HomeScreenState extends State<HomeScreen> {
   /// 幅が広いとき、サイドバーの右側で画面を切り替える Navigator。
   /// サイドバーは作り直さず、この中身だけが変わる
   final GlobalKey<NavigatorState> _contentKey = GlobalKey<NavigatorState>();
-  final GlobalKey<ScaffoldState> _mobileScaffoldKey = GlobalKey<ScaffoldState>();
+  final GlobalKey<ScaffoldState> _mobileScaffoldKey =
+      GlobalKey<ScaffoldState>();
   late final _HomeRouteObserver _observer = _HomeRouteObserver(_onReturnedHome);
 
   /// 狭い画面（単一シェル）で現在表示しているトップレベル画面（ホーム時は null）
@@ -302,10 +311,7 @@ class _HomeScreenState extends State<HomeScreen> {
       }
       mine.sort((a, b) => a.period.compareTo(b.period));
       // 行事は、今日の授業があるクラスと、学生なら所属するクラスのものを出す
-      final classIds = {
-        for (final e in mine) e.classId,
-        ...viewer.classIds,
-      };
+      final classIds = {for (final e in mine) e.classId, ...viewer.classIds};
       final todays = await widget.timetableRepository.findEvents(
         from: today,
         to: today,
@@ -348,11 +354,11 @@ class _HomeScreenState extends State<HomeScreen> {
 
   /// アニメーションなしのルート（右側の画面を、サイドバーはそのままで即座に切り替える）
   PageRoute<void> _plainRoute(Widget screen) => PageRouteBuilder<void>(
-        opaque: true,
-        transitionDuration: Duration.zero,
-        reverseTransitionDuration: Duration.zero,
-        pageBuilder: (_, __, ___) => screen,
-      );
+    opaque: true,
+    transitionDuration: Duration.zero,
+    reverseTransitionDuration: Duration.zero,
+    pageBuilder: (_, __, ___) => screen,
+  );
 
   /// 学生以外か。未ログイン（開発用にログインなしで動かす場合）は制限しない
   bool get _isStaff {
@@ -499,10 +505,10 @@ class _HomeScreenState extends State<HomeScreen> {
           searchOverride: user == null
               ? null
               : (query) => widget.classRoomRepository.accessibleClasses(
-                    query: query,
-                    userId: user.id,
-                    role: user.role,
-                  ),
+                  query: query,
+                  userId: user.id,
+                  role: user.role,
+                ),
           canCreate: user == null || user.role.isTeacher,
           // 学生には、上部のクラス抽出（年度・学科・学年）は出さない
           showFilters: user == null || !user.role.isStudent,
@@ -592,8 +598,8 @@ class _HomeScreenState extends State<HomeScreen> {
     final menu = settingsSection != null
         ? _SidebarMenu.settings
         : (current != null && current != AppFeature.timetable
-            ? _SidebarMenu.other
-            : _expandedMenu);
+              ? _SidebarMenu.other
+              : _expandedMenu);
     if (menu != _expandedMenu) setState(() => _expandedMenu = menu);
     if (_isWide) {
       final navigator = _contentKey.currentState;
@@ -606,22 +612,25 @@ class _HomeScreenState extends State<HomeScreen> {
         _settingsSection = settingsSection;
       });
       // 重ねていくのではなく、ホーム以外を入れ替える（戻るとホーム）
-      unawaited(navigator.pushAndRemoveUntil<void>(
-        _plainRoute(featureScreen),
-        (route) => route.isFirst,
-      ));
+      unawaited(
+        navigator.pushAndRemoveUntil<void>(
+          _plainRoute(featureScreen),
+          (route) => route.isFirst,
+        ),
+      );
       return;
     }
     // 詳細画面などがルート上に積まれていれば戻してから単一シェルの中身を切り替える
     Navigator.of(context).popUntil((route) => route.isFirst);
-    final resolvedTitle = title ??
+    final resolvedTitle =
+        title ??
         (settingsSection != null
             ? '設定 ・ ${settingsSection.label}'
             : notifications
-                ? '通知'
-                : chat
-                    ? 'チャット'
-                    : current?.label ?? 'NEXUS');
+            ? '通知'
+            : chat
+            ? 'チャット'
+            : current?.label ?? 'NEXUS');
     setState(() {
       _moreOpen = false;
       _homeSelected = false;
@@ -664,23 +673,24 @@ class _HomeScreenState extends State<HomeScreen> {
       return;
     }
     _push(
-      _timetableScreen(
-        initialDate: DateTime.now(),
-        initialDayView: true,
-      ),
+      _timetableScreen(initialDate: DateTime.now(), initialDayView: true),
       current: AppFeature.timetable,
     );
   }
 
   /// 科目で使われている学期の値（学期を削除するときの確認用）
   Future<Set<String>> _loadUsedTermIds() async {
-    final subjects = await widget.subjectRepository.search(const SubjectQuery());
+    final subjects = await widget.subjectRepository.search(
+      const SubjectQuery(),
+    );
     return {for (final s in subjects) s.term.name};
   }
 
   /// 科目で使われている学年の最大（学年の数を減らすときの確認用）
   Future<int> _loadMaxUsedGrade() async {
-    final subjects = await widget.subjectRepository.search(const SubjectQuery());
+    final subjects = await widget.subjectRepository.search(
+      const SubjectQuery(),
+    );
     var max = 0;
     for (final s in subjects) {
       if (s.grade > max) max = s.grade;
@@ -699,6 +709,8 @@ class _HomeScreenState extends State<HomeScreen> {
         SettingsSection.attendance,
         SettingsSection.grade,
         SettingsSection.academic,
+        if (widget.timetablePeriodSettings != null)
+          SettingsSection.timetable,
       ],
       if (isAdmin && user != null && widget.applicationRepository != null)
         SettingsSection.approval,
@@ -718,6 +730,9 @@ class _HomeScreenState extends State<HomeScreen> {
         gradeSettings: isAdmin ? _gradeSettings : null,
         // 学期・学年（前期・後期や、1〜4年など）の設定も管理者だけが変えられる
         academicSettings: isAdmin ? AcademicSettings.shared : null,
+        timetablePeriodSettings: isAdmin
+            ? widget.timetablePeriodSettings
+            : null,
         loadUsedTermIds: _loadUsedTermIds,
         loadMaxUsedGrade: _loadMaxUsedGrade,
         // 承認ルート（申請の2次承認以降）は管理者だけが設定できる
@@ -748,13 +763,14 @@ class _HomeScreenState extends State<HomeScreen> {
       NotificationsScreen(
         center: center,
         onOpenChatRoom: _canChat ? (roomId) => _openChat(roomId: roomId) : null,
-        onOpenClassRoom:
-            canOpen(AppFeature.schoolClass) ? _openClassRoom : null,
+        onOpenClassRoom: canOpen(AppFeature.schoolClass)
+            ? _openClassRoom
+            : null,
         onOpenTimetable: canOpen(AppFeature.timetable)
             ? (classId) => _push(
-                  _timetableScreen(initialClassId: classId),
-                  current: AppFeature.timetable,
-                )
+                _timetableScreen(initialClassId: classId),
+                current: AppFeature.timetable,
+              )
             : null,
       ),
       notifications: true,
@@ -763,8 +779,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   /// チャットを使えるか（チャットの仕組みとログインがあるとき）
   bool get _canChat =>
-      widget.chatCenter != null &&
-      widget.session?.currentUser != null;
+      widget.chatCenter != null && widget.session?.currentUser != null;
 
   /// チャットを開く。[roomId] を渡すと、最初からその会話を開いておく
   void _openChat({String? roomId}) {
@@ -804,9 +819,8 @@ class _HomeScreenState extends State<HomeScreen> {
       _openChat(roomId: roomId);
     } on ChatException catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.message)),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(e.message)));
     }
   }
 
@@ -915,9 +929,9 @@ class _HomeScreenState extends State<HomeScreen> {
     ];
     // ドロワーから開くときは、先にドロワーを閉じる
     VoidCallback act(VoidCallback action) => () {
-          if (inDrawer) _mobileScaffoldKey.currentState?.closeDrawer();
-          action();
-        };
+      if (inDrawer) _mobileScaffoldKey.currentState?.closeDrawer();
+      action();
+    };
 
     return AppSidebar(
       inDrawer: inDrawer,
@@ -983,9 +997,8 @@ class _HomeScreenState extends State<HomeScreen> {
           key: const ValueKey('sidebar_other_accordion'),
           label: 'その他機能',
           expanded: _expandedMenu == _SidebarMenu.other,
-          onExpandedChanged: (open) => setState(
-            () => _expandedMenu = open ? _SidebarMenu.other : null,
-          ),
+          onExpandedChanged: (open) =>
+              setState(() => _expandedMenu = open ? _SidebarMenu.other : null),
           children: [
             for (final feature in features)
               if (feature != AppFeature.timetable)
@@ -1009,8 +1022,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
             // 管理者だけに出す（ユーザー一覧）
-            if (user != null &&
-                user.role.isAdmin)
+            if (user != null && user.role.isAdmin)
               SidebarItem(
                 key: kHomeTabUserListKey,
                 label: 'ユーザー一覧',
@@ -1085,8 +1097,9 @@ class _HomeScreenState extends State<HomeScreen> {
         child: HomeDashboard(
           todayEntries: _today.value,
           todayEvents: _todayEvents.value,
-          showTimetable:
-              _settings.enabledFeatures.contains(AppFeature.timetable),
+          showTimetable: _settings.enabledFeatures.contains(
+            AppFeature.timetable,
+          ),
           onOpenTodayTimetable:
               _settings.enabledFeatures.contains(AppFeature.timetable) &&
                   _featureVisibleTo(
@@ -1288,8 +1301,9 @@ class _HomeScreenState extends State<HomeScreen> {
     ];
 
     // メニューを開いているとき、その他機能・設定・ユーザー系画面を開いているときは「その他」を選択状態にする
-    var selectedIndex =
-        _moreOpen ? tabs.length - 1 : tabs.indexWhere((t) => t.selected);
+    var selectedIndex = _moreOpen
+        ? tabs.length - 1
+        : tabs.indexWhere((t) => t.selected);
     if (selectedIndex < 0) selectedIndex = tabs.length - 1;
 
     Widget badgeIcon(IconData icon, int badge) {
@@ -1419,12 +1433,13 @@ class _HomeScreenState extends State<HomeScreen> {
 
 /// 設定の項目ごとのアイコン（「その他」メニューで、名前の上に出す）
 IconData _settingsIcon(SettingsSection section) => switch (section) {
-      SettingsSection.features => CupertinoIcons.plus_app,
-      SettingsSection.attendance => CupertinoIcons.check_mark_circled,
-      SettingsSection.grade => CupertinoIcons.chart_bar,
-      SettingsSection.academic => CupertinoIcons.calendar,
-      SettingsSection.approval => CupertinoIcons.arrow_branch,
-    };
+  SettingsSection.features => CupertinoIcons.plus_app,
+  SettingsSection.attendance => CupertinoIcons.check_mark_circled,
+  SettingsSection.grade => CupertinoIcons.chart_bar,
+  SettingsSection.academic => CupertinoIcons.calendar,
+  SettingsSection.timetable => CupertinoIcons.time,
+  SettingsSection.approval => CupertinoIcons.arrow_branch,
+};
 
 class _MobileNavItem {
   const _MobileNavItem({

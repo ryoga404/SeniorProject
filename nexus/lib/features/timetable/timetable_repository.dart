@@ -1,6 +1,7 @@
 import '../school_class/class_repository.dart';
 import '../subject/subject_repository.dart';
 import 'timetable_entry.dart';
+import 'timetable_period_config.dart';
 
 /// リポジトリ操作で起きる想定内のエラー（画面にそのまま表示できるメッセージを持つ）
 class TimetableRepositoryException implements Exception {
@@ -12,10 +13,10 @@ class TimetableRepositoryException implements Exception {
   String toString() => message;
 }
 
-/// 時限が範囲（1〜[kPeriodCount]）の外
+/// 時限が現在の時間割設定の範囲外
 class InvalidTimetablePeriodException extends TimetableRepositoryException {
-  InvalidTimetablePeriodException(int period)
-      : super('時限は1〜$kPeriodCountの範囲で指定してください（指定値: $period）');
+  InvalidTimetablePeriodException(int period, {int periodCount = kPeriodCount})
+    : super('時限は1〜$periodCountの範囲で指定してください（指定値: $period）');
 }
 
 /// コマの入力が正しくない（長すぎる・日付が範囲外など）
@@ -29,9 +30,15 @@ const int kMaxTimetableTeacherLength = 400;
 const int kMaxTimetableNoticeLength = 500;
 
 /// コマの入力チェック。InMemory と API の両方のリポジトリが保存前に呼ぶ
-void validateTimetableEntry(TimetableEntry entry) {
-  if (entry.period < 1 || entry.period > kPeriodCount) {
-    throw InvalidTimetablePeriodException(entry.period);
+void validateTimetableEntry(
+  TimetableEntry entry, {
+  int periodCount = kPeriodCount,
+}) {
+  if (entry.period < 1 || entry.period > periodCount) {
+    throw InvalidTimetablePeriodException(
+      entry.period,
+      periodCount: periodCount,
+    );
   }
   if (entry.date.year < 2000 || entry.date.year > 2100) {
     throw const InvalidTimetableEntryException('日付は2000〜2100年で指定してください');
@@ -56,19 +63,19 @@ void validateTimetableEntry(TimetableEntry entry) {
 /// 対象のコマに授業が登録されていない
 class TimetableEntryNotFoundException extends TimetableRepositoryException {
   TimetableEntryNotFoundException(DateTime date, int period)
-      : super('${date.month}月${date.day}日の$period限には授業が登録されていません');
+    : super('${date.month}月${date.day}日の$period限には授業が登録されていません');
 }
 
 /// クラスが登録されていない。時間割は、クラス機能で登録済みのクラスにしか作れない
 class TimetableClassNotFoundException extends TimetableRepositoryException {
   TimetableClassNotFoundException(String id)
-      : super('クラスID「$id」は登録されていないため、時間割を登録できません');
+    : super('クラスID「$id」は登録されていないため、時間割を登録できません');
 }
 
 /// 科目が登録されていない。時間割に入れられるのは、科目機能で登録済みの科目だけ
 class TimetableSubjectNotFoundException extends TimetableRepositoryException {
   TimetableSubjectNotFoundException(String id)
-      : super('科目ID「$id」は登録されていないため、時間割に登録できません');
+    : super('科目ID「$id」は登録されていないため、時間割に登録できません');
 }
 
 /// 教員が設定したコマは、学生には編集できない
@@ -84,7 +91,7 @@ class InvalidTimetableEventException extends TimetableRepositoryException {
 /// 対象の日に行事が登録されていない
 class TimetableEventNotFoundException extends TimetableRepositoryException {
   TimetableEventNotFoundException(DateTime date)
-      : super('${date.month}月${date.day}日には行事が登録されていません');
+    : super('${date.month}月${date.day}日には行事が登録されていません');
 }
 
 /// 行事の入力チェック。題名・メモの前後の空白を取り除いた行事を返す。
@@ -137,7 +144,7 @@ abstract class TimetableRepository {
   Future<TimetableEntry?> find(String classId, DateTime date, int period);
 
   /// 登録または上書き（同じクラス・日付・時限があれば置き換える）。
-  /// 時限が範囲外なら [InvalidTimetablePeriodException]、
+  /// 時限が現在の時間割設定の範囲外なら [InvalidTimetablePeriodException]、
   /// クラスが登録されていなければ [TimetableClassNotFoundException]、
   /// 科目が登録されていなければ [TimetableSubjectNotFoundException]
   Future<void> save(TimetableEntry entry);
@@ -172,9 +179,11 @@ class InMemoryTimetableRepository implements TimetableRepository {
     required SubjectRepository subjectRepository,
     Iterable<TimetableEntry> seed = const [],
     String? Function()? studentId,
-  })  : _classRepository = classRepository,
-        _subjectRepository = subjectRepository,
-        _studentId = studentId {
+    TimetablePeriodSettings? periodSettings,
+  }) : _classRepository = classRepository,
+       _subjectRepository = subjectRepository,
+       _periodSettings = periodSettings ?? TimetablePeriodSettings.shared,
+       _studentId = studentId {
     // 初期データは確認せずそのまま入れる（テストや動作確認用）
     for (final e in seed) {
       final date = timetableDateOnly(e.date);
@@ -184,13 +193,15 @@ class InMemoryTimetableRepository implements TimetableRepository {
 
   final ClassRepository _classRepository;
   final SubjectRepository _subjectRepository;
+  final TimetablePeriodSettings _periodSettings;
   final Map<(String, DateTime, int), TimetableEntry> _items = {};
 
   /// 操作中の学生のID。学生以外なら null
   final String? Function()? _studentId;
 
   /// 学生ごとの自分用のコマ
-  final Map<String, Map<(String, DateTime, int), TimetableEntry>> _personal = {};
+  final Map<String, Map<(String, DateTime, int), TimetableEntry>> _personal =
+      {};
 
   /// 今の利用者に見えるコマ。同じマスは教員の登録を優先する
   Map<(String, DateTime, int), TimetableEntry> get _visible {
@@ -198,6 +209,7 @@ class InMemoryTimetableRepository implements TimetableRepository {
     if (id == null) return _items;
     return {...?_personal[id], ..._items};
   }
+
   final Map<(String, DateTime), TimetableEvent> _events = {};
 
   @override
@@ -206,21 +218,22 @@ class InMemoryTimetableRepository implements TimetableRepository {
     DateTime? from,
     DateTime? to,
   }) async {
-    final entries = _visible.values
-        .where(
-          (e) =>
-              (classId == null || e.classId == classId) &&
-              (from == null || !e.date.isBefore(timetableDateOnly(from))) &&
-              (to == null || !e.date.isAfter(timetableDateOnly(to))),
-        )
-        .toList()
-      ..sort((a, b) {
-        final byClass = a.classId.compareTo(b.classId);
-        if (byClass != 0) return byClass;
-        final byDate = a.date.compareTo(b.date);
-        if (byDate != 0) return byDate;
-        return a.period.compareTo(b.period);
-      });
+    final entries =
+        _visible.values
+            .where(
+              (e) =>
+                  (classId == null || e.classId == classId) &&
+                  (from == null || !e.date.isBefore(timetableDateOnly(from))) &&
+                  (to == null || !e.date.isAfter(timetableDateOnly(to))),
+            )
+            .toList()
+          ..sort((a, b) {
+            final byClass = a.classId.compareTo(b.classId);
+            if (byClass != 0) return byClass;
+            final byDate = a.date.compareTo(b.date);
+            if (byDate != 0) return byDate;
+            return a.period.compareTo(b.period);
+          });
     return entries;
   }
 
@@ -229,12 +242,14 @@ class InMemoryTimetableRepository implements TimetableRepository {
     String classId,
     DateTime date,
     int period,
-  ) async =>
-      _visible[(classId, timetableDateOnly(date), period)];
+  ) async => _visible[(classId, timetableDateOnly(date), period)];
 
   @override
   Future<void> save(TimetableEntry entry) async {
-    validateTimetableEntry(entry);
+    validateTimetableEntry(
+      entry,
+      periodCount: _periodSettings.config.periodCount,
+    );
     if (await _classRepository.findById(entry.classId) == null) {
       throw TimetableClassNotFoundException(entry.classId);
     }
@@ -249,16 +264,18 @@ class InMemoryTimetableRepository implements TimetableRepository {
       return;
     }
     if (_items.containsKey(key)) throw const TimetableCellLockedException();
-    (_personal[id] ??= {})[key] =
-        entry.withDate(date).copyWith(isPersonal: true);
+    (_personal[id] ??= {})[key] = entry
+        .withDate(date)
+        .copyWith(isPersonal: true);
   }
 
   @override
   Future<void> delete(String classId, DateTime date, int period) async {
     final key = (classId, timetableDateOnly(date), period);
     final id = _studentId?.call();
-    final removed =
-        id == null ? _items.remove(key) : _personal[id]?.remove(key);
+    final removed = id == null
+        ? _items.remove(key)
+        : _personal[id]?.remove(key);
     if (removed == null) {
       if (id != null && _items.containsKey(key)) {
         throw const TimetableCellLockedException();

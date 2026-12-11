@@ -1,18 +1,26 @@
 import '../features/timetable/timetable_entry.dart';
+import '../features/timetable/timetable_period_config.dart';
 import '../features/timetable/timetable_repository.dart';
 import 'api_client.dart';
 
 /// AWS HTTP API を使う [TimetableRepository] 実装。
 class ApiTimetableRepository implements TimetableRepository {
-  ApiTimetableRepository(this._client);
+  ApiTimetableRepository(
+    this._client, {
+    TimetablePeriodSettings? periodSettings,
+  }) : _periodSettings = periodSettings ?? TimetablePeriodSettings.shared;
 
   final ApiClient _client;
+  final TimetablePeriodSettings _periodSettings;
 
   Never _rethrowTimetable(ApiException e) {
     switch (e.code) {
       case 'INVALID_TIMETABLE_PERIOD':
         throw InvalidTimetablePeriodException(
           (e.details['period'] as num?)?.toInt() ?? 0,
+          periodCount:
+              (e.details['periodCount'] as num?)?.toInt() ??
+              _periodSettings.config.periodCount,
         );
       case 'TIMETABLE_CLASS_NOT_FOUND':
         throw TimetableClassNotFoundException(
@@ -90,7 +98,10 @@ class ApiTimetableRepository implements TimetableRepository {
 
   @override
   Future<void> save(TimetableEntry entry) async {
-    validateTimetableEntry(entry);
+    validateTimetableEntry(
+      entry,
+      periodCount: _periodSettings.config.periodCount,
+    );
     try {
       await _client.putJson(
         '/timetable/entries',
@@ -180,22 +191,22 @@ class ApiTimetableRepository implements TimetableRepository {
   }
 
   static TimetableEntry _parseEntry(Map<String, dynamic> map) => TimetableEntry(
-        classId: map['classId'] as String,
-        date: parseApiDate(map['date'] as String),
-        period: (map['period'] as num).toInt(),
-        subjectId: map['subjectId'] as String,
-        subjectName: map['subjectName'] as String,
-        teacher: (map['teacher'] as String?) ?? '',
-        room: (map['room'] as String?) ?? '',
-        notice: (map['notice'] as String?) ?? '',
-        isExam: map['isExam'] as bool? ?? false,
-        isPersonal: map['isPersonal'] as bool? ?? false,
-      );
+    classId: map['classId'] as String,
+    date: parseApiDate(map['date'] as String),
+    period: (map['period'] as num).toInt(),
+    subjectId: map['subjectId'] as String,
+    subjectName: map['subjectName'] as String,
+    teacher: (map['teacher'] as String?) ?? '',
+    room: (map['room'] as String?) ?? '',
+    notice: (map['notice'] as String?) ?? '',
+    isExam: map['isExam'] as bool? ?? false,
+    isPersonal: map['isPersonal'] as bool? ?? false,
+  );
 
   static TimetableEvent _parseEvent(Map<String, dynamic> map) => TimetableEvent(
-        classId: map['classId'] as String,
-        date: parseApiDate(map['date'] as String),
-        title: map['title'] as String,
-        note: (map['note'] as String?) ?? '',
-      );
+    classId: map['classId'] as String,
+    date: parseApiDate(map['date'] as String),
+    title: map['title'] as String,
+    note: (map['note'] as String?) ?? '',
+  );
 }

@@ -14,12 +14,16 @@ import 'app_feature.dart';
 import 'attendance_settings.dart';
 import 'feature_settings.dart';
 import 'grade_settings.dart';
+import 'timetable_settings_view.dart';
+import '../timetable/timetable_period_config.dart';
 
 /// テスト用のキー
 const Key kSettingsTabsKey = ValueKey('settings_tabs');
 const Key kAttendanceLateEarlyDownKey = ValueKey('attendance_late_early_down');
 const Key kAttendanceLateEarlyUpKey = ValueKey('attendance_late_early_up');
-const Key kAttendanceLateEarlyValueKey = ValueKey('attendance_late_early_value');
+const Key kAttendanceLateEarlyValueKey = ValueKey(
+  'attendance_late_early_value',
+);
 const Key kAttendanceShortageDownKey = ValueKey('attendance_shortage_down');
 const Key kAttendanceShortageUpKey = ValueKey('attendance_shortage_up');
 const Key kAttendanceShortageValueKey = ValueKey('attendance_shortage_value');
@@ -40,6 +44,7 @@ enum SettingsSection {
   attendance('出席設定'),
   grade('成績設定'),
   academic('学期・学年'),
+  timetable('時間割'),
   approval('承認ルート');
 
   const SettingsSection(this.label);
@@ -53,7 +58,7 @@ enum SettingsSection {
 /// [section] を渡すと、その項目だけを表示する（サイドバーの「設定」アコーディオンから開くとき）。
 /// 省略すると、下記のようにタブで切り替える。
 ///
-/// 管理者には上部のタブで「機能追加」「出席設定」「成績設定」「学期・学年」「承認ルート」を出す。
+/// 管理者には上部のタブで機能・出席・成績・学期/学年・時間割・承認ルートの設定を出す。
 /// - 機能追加: ホーム画面に出す機能ボタンを、機能ごとに有効／無効にする
 /// - 学期・学年: 前期・後期、夏期・冬期などの学期と、学年の数・名前を自由に決める
 /// - 出席設定: 「◯回の遅刻・早退で1欠課」「◯回の欠課で1欠席」の換算ルール（公欠は数えない）
@@ -67,6 +72,7 @@ class SettingsScreen extends StatelessWidget {
     this.attendanceSettings,
     this.gradeSettings,
     this.academicSettings,
+    this.timetablePeriodSettings,
     this.loadUsedTermIds,
     this.loadMaxUsedGrade,
     this.applicationRepository,
@@ -103,6 +109,9 @@ class SettingsScreen extends StatelessWidget {
   /// 学期・学年の設定。渡したとき（管理者のとき）だけ「学期・学年」タブを出す
   final AcademicSettings? academicSettings;
 
+  /// 時限数と各授業時間。管理者にだけ表示する
+  final TimetablePeriodSettings? timetablePeriodSettings;
+
   /// 科目で使われている学期の値。渡すと、使われている学期は削除できない
   final Future<Set<String>> Function()? loadUsedTermIds;
 
@@ -114,21 +123,22 @@ class SettingsScreen extends StatelessWidget {
     final attendance = attendanceSettings;
     final grade = gradeSettings;
     final academic = academicSettings;
+    final timetable = timetablePeriodSettings;
     final approvalRepository = applicationRepository;
     final approvalActor = approvalActorUserId;
-    final showApprovalRoute = approvalRepository != null && approvalActor != null;
+    final showApprovalRoute =
+        approvalRepository != null && approvalActor != null;
     final shellEmbedded = MobileShellHost.isEmbedded(context);
     if (attendance == null &&
         grade == null &&
         academic == null &&
+        timetable == null &&
         !showApprovalRoute) {
       return Scaffold(
         appBar: shellEmbedded
             ? null
             : AppBar(
-                title: Text(
-                  section == null ? '設定' : '設定 ・ ${section!.label}',
-                ),
+                title: Text(section == null ? '設定' : '設定 ・ ${section!.label}'),
               ),
         body: showFeatureToggles
             ? _FeatureSettingsView(
@@ -162,12 +172,14 @@ class SettingsScreen extends StatelessWidget {
             loadMaxUsedGrade: loadMaxUsedGrade,
           ),
         ),
+      if (timetable != null)
+        (SettingsSection.timetable, TimetableSettingsView(settings: timetable)),
       if (showApprovalRoute)
         (
           SettingsSection.approval,
           ApprovalRouteSettingsView(
-            repository: approvalRepository!,
-            actorUserId: approvalActor!,
+            repository: approvalRepository,
+            actorUserId: approvalActor,
           ),
         ),
     ];
@@ -230,28 +242,30 @@ class _FeatureSettingsView extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
               child: Text(
                 '機能',
-                style: theme.textTheme.titleSmall
-                    ?.copyWith(color: theme.colorScheme.primary),
+                style: theme.textTheme.titleSmall?.copyWith(
+                  color: theme.colorScheme.primary,
+                ),
               ),
             ),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: Text(
                 'オフにした機能は、ホーム画面のボタンが非表示になります',
-                style: theme.textTheme.bodySmall
-                    ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
               ),
             ),
             const SizedBox(height: 8),
             for (final feature in AppFeature.values)
               if (isFeatureVisible?.call(feature) ?? true)
-              SwitchListTile(
-                key: ValueKey('feature_switch_${feature.name}'),
-                secondary: Icon(feature.icon),
-                title: Text(feature.label),
-                value: settings.isEnabled(feature),
-                onChanged: (value) => settings.setEnabled(feature, value),
-              ),
+                SwitchListTile(
+                  key: ValueKey('feature_switch_${feature.name}'),
+                  secondary: Icon(feature.icon),
+                  title: Text(feature.label),
+                  value: settings.isEnabled(feature),
+                  onChanged: (value) => settings.setEnabled(feature, value),
+                ),
           ],
         );
       },
@@ -284,16 +298,18 @@ class _AttendanceSettingsView extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
               child: Text(
                 '換算ルール',
-                style: theme.textTheme.titleSmall
-                    ?.copyWith(color: theme.colorScheme.primary),
+                style: theme.textTheme.titleSmall?.copyWith(
+                  color: theme.colorScheme.primary,
+                ),
               ),
             ),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: Text(
                 '出席の集計と、科目ごとの「評価不可」の判定に使います',
-                style: theme.textTheme.bodySmall
-                    ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
               ),
             ),
             const SizedBox(height: 8),
@@ -337,8 +353,9 @@ class _AttendanceSettingsView extends StatelessWidget {
                 '公欠は欠席・欠課・遅刻・早退のどれにも数えません。\n'
                 '各科目の「評価不可になる欠席日数」は、科目を作成した教員が'
                 '科目の編集画面で設定します。',
-                style: theme.textTheme.bodySmall
-                    ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
               ),
             ),
           ],
@@ -350,7 +367,7 @@ class _AttendanceSettingsView extends StatelessWidget {
 
 class _GradeBandDraft {
   _GradeBandDraft({required String label, required this.minScore})
-      : controller = TextEditingController(text: label);
+    : controller = TextEditingController(text: label);
 
   final TextEditingController controller;
   int minScore;
@@ -406,14 +423,14 @@ class _GradeSettingsViewState extends State<_GradeSettingsView> {
   }
 
   GradeScale _draftScale() => GradeScale(
-        bands: [
-          for (var i = 0; i < _drafts.length; i++)
-            GradeBand(
-              label: _drafts[i].controller.text,
-              minScore: i == _drafts.length - 1 ? 0 : _drafts[i].minScore,
-            ),
-        ],
-      );
+    bands: [
+      for (var i = 0; i < _drafts.length; i++)
+        GradeBand(
+          label: _drafts[i].controller.text,
+          minScore: i == _drafts.length - 1 ? 0 : _drafts[i].minScore,
+        ),
+    ],
+  );
 
   void _commitIfValid() {
     final candidate = _draftScale().normalized();
@@ -469,10 +486,12 @@ class _GradeSettingsViewState extends State<_GradeSettingsView> {
     final draft = _draftScale();
     final problem = draft.validate();
     final canDelete = _drafts.length > kMinGradeLevelCount;
-    final sectionStyle =
-        theme.textTheme.titleSmall?.copyWith(color: theme.colorScheme.primary);
-    final noteStyle = theme.textTheme.bodySmall
-        ?.copyWith(color: theme.colorScheme.onSurfaceVariant);
+    final sectionStyle = theme.textTheme.titleSmall?.copyWith(
+      color: theme.colorScheme.primary,
+    );
+    final noteStyle = theme.textTheme.bodySmall?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant,
+    );
 
     return ListenableBuilder(
       listenable: widget.settings,
@@ -561,8 +580,9 @@ class _GradeSettingsViewState extends State<_GradeSettingsView> {
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
                 child: Text(
                   '$problem（修正するまで前回の有効な設定が使われます）',
-                  style: theme.textTheme.bodyMedium
-                      ?.copyWith(color: theme.colorScheme.error),
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: theme.colorScheme.error,
+                  ),
                 ),
               ),
             for (var i = 0; i < _drafts.length - 1; i++)
@@ -592,8 +612,7 @@ class _GradeSettingsViewState extends State<_GradeSettingsView> {
                 setState(() {});
                 _commitIfValid();
               },
-              onDelete:
-                  canDelete ? () => _removeAt(_drafts.length - 1) : null,
+              onDelete: canDelete ? () => _removeAt(_drafts.length - 1) : null,
             ),
             const Divider(height: 32),
             Padding(
@@ -668,10 +687,7 @@ class _ThresholdEditDialogState extends State<_ThresholdEditDialog> {
           onPressed: () => Navigator.of(context).pop(),
           child: const Text('キャンセル'),
         ),
-        FilledButton(
-          onPressed: _submit,
-          child: const Text('決定'),
-        ),
+        FilledButton(onPressed: _submit, child: const Text('決定')),
       ],
     );
   }
@@ -944,10 +960,7 @@ class _RuleRow extends StatelessWidget {
           ),
           const SizedBox(width: 12),
           Expanded(
-            child: Text(
-              '回の$beforeで$after',
-              style: theme.textTheme.bodyLarge,
-            ),
+            child: Text('回の$beforeで$after', style: theme.textTheme.bodyLarge),
           ),
         ],
       ),

@@ -1,5 +1,5 @@
 import '../auth/user.dart';
-import '../timetable/timetable_entry.dart' show kPeriodCount;
+import '../timetable/timetable_period_config.dart' show kMaxTimetablePeriods;
 import 'records.dart';
 
 class RecordsPermissionException implements Exception {
@@ -26,14 +26,14 @@ void _requireRecordId(String value, String label) {
 /// 出欠記録の入力チェック。問題があれば [RecordsInputException]。
 /// 画面を通らない経路でも守るため、InMemory と API の両方のリポジトリが呼ぶ。
 ///
-/// 時限は 0（HR）か 1〜[kPeriodCount]。
+/// 時限は 0（HR）か1〜[kMaxTimetablePeriods]。
 void validateAttendanceRecord(AttendanceRecord record) {
   _requireRecordId(record.classId, 'クラス');
   _requireRecordId(record.studentId, '学生');
   _requireRecordId(record.subjectId, '科目');
-  if (record.period < 0 || record.period > kPeriodCount) {
+  if (record.period < 0 || record.period > kMaxTimetablePeriods) {
     throw RecordsInputException(
-      '時限はHR（0）か1〜$kPeriodCountで指定してください（指定値: ${record.period}）',
+      '時限はHR（0）か1〜$kMaxTimetablePeriodsで指定してください（指定値: ${record.period}）',
     );
   }
   final year = record.date.year;
@@ -43,9 +43,7 @@ void validateAttendanceRecord(AttendanceRecord record) {
     );
   }
   if (record.note.length > kMaxRecordNoteLength) {
-    throw RecordsInputException(
-      '備考は$kMaxRecordNoteLength文字以内で入力してください',
-    );
+    throw RecordsInputException('備考は$kMaxRecordNoteLength文字以内で入力してください');
   }
 }
 
@@ -66,9 +64,7 @@ void validateGradeRecord(GradeRecord record) {
     throw const RecordsInputException('設定されていない学期には成績を登録できません');
   }
   if (record.note.length > kMaxRecordNoteLength) {
-    throw RecordsInputException(
-      '備考は$kMaxRecordNoteLength文字以内で入力してください',
-    );
+    throw RecordsInputException('備考は$kMaxRecordNoteLength文字以内で入力してください');
   }
 }
 
@@ -119,10 +115,11 @@ class InMemoryAcademicRecordsRepository implements AcademicRecordsRepository {
     required String userId,
     required UserRole role,
   }) async {
-    final result = _attendance
-        .where((record) => _canRead(userId, role, record.studentId))
-        .toList()
-      ..sort((a, b) => b.date.compareTo(a.date));
+    final result =
+        _attendance
+            .where((record) => _canRead(userId, role, record.studentId))
+            .toList()
+          ..sort((a, b) => b.date.compareTo(a.date));
     if (role == UserRole.student && result.any((r) => r.studentId != userId)) {
       throw const RecordsPermissionException();
     }
@@ -192,10 +189,11 @@ class InMemoryAcademicRecordsRepository implements AcademicRecordsRepository {
     required String userId,
     required UserRole role,
   }) async {
-    final result = _grades
-        .where((record) => _canRead(userId, role, record.studentId))
-        .toList()
-      ..sort((a, b) => a.subjectId.compareTo(b.subjectId));
+    final result =
+        _grades
+            .where((record) => _canRead(userId, role, record.studentId))
+            .toList()
+          ..sort((a, b) => a.subjectId.compareTo(b.subjectId));
     return result;
   }
 

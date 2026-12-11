@@ -15,6 +15,7 @@ import 'package:nexus/api/api_notification_repository.dart';
 import 'package:nexus/api/api_records_repository.dart';
 import 'package:nexus/api/api_subject_repository.dart';
 import 'package:nexus/api/api_timetable_repository.dart';
+import 'package:nexus/api/api_timetable_period_config_store.dart';
 import 'package:nexus/features/application/application.dart';
 import 'package:nexus/features/auth/auth_repository.dart';
 import 'package:nexus/features/auth/user.dart';
@@ -28,6 +29,7 @@ import 'package:nexus/features/school_class/school_class.dart';
 import 'package:nexus/features/settings/academic_config.dart';
 import 'package:nexus/features/subject/subject.dart';
 import 'package:nexus/features/timetable/timetable_entry.dart';
+import 'package:nexus/features/timetable/timetable_period_config.dart';
 import 'package:nexus/features/timetable/timetable_repository.dart';
 
 http.Response _jsonResponse(Object body, [int status = 200]) =>
@@ -1091,5 +1093,32 @@ void main() {
         expect(loaded, config);
       },
     );
+  });
+
+  group('ApiTimetablePeriodConfigStore', () {
+    test('loads and saves the shared timetable period config', () async {
+      Map<String, dynamic>? savedBody;
+      final mock = MockClient((request) async {
+        if (request.url.path != '/settings/timetable') {
+          return _jsonResponse({}, 404);
+        }
+        if (request.method == 'GET') {
+          return _jsonResponse(TimetablePeriodConfig.defaults.toJson());
+        }
+        savedBody = jsonDecode(request.body) as Map<String, dynamic>;
+        return _jsonResponse({'ok': true, ...savedBody!});
+      });
+      final client = ApiClient(
+        baseUrl: 'https://api.example.test',
+        httpClient: mock,
+      );
+      final store = ApiTimetablePeriodConfigStore(client);
+      final config = await store.load();
+      expect(config.periodCount, 5);
+
+      final updated = config.withPeriodCount(6);
+      await store.save(updated);
+      expect(savedBody, updated.toJson());
+    });
   });
 }
