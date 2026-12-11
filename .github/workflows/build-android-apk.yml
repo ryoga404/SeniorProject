@@ -33,6 +33,14 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
 
+      - name: Enable Gradle build cache and parallel execution
+        run: |
+          mkdir -p "$HOME/.gradle"
+          cat <<'EOF' >> "$HOME/.gradle/gradle.properties"
+          org.gradle.caching=true
+          org.gradle.parallel=true
+          EOF
+
       - name: Read Flutter version from .fvmrc
         id: fvm
         run: echo "version=$(jq -r '.flutter' nexus/.fvmrc)" >> "$GITHUB_OUTPUT"
@@ -53,7 +61,7 @@ jobs:
         env:
           API_BASE_URL: ${{ vars.API_BASE_URL }}
         run: |
-          ARGS=(--release --no-tree-shake-icons)
+          ARGS=(--release --no-tree-shake-icons --no-pub --target-platform android-arm64)
           if [ -n "$API_BASE_URL" ]; then
             ARGS+=("--dart-define=API_BASE_URL=$API_BASE_URL")
           fi
