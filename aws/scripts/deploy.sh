@@ -130,6 +130,7 @@ if [[ -f "${LAMBDA_DIR}/ws_handler.py" ]]; then
   WS_TMP_ZIP="${WS_TMP_DIR}.zip"
   cp -R "${WS_VENDOR_DIR}/." "${WS_TMP_DIR}/" 2>/dev/null || true
   cp "${LAMBDA_DIR}/ws_handler.py" "${WS_TMP_DIR}/"
+  cp "${LAMBDA_DIR}/livekit_admin.py" "${WS_TMP_DIR}/"
   cp "${LAMBDA_DIR}/push_dispatcher.py" "${WS_TMP_DIR}/"
   cp "${LAMBDA_DIR}/fcm_sender.py" "${WS_TMP_DIR}/"
   (

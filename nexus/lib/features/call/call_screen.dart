@@ -53,13 +53,23 @@ class _CallScreenState extends State<CallScreen> {
   @override
   void initState() {
     super.initState();
+    widget.callCenter.registerCallScreen(this);
     widget.callCenter.addListener(_onCallCenterChanged);
+    if (!widget.callCenter.isInCall) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _popped || widget.callCenter.isInCall) return;
+        _popped = true;
+        widget.callCenter.unregisterCallScreen(this);
+        Navigator.of(context).pop();
+      });
+    }
   }
 
   @override
   void dispose() {
     _disconnectGraceTimer?.cancel();
     widget.callCenter.removeListener(_onCallCenterChanged);
+    widget.callCenter.unregisterCallScreen(this);
     super.dispose();
   }
 
@@ -67,6 +77,7 @@ class _CallScreenState extends State<CallScreen> {
     if (!mounted || _popped) return;
     if (!widget.callCenter.isInCall) {
       _popped = true;
+      widget.callCenter.unregisterCallScreen(this);
       Navigator.of(context).pop();
     } else {
       _syncDisconnectGraceTimer();
@@ -98,6 +109,7 @@ class _CallScreenState extends State<CallScreen> {
     if (_popped || _ending) return;
     setState(() => _ending = true);
     _popped = true;
+    widget.callCenter.unregisterCallScreen(this);
     await widget.callCenter.leaveCurrentCall();
     if (mounted) {
       Navigator.of(context).pop();

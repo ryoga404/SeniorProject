@@ -15,6 +15,7 @@ from typing import Any
 import boto3
 from botocore.exceptions import ClientError
 
+import livekit_admin
 import push_dispatcher
 
 _ddb_client = None
@@ -236,13 +237,18 @@ def _handle_stream(event: dict[str, Any]) -> dict[str, Any]:
                 seen_push_pks.add(pk)
                 push_regs.append(reg)
 
-        if push_regs:
-            try:
-                envelope = json.loads(payload_json)
-            except json.JSONDecodeError:
-                envelope = None
-            if isinstance(envelope, dict):
-                ev_type = str(envelope.get("type") or "")
+        try:
+            envelope = json.loads(payload_json)
+        except json.JSONDecodeError:
+            envelope = None
+
+        if isinstance(envelope, dict):
+            ev_type = str(envelope.get("type") or "")
+            if ev_type == "call.ended":
+                ended_call_id = str(envelope.get("callId") or "").strip()
+                if ended_call_id:
+                    livekit_admin.delete_room_best_effort(ended_call_id)
+            if push_regs:
                 sent_count, invalid_pks = push_dispatcher.dispatch_call_event(
                     envelope,
                     push_regs,

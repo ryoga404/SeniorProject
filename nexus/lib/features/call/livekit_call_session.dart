@@ -30,7 +30,11 @@ class LiveKitCallSession extends CallMediaSession {
   String _localDisplayName = '';
   bool _isGroup = false;
   bool _cancelRequested = false;
+  int _connectGeneration = 0;
   Set<String> _lastSpeakingIds = const {};
+
+  bool _isAborted(int generation) =>
+      _disposed || _cancelRequested || generation != _connectGeneration;
 
   CallConnectionMetrics _metrics = const CallConnectionMetrics();
   CallTransportRoute _route = CallTransportRoute.unknown;
@@ -190,22 +194,41 @@ class LiveKitCallSession extends CallMediaSession {
     );
   }
 
+  Future<void> _forceDisposeRoom(
+    lk.Room room,
+    lk.EventsListener<lk.RoomEvent>? listener,
+  ) async {
+    if (identical(_listener, listener)) {
+      _listener = null;
+    }
+    if (listener != null) {
+      try {
+        await listener.dispose();
+      } catch (_) {}
+    }
+    if (identical(_room, room)) {
+      _room = null;
+    }
+    try {
+      await room.disconnect();
+    } catch (_) {}
+    try {
+      await room.dispose();
+    } catch (_) {}
+  }
+
   Future<void> _disposeCurrentRoom() async {
     _statsTimer?.cancel();
     _statsTimer = null;
     final listener = _listener;
     _listener = null;
-    if (listener != null) {
-      await listener.dispose();
-    }
     final room = _room;
     _room = null;
     if (room != null) {
+      await _forceDisposeRoom(room, listener);
+    } else if (listener != null) {
       try {
-        await room.disconnect();
-      } catch (_) {}
-      try {
-        await room.dispose();
+        await listener.dispose();
       } catch (_) {}
     }
     _lastSpeakingIds = const {};
@@ -230,26 +253,30 @@ class LiveKitCallSession extends CallMediaSession {
     required String token,
     required lk.RTCIceTransportPolicy icePolicy,
     required Duration timeout,
+    required int generation,
   }) async {
     await _disposeCurrentRoom();
-    if (_disposed || _cancelRequested) return;
+    if (_isAborted(generation)) return;
 
     final forceRelay = icePolicy == lk.RTCIceTransportPolicy.relay;
     final room = _createRoom(isGroup: _isGroup, forceRelay: forceRelay);
-    _room = room;
-    _listener = room.createListener()
+    final listener = room.createListener()
       ..on<lk.RoomDisconnectedEvent>((_) {
+        if (!identical(_room, room)) return;
         _isConnected = false;
+        _isConnecting = false;
         _statsTimer?.cancel();
         _notify();
       })
       ..on<lk.ActiveSpeakersChangedEvent>((event) {
+        if (!identical(_room, room)) return;
         final next = {for (final p in event.speakers) p.identity};
         if (setEquals(next, _lastSpeakingIds)) return;
         _lastSpeakingIds = next;
         _notify();
       })
       ..on<lk.ParticipantConnectionQualityUpdatedEvent>((event) {
+        if (!identical(_room, room)) return;
         if (event.participant == room.localParticipant) {
           final nextQ = _mapQuality(event.connectionQuality);
           if (nextQ != _quality) {
@@ -272,9 +299,14 @@ class LiveKitCallSession extends CallMediaSession {
           }
         }
       })
-      ..on<lk.ParticipantConnectedEvent>((_) => _notify())
-      ..on<lk.ParticipantDisconnectedEvent>((_) => _notify())
+      ..on<lk.ParticipantConnectedEvent>((_) {
+        if (identical(_room, room)) _notify();
+      })
+      ..on<lk.ParticipantDisconnectedEvent>((_) {
+        if (identical(_room, room)) _notify();
+      })
       ..on<lk.TrackSubscribedEvent>((event) {
+        if (!identical(_room, room)) return;
         if (event.track is lk.RemoteAudioTrack) {
           applyAudioJitterBufferHint(event.track.receiver, targetMs: 50);
         } else if (event.track is lk.RemoteVideoTrack) {
@@ -282,33 +314,55 @@ class LiveKitCallSession extends CallMediaSession {
         }
         _notify();
       })
-      ..on<lk.TrackUnsubscribedEvent>((_) => _notify())
-      ..on<lk.TrackMutedEvent>((_) => _notify())
-      ..on<lk.TrackUnmutedEvent>((_) => _notify())
+      ..on<lk.TrackUnsubscribedEvent>((_) {
+        if (identical(_room, room)) _notify();
+      })
+      ..on<lk.TrackMutedEvent>((_) {
+        if (identical(_room, room)) _notify();
+      })
+      ..on<lk.TrackUnmutedEvent>((_) {
+        if (identical(_room, room)) _notify();
+      })
       ..on<lk.LocalTrackPublishedEvent>((event) {
+        if (!identical(_room, room)) return;
         if (event.publication.source == lk.TrackSource.camera) {
           unawaited(_applyLocalVideoEncodingCap());
         }
         _notify();
       })
-      ..on<lk.LocalTrackUnpublishedEvent>((_) => _notify());
+      ..on<lk.LocalTrackUnpublishedEvent>((_) {
+        if (identical(_room, room)) _notify();
+      });
 
-    await room.connect(
-      url,
-      token,
-      connectOptions: lk.ConnectOptions(
-        singlePeerConnection: true,
-        rtcConfiguration: lk.RTCConfiguration(iceTransportPolicy: icePolicy),
-        timeouts: lk.Timeouts(
-          connection: timeout,
-          debounce: const Duration(milliseconds: 20),
-          publish: timeout,
-          subscribe: timeout,
-          peerConnection: timeout,
-          iceRestart: timeout,
+    _room = room;
+    _listener = listener;
+
+    try {
+      await room.connect(
+        url,
+        token,
+        connectOptions: lk.ConnectOptions(
+          singlePeerConnection: true,
+          rtcConfiguration: lk.RTCConfiguration(iceTransportPolicy: icePolicy),
+          timeouts: lk.Timeouts(
+            connection: timeout,
+            debounce: const Duration(milliseconds: 20),
+            publish: timeout,
+            subscribe: timeout,
+            peerConnection: timeout,
+            iceRestart: timeout,
+          ),
         ),
-      ),
-    );
+      );
+    } catch (_) {
+      await _forceDisposeRoom(room, listener);
+      rethrow;
+    }
+
+    // connect() の途中で disconnect() / 再接続が割り込んだ場合は、今繋がった room を即座に切断する
+    if (_isAborted(generation) || !identical(_room, room)) {
+      await _forceDisposeRoom(room, listener);
+    }
   }
 
   void _startStatsPolling() {
@@ -490,6 +544,7 @@ class LiveKitCallSession extends CallMediaSession {
     required String localDisplayName,
     bool isGroup = false,
   }) async {
+    final generation = ++_connectGeneration;
     _localIdentity = localIdentity;
     _localDisplayName = localDisplayName;
     _isGroup = isGroup;
@@ -516,10 +571,14 @@ class LiveKitCallSession extends CallMediaSession {
           token: token,
           icePolicy: lk.RTCIceTransportPolicy.all,
           timeout: const Duration(seconds: 8),
+          generation: generation,
         );
         _route = CallTransportRoute.udp;
       } on lk.MediaConnectException catch (e) {
-        if (_disposed || _cancelRequested) return;
+        if (_isAborted(generation)) {
+          await _disposeCurrentRoom();
+          return;
+        }
         // 4G キャリア NAT やファイアウォールで UDP が遮断された場合のみ TURN リレーへフォールバック
         debugPrint('[LiveKit] 通常ICEタイムアウト、TURNリレーで再試行: $e');
         _statusMessage = '中継サーバー経由で接続しています…';
@@ -529,11 +588,12 @@ class LiveKitCallSession extends CallMediaSession {
           token: token,
           icePolicy: lk.RTCIceTransportPolicy.relay,
           timeout: const Duration(seconds: 18),
+          generation: generation,
         );
         _route = CallTransportRoute.turn;
       }
 
-      if (_disposed || _cancelRequested) {
+      if (_isAborted(generation)) {
         await _disposeCurrentRoom();
         return;
       }
@@ -571,14 +631,24 @@ class LiveKitCallSession extends CallMediaSession {
               .setSpeakerOutputPreferred(initialKind.isVideo);
           _isSpeakerOn = initialKind.isVideo;
         } catch (_) {}
+        if (_isAborted(generation) || !identical(_room, room)) {
+          await _forceDisposeRoom(room, null);
+          return;
+        }
       }
 
       // マイクは常に有効化を試みる（拒否されても聴取は継続できる）
       try {
         await room.localParticipant?.setMicrophoneEnabled(true);
       } catch (e) {
-        _errorMessage = 'マイクの使用が許可されていません（音声の受信のみ行います）';
-        debugPrint('[LiveKit] マイク有効化失敗: $e');
+        if (!_isAborted(generation)) {
+          _errorMessage = 'マイクの使用が許可されていません（音声の受信のみ行います）';
+          debugPrint('[LiveKit] マイク有効化失敗: $e');
+        }
+      }
+      if (_isAborted(generation) || !identical(_room, room)) {
+        await _forceDisposeRoom(room, null);
+        return;
       }
 
       if (initialKind.isVideo) {
@@ -590,16 +660,33 @@ class LiveKitCallSession extends CallMediaSession {
               params: _activeCaptureParams,
             ),
           );
+          if (_isAborted(generation) || !identical(_room, room)) {
+            await _forceDisposeRoom(room, null);
+            return;
+          }
           await _applyLocalVideoEncodingCap();
         } catch (e) {
-          _errorMessage = 'カメラの使用が許可されていません（音声通話として続行します）';
-          debugPrint('[LiveKit] カメラ有効化失敗: $e');
+          if (!_isAborted(generation)) {
+            _errorMessage = 'カメラの使用が許可されていません（音声通話として続行します）';
+            debugPrint('[LiveKit] カメラ有効化失敗: $e');
+          }
+        }
+        if (_isAborted(generation) || !identical(_room, room)) {
+          await _forceDisposeRoom(room, null);
+          return;
         }
       }
 
       _startStatsPolling();
       _notify();
     } catch (e) {
+      if (_isAborted(generation)) {
+        await _disposeCurrentRoom();
+        _isConnecting = false;
+        _isConnected = false;
+        _statusMessage = null;
+        return;
+      }
       await _disposeCurrentRoom();
       _isConnecting = false;
       _isConnected = false;
@@ -755,6 +842,7 @@ class LiveKitCallSession extends CallMediaSession {
   @override
   Future<void> disconnect() async {
     _cancelRequested = true;
+    _connectGeneration++;
     _isConnected = false;
     _isConnecting = false;
     _statusMessage = null;

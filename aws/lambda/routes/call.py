@@ -306,6 +306,7 @@ def handle(
             raise ApiError(400, "INVALID_CALL_KIND", "通話種別は audio または video を指定してください")
         now_ts = auth_jwt.now_iso()
         started_new = False
+        stale_closed_call_id: str | None = None
         with db.transaction() as tx:
             _require_member(room_id, uid, tx_id=tx)
             room = _load_room(room_id, tx_id=tx)
@@ -318,7 +319,10 @@ def handle(
                 tx_id=tx,
             )
             if existing:
-                existing, _, _ = _prune_stale_call_if_empty(existing, members, now_ts, tx_id=tx)
+                old_cid = str(existing["call_id"])
+                existing, _, was_closed = _prune_stale_call_if_empty(existing, members, now_ts, tx_id=tx)
+                if was_closed:
+                    stale_closed_call_id = old_cid
 
             if existing is None:
                 call_id = f"call:{uuid.uuid4().hex[:16]}"
@@ -372,6 +376,13 @@ def handle(
             display_name=caller_name,
         )
         call_payload = _call_json(call_row, room, participants, starter_name)
+
+        if stale_closed_call_id:
+            ws_signaling.publish_call_event(
+                event_type="call.ended",
+                target_user_ids=members,
+                payload={"callId": stale_closed_call_id, "roomId": room_id, "reason": "timeout"},
+            )
 
         if started_new:
             other_members = [m for m in members if m != uid]

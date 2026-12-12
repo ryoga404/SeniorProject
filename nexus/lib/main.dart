@@ -149,6 +149,9 @@ class _PollingLifecycleObserver with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.detached) {
+      unawaited(callCenter.handleAppDetached());
+    }
     _appBackgrounded =
         state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden ||

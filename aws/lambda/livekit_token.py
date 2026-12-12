@@ -14,6 +14,8 @@ import db
 from errors import ApiError
 
 _DEFAULT_TOKEN_TTL_SECONDS = 2 * 3600
+_DEFAULT_EMPTY_TIMEOUT_SECONDS = 30
+_DEFAULT_DEPARTURE_TIMEOUT_SECONDS = 20
 _cached_config: tuple[str, str, str] | None = None
 
 
@@ -94,6 +96,8 @@ def create_access_token(
     display_name: str,
     ttl_seconds: int = _DEFAULT_TOKEN_TTL_SECONDS,
     metadata: str = "",
+    empty_timeout_seconds: int = _DEFAULT_EMPTY_TIMEOUT_SECONDS,
+    departure_timeout_seconds: int = _DEFAULT_DEPARTURE_TIMEOUT_SECONDS,
 ) -> tuple[str, str]:
     """Mints a LiveKit room join JWT locally using HS256 and returns (livekit_url, jwt)."""
     url, api_key, api_secret = get_livekit_config()
@@ -111,6 +115,10 @@ def create_access_token(
             "canPublish": True,
             "canSubscribe": True,
             "canPublishData": True,
+        },
+        "roomConfig": {
+            "emptyTimeout": max(1, int(empty_timeout_seconds)),
+            "departureTimeout": max(1, int(departure_timeout_seconds)),
         },
     }
     if metadata:

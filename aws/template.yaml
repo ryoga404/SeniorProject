@@ -433,7 +433,9 @@ Resources:
                 Effect: Allow
                 Action:
                   - ssm:GetParameter
-                Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/nexus/push/*'
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/nexus/push/*'
+                  - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/nexus/livekit/*'
 
   CallWsFunction:
     Type: AWS::Lambda::Function
@@ -457,6 +459,7 @@ Resources:
           WS_MANAGEMENT_ENDPOINT: !Sub 'https://${WsApi}.execute-api.${AWS::Region}.amazonaws.com/prod'
           FCM_SERVICE_ACCOUNT_PARAM: '/nexus/push/fcm-service-account'
           APNS_VOIP_CONFIG_PARAM: '/nexus/push/apns-voip-config'
+          LIVEKIT_CONFIG_PARAM: '/nexus/livekit/config'
       Code:
         ZipFile: |
           import json

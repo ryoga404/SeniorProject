@@ -70,8 +70,12 @@ class _FakeMediaSession extends CallMediaSession {
   _FakeMediaSession({
     List<CallParticipantView> initialRemotes = const [],
     bool initialSpeaker = true,
+    this.connectCompleter,
   }) : _remotes = List.of(initialRemotes),
        _speaker = initialSpeaker;
+
+  final Completer<void>? connectCompleter;
+  int disconnectCount = 0;
 
   List<CallParticipantView> _remotes;
 
@@ -81,6 +85,7 @@ class _FakeMediaSession extends CallMediaSession {
   }
 
   bool _connected = false;
+  bool _disposed = false;
   bool _mic = true;
   bool _cam = false;
   bool _screen = false;
@@ -159,10 +164,13 @@ class _FakeMediaSession extends CallMediaSession {
   }) async {
     _localId = localIdentity;
     _localName = localDisplayName;
+    if (connectCompleter != null) {
+      await connectCompleter!.future;
+    }
     _mic = true;
     _cam = initialKind.isVideo;
     _connected = true;
-    notifyListeners();
+    if (!_disposed) notifyListeners();
   }
 
   @override
@@ -200,8 +208,15 @@ class _FakeMediaSession extends CallMediaSession {
 
   @override
   Future<void> disconnect() async {
+    disconnectCount++;
     _connected = false;
-    notifyListeners();
+    if (!_disposed) notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
   }
 }
 
@@ -995,6 +1010,200 @@ void main() {
     // タイムアウト経過後に自動終了する
     await tester.pump(const Duration(milliseconds: 350));
     expect(callCenter.isInCall, isFalse);
+
+    callCenter.dispose();
+    callRepo.dispose();
+  });
+
+  test('connect() 実行中に call.ended が割り込んでも、connect 完了後に確実に disconnect() される', () async {
+    final session = await _signedInSession(_u1);
+    final me = session.currentUser!;
+    final transport = _FakeSignalTransport();
+    final roomId = 'D:${me.id}:${_u2.id}';
+    final callRepo = InMemoryCallRepository(
+      currentUserId: () => me.id,
+      userNames: {me.id: me.displayName, _u2.id: _u2.displayName},
+    );
+    final connectGate = Completer<void>();
+    late _FakeMediaSession media;
+    final callCenter = CallCenter(
+      repository: callRepo,
+      sessionFactory: () {
+        media = _FakeMediaSession(
+          initialSpeaker: false,
+          connectCompleter: connectGate,
+        );
+        return media;
+      },
+      session: session,
+      transport: transport,
+    );
+
+    final started = await callCenter.startOrJoinCall(
+      roomId: roomId,
+      kind: CallKind.audio,
+    );
+    expect(media.isConnected, isFalse);
+
+    // メディア接続完了前に相手側終了イベントが届く
+    transport.emit(
+      CallSignalEvent(
+        type: 'call.ended',
+        callId: started.callId,
+        roomId: roomId,
+        endedBy: _u2.id,
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(callCenter.isInCall, isFalse);
+    final countBeforeComplete = media.disconnectCount;
+
+    // 遅れて connect() が完了しても、孤立セッションとして即座に追加 disconnect() される
+    connectGate.complete();
+    await Future<void>.delayed(Duration.zero);
+    expect(media.isConnected, isFalse);
+    expect(media.disconnectCount, greaterThan(countBeforeComplete));
+
+    callCenter.dispose();
+    callRepo.dispose();
+  });
+
+  test('syncActiveCalls() でサーバー側から消えた通話が手元に残っていれば即座に切断される', () async {
+    final session = await _signedInSession(_u1);
+    final me = session.currentUser!;
+    final transport = _FakeSignalTransport();
+    final roomId = 'D:${me.id}:${_u2.id}';
+    final callRepo = InMemoryCallRepository(
+      currentUserId: () => me.id,
+      userNames: {me.id: me.displayName, _u2.id: _u2.displayName},
+    );
+    late _FakeMediaSession media;
+    final callCenter = CallCenter(
+      repository: callRepo,
+      sessionFactory: () {
+        media = _FakeMediaSession(initialSpeaker: false);
+        return media;
+      },
+      session: session,
+      transport: transport,
+    );
+
+    await callCenter.startOrJoinCall(roomId: roomId, kind: CallKind.audio);
+    expect(callCenter.isInCall, isTrue);
+    expect(media.isConnected, isTrue);
+
+    // サーバー側だけ終了している状態（WebSocket 取りこぼしを模擬）
+    await callRepo.leaveCall(roomId);
+    await callCenter.syncActiveCalls();
+    await Future<void>.delayed(Duration.zero);
+
+    expect(callCenter.isInCall, isFalse);
+    expect(media.isConnected, isFalse);
+
+    callCenter.dispose();
+    callRepo.dispose();
+  });
+
+  test('handleAppDetached() で通話中セッションが切断・退出され、無応答タイムアウトでも自動終了する', () async {
+    final session = await _signedInSession(_u1);
+    final me = session.currentUser!;
+    final transport = _FakeSignalTransport();
+    final roomId = 'D:${me.id}:${_u2.id}';
+    final callRepo = InMemoryCallRepository(
+      currentUserId: () => me.id,
+      userNames: {me.id: me.displayName, _u2.id: _u2.displayName},
+    );
+    late _FakeMediaSession media;
+    final callCenter = CallCenter(
+      repository: callRepo,
+      sessionFactory: () {
+        media = _FakeMediaSession(initialSpeaker: false);
+        return media;
+      },
+      session: session,
+      transport: transport,
+      outgoingRingTimeout: const Duration(milliseconds: 120),
+    );
+
+    await callCenter.startOrJoinCall(roomId: roomId, kind: CallKind.audio);
+    expect(callCenter.isInCall, isTrue);
+
+    // 1) アプリ終了（detached）で即座に退出・切断
+    await callCenter.handleAppDetached();
+    expect(callCenter.isInCall, isFalse);
+    expect(media.isConnected, isFalse);
+    expect(await callRepo.roomCall(roomId), isNull);
+
+    // 2) 再発信して相手が応答しないまま outgoingRingTimeout を過ぎると自動終了
+    await callCenter.startOrJoinCall(roomId: roomId, kind: CallKind.audio);
+    expect(callCenter.isInCall, isTrue);
+    await Future<void>.delayed(const Duration(milliseconds: 220));
+    expect(callCenter.isInCall, isFalse);
+    expect(media.isConnected, isFalse);
+
+    callCenter.dispose();
+    callRepo.dispose();
+  });
+
+  testWidgets('CallScreen 外にいる通話中はグローバル通話中バーが表示され、終了ボタンで切断できる', (
+    tester,
+  ) async {
+    final session = await _signedInSession(_u1);
+    final me = session.currentUser!;
+    final transport = _FakeSignalTransport();
+    final roomId = 'D:${me.id}:${_u2.id}';
+    final callRepo = InMemoryCallRepository(
+      currentUserId: () => me.id,
+      userNames: {me.id: me.displayName, _u2.id: _u2.displayName},
+    );
+    late _FakeMediaSession media;
+    final callCenter = CallCenter(
+      repository: callRepo,
+      sessionFactory: () {
+        media = _FakeMediaSession(initialSpeaker: false);
+        return media;
+      },
+      session: session,
+      transport: transport,
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: IncomingCallOverlay(
+          callCenter: callCenter,
+          child: const Scaffold(body: Center(child: Text('ホーム'))),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.byKey(kActiveCallReturnBannerKey), findsNothing);
+
+    // CallScreen を開かずに startOrJoinCall された（!mounted 等を模擬）
+    await callCenter.startOrJoinCall(roomId: roomId, kind: CallKind.audio);
+    await tester.pump();
+    expect(find.byKey(kActiveCallReturnBannerKey), findsOneWidget);
+
+    // 「戻る」で CallScreen が開くとバーは消える
+    await tester.tap(find.byKey(kActiveCallReturnButtonKey));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byKey(kCallScreenKey), findsOneWidget);
+    expect(callCenter.isCallScreenVisible, isTrue);
+
+    // CallScreen の終了ボタンではなく、再度バー経由の終了をテストするため新規通話で確認
+    await callCenter.leaveCurrentCall();
+    await tester.pumpAndSettle();
+
+    await callCenter.startOrJoinCall(roomId: roomId, kind: CallKind.audio);
+    await tester.pump();
+    expect(find.byKey(kActiveCallReturnBannerKey), findsOneWidget);
+
+    await tester.tap(find.byKey(kActiveCallEndBarButtonKey));
+    await tester.pumpAndSettle();
+
+    expect(callCenter.isInCall, isFalse);
+    expect(media.isConnected, isFalse);
+    expect(find.byKey(kActiveCallReturnBannerKey), findsNothing);
 
     callCenter.dispose();
     callRepo.dispose();

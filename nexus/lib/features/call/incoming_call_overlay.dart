@@ -11,6 +11,9 @@ import 'call_screen.dart';
 const Key kIncomingCallPopupKey = ValueKey('incoming_call_popup');
 const Key kIncomingCallAcceptKey = ValueKey('incoming_call_accept');
 const Key kIncomingCallDeclineKey = ValueKey('incoming_call_decline');
+const Key kActiveCallReturnBannerKey = ValueKey('active_call_return_banner');
+const Key kActiveCallReturnButtonKey = ValueKey('active_call_return_button');
+const Key kActiveCallEndBarButtonKey = ValueKey('active_call_end_bar_button');
 
 /// WebSocket 経由で着信が届いたときに、どのタブを開いていても最前面へ出す着信ポップアップ。
 ///
@@ -79,6 +82,25 @@ class _IncomingCallOverlayState extends State<IncomingCallOverlay> {
     unawaited(_acceptNativeAction(pending));
   }
 
+  void _openCallScreenIfNeeded() {
+    if (!mounted ||
+        !widget.callCenter.isInCall ||
+        widget.callCenter.isCallScreenVisible) {
+      return;
+    }
+    unawaited(
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          fullscreenDialog: true,
+          builder: (_) => CallScreen(
+            callCenter: widget.callCenter,
+            icons: widget.icons,
+          ),
+        ),
+      ),
+    );
+  }
+
   Future<void> _acceptNativeAction(NativeCallAction action) async {
     if (_accepting) return;
     setState(() => _accepting = true);
@@ -88,17 +110,7 @@ class _IncomingCallOverlayState extends State<IncomingCallOverlay> {
         kind: action.kind,
       );
       if (!mounted) return;
-      unawaited(
-        Navigator.of(context).push(
-          MaterialPageRoute<void>(
-            fullscreenDialog: true,
-            builder: (_) => CallScreen(
-              callCenter: widget.callCenter,
-              icons: widget.icons,
-            ),
-          ),
-        ),
-      );
+      _openCallScreenIfNeeded();
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
@@ -115,17 +127,7 @@ class _IncomingCallOverlayState extends State<IncomingCallOverlay> {
     try {
       final joined = await widget.callCenter.acceptIncomingCall();
       if (!mounted || joined == null) return;
-      unawaited(
-        Navigator.of(context).push(
-          MaterialPageRoute<void>(
-            fullscreenDialog: true,
-            builder: (_) => CallScreen(
-              callCenter: widget.callCenter,
-              icons: widget.icons,
-            ),
-          ),
-        ),
-      );
+      _openCallScreenIfNeeded();
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
@@ -143,9 +145,94 @@ class _IncomingCallOverlayState extends State<IncomingCallOverlay> {
   @override
   Widget build(BuildContext context) {
     final incoming = widget.callCenter.incomingCall;
+    final activeCall = widget.callCenter.currentCall;
+    final showReturnBanner =
+        incoming == null &&
+        activeCall != null &&
+        !widget.callCenter.isCallScreenVisible;
     return Stack(
       children: [
         widget.child,
+        if (showReturnBanner)
+          Positioned(
+            top: 8,
+            left: 12,
+            right: 12,
+            child: SafeArea(
+              bottom: false,
+              child: Align(
+                alignment: Alignment.topCenter,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 480),
+                  child: Material(
+                    key: kActiveCallReturnBannerKey,
+                    elevation: 8,
+                    borderRadius: BorderRadius.circular(14),
+                    color: const Color(0xFF1B5E20),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: _openCallScreenIfNeeded,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 10,
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              activeCall.kind.isVideo
+                                  ? Icons.videocam
+                                  : Icons.call,
+                              color: Colors.white,
+                              size: 18,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                '${activeCall.kind.label}中：${activeCall.displayTitle}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                            TextButton(
+                              key: kActiveCallReturnButtonKey,
+                              onPressed: _openCallScreenIfNeeded,
+                              style: TextButton.styleFrom(
+                                foregroundColor: Colors.white,
+                                visualDensity: VisualDensity.compact,
+                              ),
+                              child: const Text('戻る'),
+                            ),
+                            const SizedBox(width: 4),
+                            FilledButton(
+                              key: kActiveCallEndBarButtonKey,
+                              onPressed: () =>
+                                  unawaited(widget.callCenter.leaveCurrentCall()),
+                              style: FilledButton.styleFrom(
+                                backgroundColor: const Color(0xFFD32F2F),
+                                foregroundColor: Colors.white,
+                                visualDensity: VisualDensity.compact,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 6,
+                                ),
+                              ),
+                              child: const Text('終了'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
         if (incoming != null)
           Positioned(
             top: 12,

@@ -336,6 +336,10 @@ class LiveKitTokenTests(unittest.TestCase):
         self.assertEqual(payload["name"], "田中 太郎")
         self.assertEqual(payload["video"]["room"], "call:abc123")
         self.assertTrue(payload["video"]["roomJoin"])
+        self.assertEqual(
+            payload["roomConfig"],
+            {"emptyTimeout": 30, "departureTimeout": 20},
+        )
 
         expected_sig = hmac.new(
             b"super-secret-livekit-key",
@@ -530,6 +534,37 @@ class CallRoutesTests(unittest.TestCase):
         self.assertEqual(len(ended_events), 1)
         self.assertEqual(ended_events[0]["reason"], "completed")
         self.assertEqual(ended_events[0]["endedBy"], "u2")
+
+    def test_join_pruning_stale_call_emits_call_ended_for_old_call(self) -> None:
+        # Seed an active call whose participants have all gone stale (none in participants map)
+        self.fake_db.calls["call:stale_old"] = {
+            "call_id": "call:stale_old",
+            "room_id": "D:u1:u2",
+            "kind": "audio",
+            "status": "active",
+            "started_by": "u1",
+            "started_at": "2026-12-12T00:00:00Z",
+            "ended_at": None,
+            "ended_reason": None,
+        }
+        st, res = call_routes.handle(  # type: ignore[misc]
+            "POST",
+            "/chat/rooms/D:u1:u2/call/join",
+            {"kind": "audio"},
+            {},
+            {"user_id": "u1", "role": "student"},
+        )
+        self.assertEqual(st, 200)
+        self.assertTrue(res["startedNew"])
+        self.assertNotEqual(res["call"]["callId"], "call:stale_old")
+        ended_events = [
+            json.loads(e["payload_json"]["S"])
+            for e in self.fake_ddb.items["nexus-test-call-events"].values()
+            if e["event_type"]["S"] == "call.ended"
+        ]
+        self.assertEqual(len(ended_events), 1)
+        self.assertEqual(ended_events[0]["callId"], "call:stale_old")
+        self.assertEqual(ended_events[0]["reason"], "timeout")
 
 
 class WsHandlerTests(unittest.TestCase):
@@ -807,6 +842,121 @@ class WsHandlerTests(unittest.TestCase):
             rsa.verify(f"{parts[0]}.{parts[1]}".encode("ascii"), sig, pub),
             "SHA-256",
         )
+
+    def test_stream_call_ended_invokes_livekit_delete_room(self) -> None:
+        import livekit_admin
+
+        stream_event = {
+            "Records": [
+                {
+                    "eventName": "INSERT",
+                    "dynamodb": {
+                        "NewImage": {
+                            "target_user_ids": {"SS": ["u1", "u2"]},
+                            "payload_json": {
+                                "S": json.dumps(
+                                    {
+                                        "type": "call.ended",
+                                        "callId": "call:ended123",
+                                        "roomId": "D:u1:u2",
+                                        "reason": "completed",
+                                    }
+                                )
+                            },
+                        }
+                    },
+                }
+            ]
+        }
+        with mock.patch.object(livekit_admin, "delete_room_best_effort", return_value=True) as mock_del:
+            ws_handler.lambda_handler(stream_event, None)
+        mock_del.assert_called_once_with("call:ended123")
+
+
+class LiveKitAdminTests(unittest.TestCase):
+    def setUp(self) -> None:
+        import livekit_admin
+
+        livekit_admin.clear_cache()
+
+    def tearDown(self) -> None:
+        import livekit_admin
+
+        livekit_admin.clear_cache()
+
+    def test_delete_room_posts_twirp_request_with_room_create_jwt(self) -> None:
+        import livekit_admin
+
+        captured: list[Any] = []
+
+        class _FakeResp:
+            status = 200
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        def fake_urlopen(req, timeout=None):
+            captured.append((req, timeout))
+            return _FakeResp()
+
+        fake_ssm = mock.MagicMock()
+        fake_ssm.get_parameter.return_value = {
+            "Parameter": {
+                "Value": json.dumps(
+                    {
+                        "url": "wss://nexus-demo.livekit.cloud",
+                        "apiKey": "APIkey123",
+                        "apiSecret": "super-secret-livekit-key",
+                    }
+                )
+            }
+        }
+        with mock.patch.dict(os.environ, {"LIVEKIT_CONFIG_PARAM": "/nexus/livekit/config"}, clear=False), \
+             mock.patch.object(livekit_admin, "_ssm", return_value=fake_ssm), \
+             mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            ok = livekit_admin.delete_room_best_effort("call:room42")
+
+        self.assertTrue(ok)
+        self.assertEqual(len(captured), 1)
+        req, timeout = captured[0]
+        self.assertEqual(req.full_url, "https://nexus-demo.livekit.cloud/twirp/livekit.RoomService/DeleteRoom")
+        self.assertEqual(json.loads(req.data.decode("utf-8")), {"room": "call:room42"})
+        auth_header = req.get_header("Authorization")
+        self.assertTrue(auth_header.startswith("Bearer "))
+        parts = auth_header.split(" ", 1)[1].split(".")
+        payload = json.loads(_b64url_decode(parts[1]).decode("utf-8"))
+        self.assertTrue(payload["video"]["roomCreate"])
+        self.assertTrue(payload["video"]["roomAdmin"])
+        self.assertEqual(payload["video"]["room"], "call:room42")
+
+    def test_delete_room_handles_404_and_missing_config_gracefully(self) -> None:
+        import urllib.error
+        import livekit_admin
+
+        with mock.patch.dict(
+            os.environ,
+            {
+                "LIVEKIT_URL": "wss://nexus-demo.livekit.cloud",
+                "LIVEKIT_API_KEY": "APIkey123",
+                "LIVEKIT_API_SECRET": "super-secret-livekit-key",
+            },
+            clear=False,
+        ), mock.patch(
+            "urllib.request.urlopen",
+            side_effect=urllib.error.HTTPError("https://x", 404, "Not Found", {}, None),  # type: ignore[arg-type]
+        ):
+            self.assertTrue(livekit_admin.delete_room_best_effort("call:already-gone"))
+
+        livekit_admin.clear_cache()
+        with mock.patch.dict(
+            os.environ,
+            {"LIVEKIT_URL": "", "LIVEKIT_API_KEY": "", "LIVEKIT_API_SECRET": "", "LIVEKIT_CONFIG_PARAM": ""},
+            clear=False,
+        ):
+            self.assertFalse(livekit_admin.delete_room_best_effort("call:unconfigured"))
 
 
 if __name__ == "__main__":

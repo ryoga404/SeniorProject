@@ -1564,7 +1564,7 @@ class _ChatConversationState extends State<_ChatConversation> {
     if (center == null) return;
     try {
       await center.startOrJoinCall(roomId: widget.roomId, kind: kind);
-      if (!mounted) return;
+      if (!mounted || !center.isInCall || center.isCallScreenVisible) return;
       unawaited(
         Navigator.of(context).push(
           MaterialPageRoute<void>(
