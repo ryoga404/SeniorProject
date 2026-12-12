@@ -35,6 +35,7 @@ def _notif_json(row: dict[str, Any]) -> dict[str, Any]:
         "createdAt": row["created_at"],
         "readAt": row.get("read_at"),
         "deliveredAt": row.get("delivered_at"),
+        "isImportant": bool(row.get("is_important") or False),
     }
 
 
@@ -63,6 +64,7 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
                 "title": item["title"],
                 "body": item["body"],
                 "created_at": now_ts,
+                "is_important": bool(item.get("isImportant")),
             }
             for item in items
         ]
@@ -70,10 +72,10 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
             """
             INSERT INTO notifications (
               management_no, event_id, from_user_id, application_id,
-              user_id, class_id, ref_id, kind, title, body, created_at
+              user_id, class_id, ref_id, kind, title, body, created_at, is_important
             ) VALUES (
               :mgmt, :event_id, :from_uid, :app_id,
-              :uid, :cid, :ref_id, :kind, :title, :body, CAST(:created_at AS TIMESTAMPTZ)
+              :uid, :cid, :ref_id, :kind, :title, :body, CAST(:created_at AS TIMESTAMPTZ), :is_important
             )
             """,
             param_sets,
@@ -84,9 +86,25 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
         limit = min(max(int(query.get("limit") or 100), 1), 500)
         rows = db.query(
             """
-            SELECT * FROM notifications
-            WHERE user_id = :uid
-            ORDER BY created_at DESC, notification_id DESC
+            SELECT n.*,
+              (
+                COALESCE(n.is_important, FALSE)
+                OR EXISTS (
+                  SELECT 1 FROM class_posts cp
+                  WHERE cp.post_id::text = n.ref_id
+                    AND n.kind IN (
+                      'class_post_created',
+                      'class_post_edited',
+                      'class_post_comment',
+                      'class_reply_reply',
+                      'class_reaction'
+                    )
+                    AND 'important' = ANY(string_to_array(cp.tags, ','))
+                )
+              ) AS is_important
+            FROM notifications n
+            WHERE n.user_id = :uid
+            ORDER BY n.created_at DESC, n.notification_id DESC
             LIMIT :lim
             """,
             {"uid": uid, "lim": limit},
@@ -139,7 +157,24 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
 
     if path == "/notifications/read" and method == "DELETE":
         db.execute(
-            "DELETE FROM notifications WHERE user_id = :uid AND read_at IS NOT NULL",
+            """
+            DELETE FROM notifications n
+            WHERE n.user_id = :uid
+              AND n.read_at IS NOT NULL
+              AND NOT COALESCE(n.is_important, FALSE)
+              AND NOT EXISTS (
+                SELECT 1 FROM class_posts cp
+                WHERE cp.post_id::text = n.ref_id
+                  AND n.kind IN (
+                    'class_post_created',
+                    'class_post_edited',
+                    'class_post_comment',
+                    'class_reply_reply',
+                    'class_reaction'
+                  )
+                  AND 'important' = ANY(string_to_array(cp.tags, ','))
+              )
+            """,
             {"uid": uid},
         )
         return 200, {"ok": True}
@@ -160,6 +195,14 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
         return 200, {"ok": True}
 
     parts = path.strip("/").split("/")
+    if len(parts) == 2 and method == "DELETE":
+        nid = parse_path_int(parts[1], "notificationId")
+        db.execute(
+            "DELETE FROM notifications WHERE notification_id = :nid AND user_id = :uid",
+            {"nid": nid, "uid": uid},
+        )
+        return 200, {"ok": True}
+
     if len(parts) == 3 and parts[2] == "read" and method == "POST":
         nid = parse_path_int(parts[1], "notificationId")
         db.execute(

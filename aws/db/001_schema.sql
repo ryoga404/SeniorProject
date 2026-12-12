@@ -631,8 +631,11 @@ CREATE TABLE IF NOT EXISTS notifications (
   created_at      TIMESTAMPTZ NOT NULL,
   read_at         TIMESTAMPTZ,
   delivered_at    TIMESTAMPTZ,
-  ref_id          TEXT
+  ref_id          TEXT,
+  is_important    BOOLEAN NOT NULL DEFAULT FALSE
 );
+ALTER TABLE notifications
+  ADD COLUMN IF NOT EXISTS is_important BOOLEAN NOT NULL DEFAULT FALSE;
 CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications (user_id, created_at);
 
 -- ============================================================================
