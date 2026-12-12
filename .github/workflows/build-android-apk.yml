@@ -67,12 +67,36 @@ jobs:
             echo "ANDROID_GOOGLE_SERVICES_JSON_BASE64 is not set; building without FCM config."
           fi
 
+      - name: Configure Android release signing
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            if [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+              echo "ANDROID_KEYSTORE_BASE64 is set, but password/alias secrets are missing." >&2
+              exit 1
+            fi
+            printf '%s' "$KEYSTORE_B64" | base64 --decode > nexus/android/app/upload-keystore.jks
+            cat <<EOF > nexus/android/key.properties
+          storePassword=${KEYSTORE_PASSWORD}
+          keyPassword=${KEY_PASSWORD}
+          keyAlias=${KEY_ALIAS}
+          storeFile=upload-keystore.jks
+          EOF
+            echo "Configured fixed Android release keystore for consistent APK upgrades."
+          else
+            echo "ANDROID_KEYSTORE_BASE64 is not set; falling back to debug signing."
+          fi
+
       - name: Build Android APK
         working-directory: nexus
         env:
           API_BASE_URL: ${{ vars.API_BASE_URL }}
         run: |
-          ARGS=(--release --no-tree-shake-icons --no-pub --target-platform android-arm64 --dart-define=CALL_FEATURE_ENABLED=true)
+          ARGS=(--release --no-tree-shake-icons --no-pub --target-platform android-arm64 --build-number=${{ github.run_number }} --dart-define=CALL_FEATURE_ENABLED=true)
           if [ -n "$API_BASE_URL" ]; then
             ARGS+=("--dart-define=API_BASE_URL=$API_BASE_URL")
           fi
