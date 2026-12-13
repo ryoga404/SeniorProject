@@ -116,6 +116,9 @@ class _FakeMediaSession extends CallMediaSession {
   bool get canSwitchCamera => false;
 
   @override
+  bool get canSwitchSpeaker => true;
+
+  @override
   bool get canShareScreen => true;
 
   @override
@@ -1208,4 +1211,233 @@ void main() {
     callCenter.dispose();
     callRepo.dispose();
   });
+
+  testWidgets('通話画面のスピーカーボタン切替と近接センサー連動、映像送受信中のみの省データボタン表示', (
+    tester,
+  ) async {
+    final session = await _signedInSession(_u1);
+    final me = session.currentUser!;
+    final transport = _FakeSignalTransport();
+    final roomId = 'D:${me.id}:${_u2.id}';
+    final callRepo = InMemoryCallRepository(
+      currentUserId: () => me.id,
+      userNames: {me.id: me.displayName, _u2.id: _u2.displayName},
+    );
+    late _FakeMediaSession media;
+    final proximityStates = <bool>[];
+    final proximity = CallProximityController(onSetEnabled: proximityStates.add);
+    final callCenter = CallCenter(
+      repository: callRepo,
+      sessionFactory: () {
+        media = _FakeMediaSession(initialSpeaker: false);
+        return media;
+      },
+      session: session,
+      transport: transport,
+      proximityController: proximity,
+    );
+
+    // 音声のみで通話開始（双方カメラ OFF）
+    await callCenter.startOrJoinCall(roomId: roomId, kind: CallKind.audio);
+    await tester.pumpWidget(MaterialApp(home: CallScreen(callCenter: callCenter)));
+    await tester.pump();
+
+    // 音声のみのときはスピーカーボタンは表示され、省データボタンは非表示
+    expect(find.byKey(kCallSpeakerToggleKey), findsOneWidget);
+    expect(find.text('受話口'), findsOneWidget);
+    expect(find.byKey(kCallLowBandwidthToggleKey), findsNothing);
+    expect(proximity.isEnabled, isTrue);
+
+    // スピーカーを ON にすると表記が「スピーカー」になり近接消灯も解除される
+    await tester.tap(find.byKey(kCallSpeakerToggleKey));
+    await tester.pump();
+    expect(media.isSpeakerOn, isTrue);
+    expect(find.text('スピーカー'), findsOneWidget);
+    expect(proximity.isEnabled, isFalse);
+
+    // 自分のカメラを ON（送信）にすると省データボタンが表示される
+    await tester.tap(find.byKey(kCallCameraToggleKey));
+    await tester.pump();
+    expect(find.byKey(kCallLowBandwidthToggleKey), findsOneWidget);
+
+    // 自分のカメラを OFF にすると省データボタンが再び非表示になる
+    await tester.tap(find.byKey(kCallCameraToggleKey));
+    await tester.pump();
+    expect(find.byKey(kCallLowBandwidthToggleKey), findsNothing);
+
+    // 相手側がカメラ ON（受信）にした場合も省データボタンが表示される
+    media.setRemotes([
+      CallParticipantView(
+        identity: _u2.id,
+        displayName: _u2.displayName,
+        isLocal: false,
+        isAudioEnabled: true,
+        isVideoEnabled: true,
+        isScreenShareEnabled: false,
+        isSpeaking: false,
+      ),
+    ]);
+    await tester.pump();
+    expect(find.byKey(kCallLowBandwidthToggleKey), findsOneWidget);
+
+    // 相手側もカメラ OFF になると非表示に戻る
+    media.setRemotes([
+      CallParticipantView(
+        identity: _u2.id,
+        displayName: _u2.displayName,
+        isLocal: false,
+        isAudioEnabled: true,
+        isVideoEnabled: false,
+        isScreenShareEnabled: false,
+        isSpeaking: false,
+      ),
+    ]);
+    await tester.pump();
+    expect(find.byKey(kCallLowBandwidthToggleKey), findsNothing);
+
+    await callCenter.leaveCurrentCall();
+    callCenter.dispose();
+    callRepo.dispose();
+  });
+
+  testWidgets('通信経路の表示名が通常ルート・迂回ルート・接続を確認中に変わっている', (
+    tester,
+  ) async {
+    expect(CallTransportRoute.udp.detailLabel, '通常ルート（低遅延）');
+    expect(CallTransportRoute.turn.detailLabel, '迂回ルート（制限回線向け）');
+    expect(CallTransportRoute.unknown.detailLabel, '接続を確認中');
+
+    final session = await _signedInSession(_u1);
+    final me = session.currentUser!;
+    final transport = _FakeSignalTransport();
+    final callRepo = InMemoryCallRepository(
+      currentUserId: () => me.id,
+      userNames: {me.id: me.displayName, _u2.id: _u2.displayName},
+    );
+    final callCenter = CallCenter(
+      repository: callRepo,
+      sessionFactory: () => _FakeMediaSession(initialSpeaker: false),
+      session: session,
+      transport: transport,
+    );
+
+    await callCenter.startOrJoinCall(
+      roomId: 'D:${me.id}:${_u2.id}',
+      kind: CallKind.audio,
+    );
+    await tester.pumpWidget(MaterialApp(home: CallScreen(callCenter: callCenter)));
+    await tester.pump();
+
+    await tester.tap(find.byKey(kCallQualityBadgeKey));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.text('通常ルート（低遅延）'), findsOneWidget);
+
+    await tester.tap(find.text('閉じる'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+
+    await callCenter.leaveCurrentCall();
+    callCenter.dispose();
+    callRepo.dispose();
+  });
+
+  testWidgets('ロック画面からの応答時は接続完了までプライバシーカバーを表示し通話終了で解除する', (
+    tester,
+  ) async {
+    final session = await _signedInSession(_u2);
+    final me = session.currentUser!;
+    final transport = _FakeSignalTransport();
+    const callerId = 'caller-locked';
+    final roomId = 'D:$callerId:${me.id}';
+    final joinGate = Completer<void>();
+    final callRepo = _DelayedJoinCallRepository(
+      joinGate: joinGate,
+      currentUserId: () => me.id,
+      userNames: {callerId: _u1.displayName, me.id: me.displayName},
+    );
+    callRepo.seedActiveCall(
+      ActiveCallInfo(
+        callId: 'call:locked1',
+        roomId: roomId,
+        kind: CallKind.audio,
+        startedBy: callerId,
+        startedByName: _u1.displayName,
+        startedAt: DateTime.now(),
+        participantIds: const [callerId],
+        roomKind: 'direct',
+        roomName: '',
+      ),
+    );
+    final pushService = CallPushService(
+      onStartRinging: () {},
+      onStopRinging: () {},
+    );
+    final callCenter = CallCenter(
+      repository: callRepo,
+      sessionFactory: () => _FakeMediaSession(initialSpeaker: false),
+      session: session,
+      transport: transport,
+      pushService: pushService,
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: IncomingCallOverlay(
+          callCenter: callCenter,
+          child: const Scaffold(body: Center(child: Text('チャット一覧'))),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    pushService.emitCallAction(
+      NativeCallAction.tryFromMap({
+        'action': 'accept',
+        'callId': 'call:locked1',
+        'roomId': roomId,
+        'kind': 'audio',
+        'fromLockScreen': 'true',
+      })!,
+    );
+
+    // サーバー参加完了前（接続待ち中）は背面画面を隠すプライバシーカバーが表示されている
+    await tester.pump();
+    expect(callCenter.isLockScreenCallActive, isTrue);
+    expect(find.byKey(kLockScreenCallCoverKey), findsOneWidget);
+
+    // サーバー参加が完了し CallScreen へ遷移するとプライバシーカバーが外れて通話画面になる
+    joinGate.complete();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byKey(kCallScreenKey), findsOneWidget);
+    expect(find.byKey(kLockScreenCallCoverKey), findsNothing);
+
+    await callCenter.leaveCurrentCall();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(callCenter.isLockScreenCallActive, isFalse);
+
+    callCenter.dispose();
+    callRepo.dispose();
+  });
+}
+
+class _DelayedJoinCallRepository extends InMemoryCallRepository {
+  _DelayedJoinCallRepository({
+    required this.joinGate,
+    required super.currentUserId,
+    super.userNames,
+  });
+
+  final Completer<void> joinGate;
+
+  @override
+  Future<CallJoinResult> joinCall({
+    required String roomId,
+    required CallKind kind,
+  }) async {
+    await joinGate.future;
+    return super.joinCall(roomId: roomId, kind: kind);
+  }
 }

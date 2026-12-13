@@ -12,6 +12,7 @@ const Key kCallScreenKey = ValueKey('call_screen');
 const Key kCallMicToggleKey = ValueKey('call_mic_toggle');
 const Key kCallCameraToggleKey = ValueKey('call_camera_toggle');
 const Key kCallCameraSwitchKey = ValueKey('call_camera_switch');
+const Key kCallSpeakerToggleKey = ValueKey('call_speaker_toggle');
 const Key kCallScreenShareToggleKey = ValueKey('call_screen_share_toggle');
 const Key kCallEndButtonKey = ValueKey('call_end_button');
 const Key kCallRetryButtonKey = ValueKey('call_retry_button');
@@ -194,7 +195,7 @@ class _CallScreenState extends State<CallScreen> {
                       child: _buildStage(call, media, participants),
                     ),
                   ),
-                  _buildControls(media),
+                  _buildControls(media, participants),
                 ],
               );
             },
@@ -288,7 +289,7 @@ class _CallScreenState extends State<CallScreen> {
                 if (m.route == CallTransportRoute.turn) ...[
                   const SizedBox(height: 10),
                   const Text(
-                    '※ 4G回線等の制限により中継サーバー（TURN）経由で接続しています。Wi-Fi へ切り替えると遅延が減る場合があります。',
+                    '※ 回線の制限により迂回ルートで接続しています。Wi-Fi へ切り替えると遅延が減る場合があります。',
                     style: TextStyle(color: Color(0xFFFFCC80), fontSize: 12),
                   ),
                 ],
@@ -670,7 +671,14 @@ class _CallScreenState extends State<CallScreen> {
     );
   }
 
-  Widget _buildControls(CallMediaSession media) {
+  Widget _buildControls(
+    CallMediaSession media,
+    List<CallParticipantView> participants,
+  ) {
+    final hasActiveVideo =
+        media.isCameraEnabled ||
+        media.isScreenShareEnabled ||
+        participants.any((p) => p.isVideoEnabled || p.isScreenShareEnabled);
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 18),
       decoration: BoxDecoration(
@@ -691,6 +699,15 @@ class _CallScreenState extends State<CallScreen> {
             active: media.isMicrophoneEnabled,
             onPressed: media.toggleMicrophone,
           ),
+          if (media.canSwitchSpeaker)
+            _ControlButton(
+              key: kCallSpeakerToggleKey,
+              icon: media.isSpeakerOn ? Icons.volume_up : Icons.hearing,
+              label: media.isSpeakerOn ? 'スピーカー' : '受話口',
+              active: media.isSpeakerOn,
+              highlight: media.isSpeakerOn,
+              onPressed: media.toggleSpeaker,
+            ),
           _ControlButton(
             key: kCallCameraToggleKey,
             icon: media.isCameraEnabled ? Icons.videocam : Icons.videocam_off,
@@ -717,16 +734,17 @@ class _CallScreenState extends State<CallScreen> {
               highlight: media.isScreenShareEnabled,
               onPressed: media.toggleScreenShare,
             ),
-          _ControlButton(
-            key: kCallLowBandwidthToggleKey,
-            icon: media.isLowBandwidthMode
-                ? Icons.speed
-                : Icons.data_saver_on_outlined,
-            label: media.isLowBandwidthMode ? '省データON' : '省データ',
-            active: media.isLowBandwidthMode,
-            highlight: media.isLowBandwidthMode,
-            onPressed: media.toggleLowBandwidthMode,
-          ),
+          if (hasActiveVideo)
+            _ControlButton(
+              key: kCallLowBandwidthToggleKey,
+              icon: media.isLowBandwidthMode
+                  ? Icons.speed
+                  : Icons.data_saver_on_outlined,
+              label: media.isLowBandwidthMode ? '省データON' : '省データ',
+              active: media.isLowBandwidthMode,
+              highlight: media.isLowBandwidthMode,
+              onPressed: media.toggleLowBandwidthMode,
+            ),
           _ControlButton(
             key: kCallEndButtonKey,
             icon: Icons.call_end,

@@ -192,17 +192,17 @@ enum CallConnectionQuality {
 /// 実際の WebRTC 通信経路
 enum CallTransportRoute {
   unknown('確認中'),
-  udp('UDP'),
-  turn('TURN');
+  udp('通常'),
+  turn('迂回');
 
   const CallTransportRoute(this.shortLabel);
 
   final String shortLabel;
 
   String get detailLabel => switch (this) {
-    CallTransportRoute.udp => '直接接続（UDP 優先・低遅延）',
-    CallTransportRoute.turn => '中継サーバー経由（TURN・4G/制限回線）',
-    CallTransportRoute.unknown => '接続経路を確認中',
+    CallTransportRoute.udp => '通常ルート（低遅延）',
+    CallTransportRoute.turn => '迂回ルート（制限回線向け）',
+    CallTransportRoute.unknown => '接続を確認中',
   };
 }
 
@@ -311,12 +311,14 @@ class NativeCallAction {
     required this.callId,
     required this.roomId,
     required this.kind,
+    this.fromLockScreen = false,
   });
 
   final String action;
   final String callId;
   final String roomId;
   final CallKind kind;
+  final bool fromLockScreen;
 
   bool get isAccept => action == 'accept';
 
@@ -325,11 +327,13 @@ class NativeCallAction {
     final action = (raw['action'] as String?)?.trim() ?? '';
     final roomId = (raw['roomId'] as String?)?.trim() ?? '';
     if (action.isEmpty || roomId.isEmpty) return null;
+    final rawLock = raw['fromLockScreen'];
     return NativeCallAction(
       action: action,
       callId: (raw['callId'] as String?)?.trim() ?? '',
       roomId: roomId,
       kind: CallKind.fromApi(raw['kind'] as String?),
+      fromLockScreen: rawLock == true || rawLock == 'true',
     );
   }
 }

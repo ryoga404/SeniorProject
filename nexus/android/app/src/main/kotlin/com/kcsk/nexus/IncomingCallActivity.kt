@@ -244,49 +244,30 @@ class IncomingCallActivity : Activity() {
         if (isAccepting) return
         isAccepting = true
         IncomingCallService.stop(this, callId)
+        val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        val fromLockScreen = km != null && km.isKeyguardLocked
         val payload = mapOf(
             "action" to "accept",
             "callId" to callId,
             "roomId" to roomId,
             "kind" to kind,
+            "fromLockScreen" to if (fromLockScreen) "true" else "false",
         )
         CallPushState.setPendingAction(payload)
 
-        val launchMain = {
-            val intent = Intent(this, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                    Intent.FLAG_ACTIVITY_CLEAR_TOP
-                putExtra(MainActivity.EXTRA_CALL_ACTION, "accept")
-                putExtra(IncomingCallService.EXTRA_CALL_ID, callId)
-                putExtra(IncomingCallService.EXTRA_ROOM_ID, roomId)
-                putExtra(IncomingCallService.EXTRA_KIND, kind)
-            }
-            startActivity(intent)
-            finish()
+        // ロック解除プロンプトを出さず、ロック状態のまま MainActivity を最前面に開いて通話する
+        val intent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(MainActivity.EXTRA_CALL_ACTION, "accept")
+            putExtra(MainActivity.EXTRA_FROM_LOCK_SCREEN, fromLockScreen)
+            putExtra(IncomingCallService.EXTRA_CALL_ID, callId)
+            putExtra(IncomingCallService.EXTRA_ROOM_ID, roomId)
+            putExtra(IncomingCallService.EXTRA_KIND, kind)
         }
-
-        val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && km != null && km.isKeyguardLocked) {
-            km.requestDismissKeyguard(
-                this,
-                object : KeyguardManager.KeyguardDismissCallback() {
-                    override fun onDismissSucceeded() {
-                        launchMain()
-                    }
-
-                    override fun onDismissCancelled() {
-                        launchMain()
-                    }
-
-                    override fun onDismissError() {
-                        launchMain()
-                    }
-                },
-            )
-        } else {
-            launchMain()
-        }
+        startActivity(intent)
+        finish()
     }
 
     private fun handleDecline() {

@@ -21,6 +21,7 @@ class LiveKitCallSession extends CallMediaSession {
   bool _isConnected = false;
   bool _isConnecting = false;
   bool _isSpeakerOn = true;
+  bool _speakerUserOverridden = false;
   bool _isLowBandwidthMode = false;
   bool _disposed = false;
   lk.CameraPosition _cameraPosition = lk.CameraPosition.front;
@@ -91,6 +92,12 @@ class LiveKitCallSession extends CallMediaSession {
       (defaultTargetPlatform == TargetPlatform.iOS ||
           defaultTargetPlatform == TargetPlatform.android) &&
       isCameraEnabled;
+
+  @override
+  bool get canSwitchSpeaker =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.iOS ||
+          defaultTargetPlatform == TargetPlatform.android);
 
   @override
   bool get canShareScreen =>
@@ -551,9 +558,8 @@ class LiveKitCallSession extends CallMediaSession {
     _cancelRequested = false;
     _isConnecting = true;
     _isConnected = false;
-    if (!kIsWeb &&
-        (defaultTargetPlatform == TargetPlatform.iOS ||
-            defaultTargetPlatform == TargetPlatform.android)) {
+    _speakerUserOverridden = false;
+    if (canSwitchSpeaker) {
       _isSpeakerOn = initialKind.isVideo;
     }
     _route = CallTransportRoute.unknown;
@@ -623,13 +629,13 @@ class LiveKitCallSession extends CallMediaSession {
         }
       }
 
-      if (!kIsWeb &&
-          (defaultTargetPlatform == TargetPlatform.iOS ||
-              defaultTargetPlatform == TargetPlatform.android)) {
+      if (canSwitchSpeaker) {
+        final desiredSpeaker =
+            _speakerUserOverridden ? _isSpeakerOn : initialKind.isVideo;
         try {
           await lk.AudioManager.instance
-              .setSpeakerOutputPreferred(initialKind.isVideo);
-          _isSpeakerOn = initialKind.isVideo;
+              .setSpeakerOutputPreferred(desiredSpeaker);
+          _isSpeakerOn = desiredSpeaker;
         } catch (_) {}
         if (_isAborted(generation) || !identical(_room, room)) {
           await _forceDisposeRoom(room, null);
@@ -774,7 +780,8 @@ class LiveKitCallSession extends CallMediaSession {
 
   @override
   Future<void> toggleSpeaker() async {
-    if (kIsWeb) return;
+    if (!canSwitchSpeaker) return;
+    _speakerUserOverridden = true;
     final next = !_isSpeakerOn;
     try {
       await lk.AudioManager.instance.setSpeakerOutputPreferred(next);

@@ -14,6 +14,7 @@ const Key kIncomingCallDeclineKey = ValueKey('incoming_call_decline');
 const Key kActiveCallReturnBannerKey = ValueKey('active_call_return_banner');
 const Key kActiveCallReturnButtonKey = ValueKey('active_call_return_button');
 const Key kActiveCallEndBarButtonKey = ValueKey('active_call_end_bar_button');
+const Key kLockScreenCallCoverKey = ValueKey('lock_screen_call_cover');
 
 /// WebSocket 経由で着信が届いたときに、どのタブを開いていても最前面へ出す着信ポップアップ。
 ///
@@ -112,6 +113,7 @@ class _IncomingCallOverlayState extends State<IncomingCallOverlay> {
       if (!mounted) return;
       _openCallScreenIfNeeded();
     } catch (e) {
+      widget.callCenter.clearLockScreenCallStateIfIdle();
       if (!mounted) return;
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
         SnackBar(content: Text('通話への参加に失敗しました: $e')),
@@ -129,6 +131,7 @@ class _IncomingCallOverlayState extends State<IncomingCallOverlay> {
       if (!mounted || joined == null) return;
       _openCallScreenIfNeeded();
     } catch (e) {
+      widget.callCenter.clearLockScreenCallStateIfIdle();
       if (!mounted) return;
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
         SnackBar(content: Text('通話への参加に失敗しました: $e')),
@@ -146,13 +149,48 @@ class _IncomingCallOverlayState extends State<IncomingCallOverlay> {
   Widget build(BuildContext context) {
     final incoming = widget.callCenter.incomingCall;
     final activeCall = widget.callCenter.currentCall;
+    final showLockScreenCover =
+        widget.callCenter.isLockScreenCallActive &&
+        !widget.callCenter.isCallScreenVisible;
     final showReturnBanner =
+        !showLockScreenCover &&
         incoming == null &&
         activeCall != null &&
         !widget.callCenter.isCallScreenVisible;
     return Stack(
       children: [
         widget.child,
+        if (showLockScreenCover)
+          const Positioned.fill(
+            child: Material(
+              key: kLockScreenCallCoverKey,
+              color: Color(0xFF11131A),
+              child: Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    SizedBox(
+                      width: 44,
+                      height: 44,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 3,
+                        color: Color(0xFF7986CB),
+                      ),
+                    ),
+                    SizedBox(height: 16),
+                    Text(
+                      '通話に接続しています…',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
         if (showReturnBanner)
           Positioned(
             top: 8,

@@ -53,6 +53,7 @@ abstract class CallMediaSession extends ChangeNotifier {
   bool get isScreenShareEnabled;
   bool get isSpeakerOn;
   bool get canSwitchCamera;
+  bool get canSwitchSpeaker;
   bool get canShareScreen;
   bool get isLowBandwidthMode;
   CallConnectionMetrics get metrics;
@@ -151,6 +152,7 @@ class CallCenter extends ChangeNotifier {
   CallMediaSession? _currentMedia;
   bool _wasMediaConnected = false;
   final Set<Object> _visibleCallScreenTokens = {};
+  bool _lockScreenCallActive = false;
   CallKind _currentInitialKind = CallKind.audio;
   String? _lastNoticeMessage;
   bool _joining = false;
@@ -175,7 +177,15 @@ class CallCenter extends ChangeNotifier {
   CallMediaSession? get currentMedia => _currentMedia;
   bool get isInCall => _currentCall != null;
   bool get isCallScreenVisible => _visibleCallScreenTokens.isNotEmpty;
+  bool get isLockScreenCallActive => _lockScreenCallActive;
   bool get isJoining => _joining;
+
+  void clearLockScreenCallStateIfIdle() {
+    if (isInCall || _pendingAutoAccept != null || !_lockScreenCallActive) return;
+    _lockScreenCallActive = false;
+    unawaited(_pushService.setActiveCallRoom(null));
+    if (!_disposed) notifyListeners();
+  }
 
   void registerCallScreen(Object token) {
     final wasVisible = isCallScreenVisible;
@@ -348,6 +358,9 @@ class CallCenter extends ChangeNotifier {
         _handledIncomingCallIds.add(action.callId);
       }
       _dismissIncoming();
+      if (action.fromLockScreen) {
+        _lockScreenCallActive = true;
+      }
       _pendingAutoAccept = action;
       notifyListeners();
     }
@@ -976,6 +989,7 @@ class CallCenter extends ChangeNotifier {
     _currentCall = null;
     _peerConnectedAt = null;
     _peerDisconnectedAt = null;
+    _lockScreenCallActive = false;
     _syncProximityLock();
     _pushService.stopRinging();
     _pushService.stopRingback();

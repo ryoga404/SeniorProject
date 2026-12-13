@@ -2,16 +2,21 @@ package com.kcsk.nexus
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioFormat
 import android.media.AudioManager
+import android.media.AudioTrack
 import android.media.Ringtone
 import android.media.RingtoneManager
-import android.media.ToneGenerator
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /**
  * 端末の電話と同じデフォルト着信音（RingtoneManager.TYPE_RINGTONE）とバイブレーション、
@@ -28,8 +33,40 @@ object CallRingtonePlayer {
     private var vibrator: Vibrator? = null
     private var isPlaying: Boolean = false
 
-    private var toneGenerator: ToneGenerator? = null
+    private var ringbackTrack: AudioTrack? = null
     private var isRingbackPlaying: Boolean = false
+
+    private const val RINGBACK_SAMPLE_RATE = 16000
+    private const val RINGBACK_TONE_SAMPLES = RINGBACK_SAMPLE_RATE // 1.0 秒鳴動
+    private const val RINGBACK_TOTAL_SAMPLES = RINGBACK_SAMPLE_RATE * 3 // 1.0 秒鳴動 + 2.0 秒休止
+    private const val RINGBACK_FADE_SAMPLES = (RINGBACK_SAMPLE_RATE * 15) / 1000 // 15 ms
+
+    private val ringbackPcm: ShortArray by lazy { buildJapaneseRingbackPcm() }
+
+    /**
+     * 日本の電話の標準呼出音（400 Hz を 16 Hz で振幅変調した「プルルルル…」音、
+     * 1 秒鳴動・2 秒休止）の 16-bit PCM バッファを生成する。
+     */
+    private fun buildJapaneseRingbackPcm(): ShortArray {
+        val pcm = ShortArray(RINGBACK_TOTAL_SAMPLES)
+        val maxAmp = Short.MAX_VALUE * 0.35
+        for (i in 0 until RINGBACK_TONE_SAMPLES) {
+            val t = i.toDouble() / RINGBACK_SAMPLE_RATE
+            val carrier = sin(2.0 * PI * 400.0 * t)
+            val envelope = 0.5 + 0.5 * sin(2.0 * PI * 16.0 * t)
+            var fade = 1.0
+            if (i < RINGBACK_FADE_SAMPLES) {
+                fade = 0.5 * (1.0 - cos(PI * i / RINGBACK_FADE_SAMPLES))
+            } else {
+                val fromEnd = RINGBACK_TONE_SAMPLES - 1 - i
+                if (fromEnd < RINGBACK_FADE_SAMPLES) {
+                    fade = 0.5 * (1.0 - cos(PI * fromEnd / RINGBACK_FADE_SAMPLES))
+                }
+            }
+            pcm[i] = (carrier * envelope * fade * maxAmp).roundToInt().toShort()
+        }
+        return pcm
+    }
 
     private val loopWatchdog = object : Runnable {
         override fun run() {
@@ -43,19 +80,6 @@ object CallRingtonePlayer {
                     }
                 }
                 mainHandler.postDelayed(this, 1000L)
-            }
-        }
-    }
-
-    private val ringbackLoop = object : Runnable {
-        override fun run() {
-            synchronized(this@CallRingtonePlayer) {
-                if (!isRingbackPlaying) return
-                try {
-                    toneGenerator?.startTone(ToneGenerator.TONE_SUP_RINGTONE, 1000)
-                } catch (_: Exception) {
-                }
-                mainHandler.postDelayed(this, 3000L)
             }
         }
     }
@@ -115,19 +139,38 @@ object CallRingtonePlayer {
     }
 
     /**
-     * 1対1通話の発信側で相手が出るまで流す呼び出し音（プルルル…）を開始する。
+     * 1対1通話の発信側で相手が出るまで流す呼び出し音（日本の「プルルル…」音）を開始する。
      */
     @Synchronized
     fun startRingback() {
         stop()
         if (isRingbackPlaying) return
         try {
-            val tg = ToneGenerator(AudioManager.STREAM_VOICE_CALL, 70)
-            toneGenerator = tg
+            val pcm = ringbackPcm
+            val attrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION_SIGNALLING)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+            val format = AudioFormat.Builder()
+                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setSampleRate(RINGBACK_SAMPLE_RATE)
+                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                .build()
+            val track = AudioTrack.Builder()
+                .setAudioAttributes(attrs)
+                .setAudioFormat(format)
+                .setBufferSizeInBytes(pcm.size * 2)
+                .setTransferMode(AudioTrack.MODE_STATIC)
+                .build()
+            val written = track.write(pcm, 0, pcm.size)
+            if (written <= 0) {
+                track.release()
+                return
+            }
+            track.setLoopPoints(0, pcm.size, -1)
+            track.play()
+            ringbackTrack = track
             isRingbackPlaying = true
-            mainHandler.removeCallbacks(ringbackLoop)
-            tg.startTone(ToneGenerator.TONE_SUP_RINGTONE, 1000)
-            mainHandler.postDelayed(ringbackLoop, 3000L)
         } catch (_: Exception) {
             stopRingback()
         }
@@ -136,16 +179,22 @@ object CallRingtonePlayer {
     @Synchronized
     fun stopRingback() {
         isRingbackPlaying = false
-        mainHandler.removeCallbacks(ringbackLoop)
-        try {
-            toneGenerator?.stopTone()
-        } catch (_: Exception) {
+        val track = ringbackTrack
+        ringbackTrack = null
+        if (track != null) {
+            try {
+                track.stop()
+            } catch (_: Exception) {
+            }
+            try {
+                track.flush()
+            } catch (_: Exception) {
+            }
+            try {
+                track.release()
+            } catch (_: Exception) {
+            }
         }
-        try {
-            toneGenerator?.release()
-        } catch (_: Exception) {
-        }
-        toneGenerator = null
     }
 
     private fun startVibration(context: Context) {

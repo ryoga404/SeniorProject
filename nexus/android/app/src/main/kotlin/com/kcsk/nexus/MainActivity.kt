@@ -1,14 +1,17 @@
 package com.kcsk.nexus
 
+import android.app.KeyguardManager
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
+import android.view.WindowManager
 import androidx.core.app.NotificationManagerCompat
 import com.google.firebase.FirebaseApp
 import com.google.firebase.messaging.FirebaseMessaging
@@ -19,6 +22,14 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     private var proximityWakeLock: PowerManager.WakeLock? = null
     private var pushChannel: MethodChannel? = null
+    private var showingWhenLockedForCall: Boolean = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (intent?.getStringExtra(EXTRA_CALL_ACTION) == "accept") {
+            applyShowWhenLockedForCall(true)
+        }
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -70,7 +81,11 @@ class MainActivity : FlutterActivity() {
                 }
                 "setActiveCallRoom" -> {
                     val roomId = call.argument<String>("roomId")
-                    CallPushState.activeCallRoomId = roomId?.takeIf { it.isNotBlank() }
+                    val cleaned = roomId?.takeIf { it.isNotBlank() }
+                    CallPushState.activeCallRoomId = cleaned
+                    if (cleaned == null) {
+                        finishLockScreenCallWindowIfNeeded()
+                    }
                     result.success(null)
                 }
                 "reportCallConnected" -> {
@@ -81,8 +96,8 @@ class MainActivity : FlutterActivity() {
                     val callId = call.argument<String>("callId")
                     CallRingtonePlayer.stopRingback()
                     IncomingCallService.stop(this, callId)
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-                        setShowWhenLocked(false)
+                    if (CallPushState.activeCallRoomId == null && !showingWhenLockedForCall) {
+                        applyShowWhenLockedForCall(false)
                     }
                     result.success(null)
                 }
@@ -144,15 +159,16 @@ class MainActivity : FlutterActivity() {
         val callId = intent.getStringExtra(IncomingCallService.EXTRA_CALL_ID).orEmpty()
         val roomId = intent.getStringExtra(IncomingCallService.EXTRA_ROOM_ID).orEmpty()
         val kind = intent.getStringExtra(IncomingCallService.EXTRA_KIND).orEmpty().ifBlank { "audio" }
+        val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        val fromLockScreen = intent.getBooleanExtra(EXTRA_FROM_LOCK_SCREEN, false) ||
+            (km != null && km.isKeyguardLocked)
         intent.removeExtra(EXTRA_CALL_ACTION)
+        intent.removeExtra(EXTRA_FROM_LOCK_SCREEN)
         if (roomId.isBlank()) return
 
         if (action == "accept") {
             IncomingCallService.stop(this, callId)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-                setShowWhenLocked(true)
-                setTurnScreenOn(true)
-            }
+            applyShowWhenLockedForCall(true)
         }
 
         val payload = mapOf(
@@ -160,6 +176,7 @@ class MainActivity : FlutterActivity() {
             "callId" to callId,
             "roomId" to roomId,
             "kind" to kind,
+            "fromLockScreen" to if (fromLockScreen) "true" else "false",
         )
         // Flutter 側がまだ初期化前でも取りこぼさないよう常に pending にも保存しておく
         CallPushState.setPendingAction(payload)
@@ -167,6 +184,43 @@ class MainActivity : FlutterActivity() {
             mainHandler.post {
                 pushChannel?.invokeMethod("onCallAction", payload)
             }
+        }
+    }
+
+    private fun applyShowWhenLockedForCall(enabled: Boolean) {
+        showingWhenLockedForCall = enabled
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(enabled)
+            setTurnScreenOn(enabled)
+        } else {
+            @Suppress("DEPRECATION")
+            if (enabled) {
+                window.addFlags(
+                    WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                        WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON,
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                window.clearFlags(
+                    WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                        WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON,
+                )
+            }
+        }
+        if (enabled) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
+    private fun finishLockScreenCallWindowIfNeeded() {
+        if (!showingWhenLockedForCall) return
+        applyShowWhenLockedForCall(false)
+        val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        // 通話終了時点でもまだ端末がロック中ならロック画面へ戻し、チャットの露出を防ぐ
+        if (km != null && km.isKeyguardLocked) {
+            moveTaskToBack(true)
         }
     }
 
@@ -284,6 +338,7 @@ class MainActivity : FlutterActivity() {
         private const val RINGTONE_CHANNEL = "nexus/call_ringtone"
         private const val PUSH_CHANNEL = "nexus/call_push"
         const val EXTRA_CALL_ACTION = "nexus_call_action"
+        const val EXTRA_FROM_LOCK_SCREEN = "nexus_from_lock_screen"
 
         private val mainHandler = Handler(Looper.getMainLooper())
 
