@@ -7,6 +7,33 @@ import 'call_center.dart';
 import 'call_models.dart';
 import 'webrtc_jitter_hint.dart';
 
+/// 前回と今回の `bytesReceived` / `timestamp` の差分から受信速度（kbps）を算出する。
+///
+/// WebRTC の `StatsReport.timestamp` は Web ではミリ秒、Android/iOS 等ネイティブでは
+/// マイクロ秒で返るため、[isWeb] に応じて経過秒数を正しく換算する。
+@visibleForTesting
+int? computeBitrateKbps({
+  required num bytesNow,
+  required num bytesPrev,
+  required num timestampNow,
+  required num timestampPrev,
+  required bool isWeb,
+  int maxKbps = 99999,
+}) {
+  final deltaBytes = bytesNow - bytesPrev;
+  final deltaTs = timestampNow - timestampPrev;
+  if (deltaBytes < 0 || deltaTs <= 0) return null;
+  final dtSec = isWeb ? deltaTs / 1000.0 : deltaTs / 1000000.0;
+  if (dtSec <= 0) return null;
+  return ((deltaBytes * 8) / dtSec / 1000).round().clamp(0, maxKbps);
+}
+
+num? _parseStatNum(Object? value) {
+  if (value is num) return value;
+  if (value is String) return num.tryParse(value);
+  return null;
+}
+
 /// LiveKit Cloud へ接続して音声・ビデオ・画面共有を行う本番用 [CallMediaSession]。
 ///
 /// スマホ同士の音声遅延を抑えるため、以下を標準適用する：
@@ -374,6 +401,7 @@ class LiveKitCallSession extends CallMediaSession {
 
   void _startStatsPolling() {
     _statsTimer?.cancel();
+    unawaited(_collectStats());
     _statsTimer = Timer.periodic(const Duration(seconds: 3), (_) {
       unawaited(_collectStats());
     });
@@ -390,6 +418,7 @@ class LiveKitCallSession extends CallMediaSession {
     int? videoFps;
     String? videoRes;
     int? videoKbps;
+    bool hasActiveRemoteVideo = false;
     int? localVideoFps;
     String? localVideoRes;
 
@@ -409,15 +438,15 @@ class LiveKitCallSession extends CallMediaSession {
             for (final r in senderReports) {
               if (r.type != 'outbound-rtp') continue;
               final vals = r.values;
-              final w = vals['frameWidth'];
-              final h = vals['frameHeight'];
-              final fps = vals['framesPerSecond'];
-              if (w is num && h is num && w > 0 && h > 0) {
+              final w = _parseStatNum(vals['frameWidth']);
+              final h = _parseStatNum(vals['frameHeight']);
+              final fps = _parseStatNum(vals['framesPerSecond']);
+              if (w != null && h != null && w > 0 && h > 0) {
                 final pixels = w.toInt() * h.toInt();
                 if (pixels >= maxPixels) {
                   maxPixels = pixels;
                   localVideoRes = '${w.toInt()}x${h.toInt()}';
-                  if (fps is num) {
+                  if (fps != null) {
                     localVideoFps = fps.round();
                   }
                 }
@@ -437,9 +466,9 @@ class LiveKitCallSession extends CallMediaSession {
           for (final r in reports) {
             if (r.type != 'inbound-rtp') continue;
             final vals = r.values;
-            final jbDelay = vals['jitterBufferDelay'];
-            final jbEmitted = vals['jitterBufferEmittedCount'];
-            if (jbDelay is num && jbEmitted is num && jbEmitted > 0) {
+            final jbDelay = _parseStatNum(vals['jitterBufferDelay']);
+            final jbEmitted = _parseStatNum(vals['jitterBufferEmittedCount']);
+            if (jbDelay != null && jbEmitted != null && jbEmitted > 0) {
               if (_prevAudioJbDelay != null &&
                   _prevAudioJbEmitted != null &&
                   jbEmitted > _prevAudioJbEmitted!) {
@@ -454,24 +483,27 @@ class LiveKitCallSession extends CallMediaSession {
               _prevAudioJbDelay = jbDelay;
               _prevAudioJbEmitted = jbEmitted;
             }
-            final jitter = vals['jitter'];
-            if (jitter is num) {
+            final jitter = _parseStatNum(vals['jitter']);
+            if (jitter != null) {
               audioJitterMs = (jitter * 1000).round();
             }
-            final lost = vals['packetsLost'];
-            if (lost is num) {
+            final lost = _parseStatNum(vals['packetsLost']);
+            if (lost != null) {
               audioLost = lost.toInt();
             }
-            final bytes = vals['bytesReceived'];
-            if (bytes is num) {
-              if (_prevAudioBytes != null &&
-                  _prevAudioTs != null &&
-                  r.timestamp > _prevAudioTs!) {
-                final dtSec = (r.timestamp - _prevAudioTs!) / 1000.0;
-                if (dtSec > 0) {
-                  audioKbps = (((bytes - _prevAudioBytes!) * 8) / dtSec / 1000)
-                      .round()
-                      .clamp(0, 9999);
+            final bytes = _parseStatNum(vals['bytesReceived']);
+            if (bytes != null) {
+              if (_prevAudioBytes != null && _prevAudioTs != null) {
+                final computed = computeBitrateKbps(
+                  bytesNow: bytes,
+                  bytesPrev: _prevAudioBytes!,
+                  timestampNow: r.timestamp,
+                  timestampPrev: _prevAudioTs!,
+                  isWeb: kIsWeb,
+                  maxKbps: 9999,
+                );
+                if (computed != null) {
+                  audioKbps = computed;
                 }
               }
               _prevAudioBytes = bytes;
@@ -485,6 +517,7 @@ class LiveKitCallSession extends CallMediaSession {
         for (final pub in remote.videoTrackPublications) {
           final track = pub.track;
           if (track is! lk.RemoteVideoTrack || pub.muted) continue;
+          hasActiveRemoteVideo = true;
           final stats = await track.getReceiverStats();
           if (stats != null) {
             if (stats.framesPerSecond != null) {
@@ -493,26 +526,34 @@ class LiveKitCallSession extends CallMediaSession {
             if (stats.frameWidth != null && stats.frameHeight != null) {
               videoRes = '${stats.frameWidth!.toInt()}x${stats.frameHeight!.toInt()}';
             }
-            if (stats.bytesReceived != null) {
-              if (_prevVideoBytes != null &&
-                  _prevVideoTs != null &&
-                  stats.timestamp > _prevVideoTs!) {
-                final dtSec = (stats.timestamp - _prevVideoTs!) / 1000.0;
-                if (dtSec > 0) {
-                  videoKbps =
-                      (((stats.bytesReceived! - _prevVideoBytes!) * 8) /
-                              dtSec /
-                              1000)
-                          .round()
-                          .clamp(0, 99999);
+            final bytes = stats.bytesReceived;
+            if (bytes != null) {
+              if (_prevVideoBytes != null && _prevVideoTs != null) {
+                final computed = computeBitrateKbps(
+                  bytesNow: bytes,
+                  bytesPrev: _prevVideoBytes!,
+                  timestampNow: stats.timestamp,
+                  timestampPrev: _prevVideoTs!,
+                  isWeb: kIsWeb,
+                  maxKbps: 99999,
+                );
+                if (computed != null) {
+                  videoKbps = computed;
+                } else if (stats.timestamp == _prevVideoTs) {
+                  videoKbps = _metrics.videoKbps;
                 }
               }
-              _prevVideoBytes = stats.bytesReceived;
+              _prevVideoBytes = bytes;
               _prevVideoTs = stats.timestamp;
             }
           }
           break;
         }
+      }
+
+      if (!hasActiveRemoteVideo) {
+        _prevVideoBytes = null;
+        _prevVideoTs = null;
       }
 
       final localQuality = room.localParticipant != null

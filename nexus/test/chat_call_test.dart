@@ -13,6 +13,7 @@ import 'package:nexus/features/call/call_repository.dart';
 import 'package:nexus/features/call/call_screen.dart';
 import 'package:nexus/features/call/call_ws_client.dart';
 import 'package:nexus/features/call/incoming_call_overlay.dart';
+import 'package:nexus/features/call/livekit_call_session.dart';
 import 'package:nexus/features/chat/chat.dart';
 import 'package:nexus/features/chat/chat_center.dart';
 import 'package:nexus/features/chat/chat_repository.dart';
@@ -1420,6 +1421,63 @@ void main() {
 
     callCenter.dispose();
     callRepo.dispose();
+  });
+
+  test('computeBitrateKbps はネイティブ(マイクロ秒)とWeb(ミリ秒)のタイムスタンプ単位を正しく kbps 換算する', () {
+    // Android/iOS (isWeb: false): 3,000,000 us (= 3秒) で 9,000 bytes -> 24 kbps
+    expect(
+      computeBitrateKbps(
+        bytesNow: 19000,
+        bytesPrev: 10000,
+        timestampNow: 1700003000000,
+        timestampPrev: 1700000000000,
+        isWeb: false,
+      ),
+      24,
+    );
+    // Android/iOS (isWeb: false): 3秒 で 150,000 bytes -> 400 kbps
+    expect(
+      computeBitrateKbps(
+        bytesNow: 250000,
+        bytesPrev: 100000,
+        timestampNow: 6000000,
+        timestampPrev: 3000000,
+        isWeb: false,
+      ),
+      400,
+    );
+    // Web (isWeb: true): 3,000 ms (= 3秒) で 9,000 bytes -> 24 kbps
+    expect(
+      computeBitrateKbps(
+        bytesNow: 19000,
+        bytesPrev: 10000,
+        timestampNow: 1700003000,
+        timestampPrev: 1700000000,
+        isWeb: true,
+      ),
+      24,
+    );
+    // 異常値・同値タイムスタンプは null
+    expect(
+      computeBitrateKbps(
+        bytesNow: 100,
+        bytesPrev: 200,
+        timestampNow: 3000000,
+        timestampPrev: 1000000,
+        isWeb: false,
+      ),
+      isNull,
+    );
+    expect(
+      computeBitrateKbps(
+        bytesNow: 200,
+        bytesPrev: 100,
+        timestampNow: 1000000,
+        timestampPrev: 1000000,
+        isWeb: false,
+      ),
+      isNull,
+    );
   });
 }
 
