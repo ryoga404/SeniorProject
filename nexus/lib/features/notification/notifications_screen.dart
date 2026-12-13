@@ -45,6 +45,7 @@ class NotificationsScreen extends StatefulWidget {
 
 class _NotificationsScreenState extends State<NotificationsScreen> {
   List<AppNotification>? _items;
+  String? _error;
 
   /// 展開しているまとまり（[_groupKey]）
   final Set<String> _expanded = {};
@@ -57,10 +58,23 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
 
   /// [refreshFirst] が true のときは、先に未配信の通知をOSの通知として出してから一覧を読む
   Future<void> _load({bool refreshFirst = false}) async {
-    if (refreshFirst) await widget.center.refresh();
-    final items = await widget.center.notifications();
-    if (!mounted) return;
-    setState(() => _items = items);
+    if (mounted && _error != null) {
+      setState(() => _error = null);
+    }
+    try {
+      if (refreshFirst) await widget.center.refresh();
+      final items = await widget.center.notifications();
+      if (!mounted) return;
+      setState(() {
+        _items = items;
+        _error = null;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _error = '通知を読み込めませんでした。通信状態を確認して再読み込みしてください。';
+      });
+    }
   }
 
   Future<void> _open(AppNotification notification) async {
@@ -197,9 +211,38 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
             if (!shellEmbedded) _buildHeader(),
             Expanded(
               child: items == null
-                  ? const Center(
-                      child: CircularProgressIndicator(color: kAppInk),
-                    )
+                  ? (_error != null
+                        ? Center(
+                            child: Padding(
+                              padding: const EdgeInsets.all(24),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(
+                                    Icons.cloud_off_outlined,
+                                    size: 40,
+                                    color: kAppGrey,
+                                  ),
+                                  const SizedBox(height: 12),
+                                  Text(
+                                    _error!,
+                                    textAlign: TextAlign.center,
+                                    style: const TextStyle(color: kAppInk),
+                                  ),
+                                  const SizedBox(height: 16),
+                                  FilledButton.icon(
+                                    key: const ValueKey('notifications_retry'),
+                                    onPressed: () => _load(refreshFirst: true),
+                                    icon: const Icon(Icons.refresh),
+                                    label: const Text('再読み込み'),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          )
+                        : const Center(
+                            child: CircularProgressIndicator(color: kAppInk),
+                          ))
                   : _buildNotificationList(items, unreadCount),
             ),
           ],

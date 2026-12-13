@@ -682,6 +682,33 @@ void main() {
         findsNothing,
       );
     });
+
+    testWidgets('取得失敗時は無限ローディングにせずエラーと再読み込みボタンを出し、再試行で復帰する', (tester) async {
+      final failingRepo = _FailingNotificationRepository();
+      await failingRepo.addAll([_newFor(userId, title: '復帰後の通知')]);
+      system.permissionGranted = true;
+      center = NotificationCenter(
+        repository: failingRepo,
+        systemNotifier: system,
+        session: session,
+      );
+      await tester.pumpWidget(
+        MaterialApp(home: NotificationsScreen(center: center)),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('notifications_retry')),
+        findsOneWidget,
+      );
+
+      failingRepo.shouldFail = false;
+      await tester.tap(find.byKey(const ValueKey('notifications_retry')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('notifications_retry')), findsNothing);
+      expect(find.text('復帰後の通知'), findsOneWidget);
+    });
   });
 
   group('時間割の保存から通知まで', () {
@@ -777,4 +804,16 @@ void main() {
       expect(await notifications.forUser('student1'), isEmpty);
     });
   });
+}
+
+class _FailingNotificationRepository extends InMemoryNotificationRepository {
+  bool shouldFail = true;
+
+  @override
+  Future<List<AppNotification>> forUser(String userId, {int limit = 100}) {
+    if (shouldFail) {
+      return Future<List<AppNotification>>.error(Exception('DB error'));
+    }
+    return super.forUser(userId, limit: limit);
+  }
 }
