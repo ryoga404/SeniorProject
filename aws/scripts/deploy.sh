@@ -150,7 +150,47 @@ if [[ -f "${LAMBDA_DIR}/ws_handler.py" ]]; then
   echo "    WebSocket Lambda '${WS_LAMBDA_NAME}' updated."
 fi
 
-echo "==> Step 5: Verifying API health endpoint..."
+echo "==> Step 5: Syncing /nexus/livekit/config SSM parameter if missing..."
+if ! aws ssm get-parameter --profile "${PROFILE}" --region "${REGION}" \
+  --name /nexus/livekit/config --query 'Parameter.Name' --output text >/dev/null 2>&1; then
+  LAMBDA_NAME="${LAMBDA_NAME:-$(aws cloudformation describe-stacks --profile "${PROFILE}" --region "${REGION}" \
+    --stack-name "${STACK_NAME}" \
+    --query "Stacks[0].Outputs[?OutputKey=='LambdaFunctionName'].OutputValue" --output text)}"
+  LK_TMP_OUT="$(mktemp -t nexus-lk-cfg)"
+  aws lambda invoke \
+    --profile "${PROFILE}" \
+    --region "${REGION}" \
+    --function-name "${LAMBDA_NAME}" \
+    --cli-binary-format raw-in-base64-out \
+    --payload '{"_adminAction":"get_livekit_config"}' \
+    "${LK_TMP_OUT}" >/dev/null
+  LK_SSM_JSON="$(python3 -c '
+import json, sys
+d = json.load(open(sys.argv[1]))
+if d.get("ok") and d.get("url") and d.get("apiKey") and d.get("apiSecret"):
+    print(json.dumps({"url": d["url"], "apiKey": d["apiKey"], "apiSecret": d["apiSecret"]}, separators=(",", ":")))
+' "${LK_TMP_OUT}")"
+  rm -f "${LK_TMP_OUT}"
+  if [[ -n "${LK_SSM_JSON}" ]]; then
+    LK_SSM_FILE="$(mktemp -t nexus-lk-ssm)"
+    printf '%s' "${LK_SSM_JSON}" > "${LK_SSM_FILE}"
+    aws ssm put-parameter \
+      --profile "${PROFILE}" \
+      --region "${REGION}" \
+      --name /nexus/livekit/config \
+      --type SecureString \
+      --overwrite \
+      --value "file://${LK_SSM_FILE}" >/dev/null
+    rm -f "${LK_SSM_FILE}"
+    echo "    Synced /nexus/livekit/config from Aurora app_config."
+  else
+    echo "    Skipped /nexus/livekit/config sync (not yet set in Aurora app_config)."
+  fi
+else
+  echo "    /nexus/livekit/config already exists."
+fi
+
+echo "==> Step 6: Verifying API health endpoint..."
 API_URL="$(aws cloudformation describe-stacks --profile "${PROFILE}" --region "${REGION}" \
   --stack-name "${STACK_NAME}" \
   --query "Stacks[0].Outputs[?OutputKey=='ApiEndpoint'].OutputValue" --output text)"

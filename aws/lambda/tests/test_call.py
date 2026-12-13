@@ -958,6 +958,22 @@ class LiveKitAdminTests(unittest.TestCase):
         ):
             self.assertFalse(livekit_admin.delete_room_best_effort("call:unconfigured"))
 
+    def test_handler_admin_get_livekit_config(self) -> None:
+        with mock.patch.dict(
+            os.environ,
+            {
+                "LIVEKIT_URL": "wss://nexus-demo.livekit.cloud",
+                "LIVEKIT_API_KEY": "APIkey123",
+                "LIVEKIT_API_SECRET": "super-secret-livekit-key",
+            },
+            clear=False,
+        ), mock.patch.object(db, "close_conn"):
+            livekit_token.clear_cache()
+            res = handler.lambda_handler({"_adminAction": "get_livekit_config"}, None)
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["url"], "wss://nexus-demo.livekit.cloud")
+        self.assertEqual(res["apiKey"], "APIkey123")
+
 
 if __name__ == "__main__":
     unittest.main()

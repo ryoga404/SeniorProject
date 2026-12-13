@@ -163,6 +163,13 @@ def _handle_admin_invoke(event: dict[str, Any]) -> dict[str, Any]:
         livekit_token.save_livekit_config(url, api_key, api_secret)
         return {"ok": True}
 
+    if action == "get_livekit_config":
+        try:
+            url, api_key, api_secret = livekit_token.get_livekit_config()
+        except ApiError as err:
+            return {"ok": False, "error": err.message}
+        return {"ok": True, "url": url, "apiKey": api_key, "apiSecret": api_secret}
+
     return {"ok": False, "error": f"Unknown admin action: {action}"}
 
 
