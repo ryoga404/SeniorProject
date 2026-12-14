@@ -1326,6 +1326,103 @@ class ChatAndNotificationRoutesTest(unittest.TestCase):
         self.assertIn("read_at IS NOT NULL", executed[0][0])
         self.assertEqual(executed[0][1], {"uid": "u1"})
 
+    def test_chat_presence_heartbeat_offline_and_list(self) -> None:
+        caller = {"user_id": "u1", "role": "student"}
+        executed: list[tuple[str, dict[str, Any] | None]] = []
+
+        def fake_execute(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
+            executed.append((sql, params))
+            return 1
+
+        with mock.patch.object(db, "execute", side_effect=fake_execute):
+            st_hb, body_hb = chat_routes.handle("POST", "/chat/presence/heartbeat", {}, {}, caller)  # type: ignore[misc]
+            st_off, body_off = chat_routes.handle("POST", "/chat/presence/offline", {}, {}, caller)  # type: ignore[misc]
+
+        self.assertEqual((st_hb, body_hb), (200, {"ok": True}))
+        self.assertIn("INSERT INTO chat_user_presence", executed[0][0])
+        self.assertEqual(executed[0][1], {"uid": "u1"})
+        self.assertEqual((st_off, body_off), (200, {"ok": True}))
+        self.assertIn("DELETE FROM chat_user_presence", executed[1][0])
+        self.assertEqual(executed[1][1], {"uid": "u1"})
+
+        with mock.patch.object(
+            db,
+            "query",
+            return_value=[{"user_id": "u2"}, {"user_id": "u3"}],
+        ) as mock_query:
+            st_get, body_get = chat_routes.handle("GET", "/chat/presence", {}, {}, caller)  # type: ignore[misc]
+
+        self.assertEqual(st_get, 200)
+        self.assertEqual(body_get, {"userIds": ["u2", "u3"]})
+        self.assertIn("INTERVAL '90 seconds'", mock_query.call_args[0][0])
+        self.assertEqual(mock_query.call_args[0][1], {"uid": "u1"})
+
+    def test_notifications_preserve_important_flag_on_batch_list_and_delete_read(self) -> None:
+        caller = {"user_id": "u1", "role": "student"}
+        captured_batch: list[list[dict[str, Any]]] = []
+
+        with mock.patch.object(db, "batch_execute", side_effect=lambda sql, params, **_: captured_batch.append(params)):
+            st_batch, _ = notification_routes.handle(
+                "POST",
+                "/notifications/batch",
+                {
+                    "notifications": [
+                        {
+                            "userId": "u2",
+                            "kind": "class_post_created",
+                            "title": "重要連絡",
+                            "body": "確認してください",
+                            "refId": "99",
+                            "isImportant": True,
+                        },
+                        {
+                            "userId": "u2",
+                            "kind": "chat_message",
+                            "title": "通常",
+                            "body": "hello",
+                        },
+                    ]
+                },
+                {},
+                caller,
+            )  # type: ignore[misc]
+
+        self.assertEqual(st_batch, 201)
+        self.assertTrue(captured_batch[0][0]["is_important"])
+        self.assertFalse(captured_batch[0][1]["is_important"])
+
+        with mock.patch.object(
+            db,
+            "query",
+            return_value=[
+                {
+                    "notification_id": 1,
+                    "user_id": "u1",
+                    "class_id": "C1",
+                    "ref_id": "99",
+                    "kind": "class_post_created",
+                    "title": "重要連絡",
+                    "body": "確認",
+                    "created_at": "2026-12-12T00:00:00Z",
+                    "read_at": None,
+                    "delivered_at": None,
+                    "is_important": True,
+                }
+            ],
+        ):
+            st_list, body_list = notification_routes.handle("GET", "/notifications", {}, {}, caller)  # type: ignore[misc]
+
+        self.assertEqual(st_list, 200)
+        self.assertTrue(body_list["notifications"][0]["isImportant"])
+
+        executed: list[tuple[str, dict[str, Any] | None]] = []
+        with mock.patch.object(db, "execute", side_effect=lambda sql, params=None, **_: executed.append((sql, params)) or 1):
+            st_del, _ = notification_routes.handle("DELETE", "/notifications/read", {}, {}, caller)  # type: ignore[misc]
+
+        self.assertEqual(st_del, 200)
+        self.assertIn("NOT COALESCE(n.is_important, FALSE)", executed[0][0])
+        self.assertIn("'important' = ANY(string_to_array(cp.tags, ','))", executed[0][0])
+
 
 class ApplicationAndRecordsRoutesTest(unittest.TestCase):
     def test_approve_rechecks_classroom_slot_conflict(self) -> None:

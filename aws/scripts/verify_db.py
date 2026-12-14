@@ -28,13 +28,13 @@ def main() -> int:
             "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'"
         )
         print(f"[OK] Public tables: {table_count}")
-        assert table_count == 60, f"Expected 60 tables, found {table_count}"
+        assert table_count == 68, f"Expected 68 tables, found {table_count}"
 
         # 2. Master seed counts
         expected_seeds = {
             "roles": 7,
             "student_events": 8,
-            "notification_events": 8,
+            "notification_events": 9,
             "certificate_types": 4,
             "application_types": 11,
             "approval_route_versions": 11,
