@@ -19,6 +19,16 @@
       "screenshotURLs": [],
       "versions": [
         {
+          "version": "1.0.1",
+          "buildVersion": "2",
+          "date": "2026-12-14T05:40:33Z",
+          "localizedDescription": "iPhone版で音声・ビデオ通話機能を有効化し、着信音・呼出音・近接センサー消灯に対応しました。",
+          "downloadURL": "https://github.com/ryoga404/SeniorProject/releases/download/v1.0.1/Nexus-1.0.1.ipa",
+          "size": 21623039,
+          "sha256": "dd31e9e3c2368d8e364c01be82a2ea07f0c71ee1498f5a05424239838eec3863",
+          "minOSVersion": "15.0"
+        },
+        {
           "version": "1.0.0",
           "buildVersion": "1",
           "date": "2026-12-14T02:53:01Z",
