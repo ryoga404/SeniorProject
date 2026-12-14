@@ -685,9 +685,15 @@ class NexusApp extends StatelessWidget {
       child: ListenableBuilder(
         listenable: themeColorSettings,
         builder: (context, _) => MaterialApp(
-          builder: (context, child) => LiveNotificationToasts(
-            center: notificationCenter,
-            child: child ?? const SizedBox.shrink(),
+          builder: (context, child) => Overlay(
+            initialEntries: [
+              OverlayEntry(
+                builder: (context) => LiveNotificationToasts(
+                  center: notificationCenter,
+                  child: child ?? const SizedBox.shrink(),
+                ),
+              ),
+            ],
           ),
           scaffoldMessengerKey: scaffoldMessengerKey,
           title: 'NEXUS',
