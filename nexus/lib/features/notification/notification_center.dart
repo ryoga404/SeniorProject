@@ -38,6 +38,12 @@ class NotificationCenter extends ChangeNotifier {
   /// ログイン中に [refresh] を繰り返す間隔。null なら繰り返さない
   final Duration? pollInterval;
 
+  final StreamController<AppNotification> _liveNotifications =
+      StreamController<AppNotification>.broadcast();
+
+  /// アプリが前面で開いている間に新しく受け取った通知。過去分は流さない。
+  Stream<AppNotification> get liveNotifications => _liveNotifications.stream;
+
   /// 一度にOSの通知として出す最大件数。長く開かなかった後に、通知が何十件も一斉に出るのを防ぐ。
   /// 超えた分は、アプリの通知一覧にだけ残す（新しいものを優先して出す）
   static const int maxSystemNotificationsPerRefresh = 10;
@@ -47,6 +53,8 @@ class NotificationCenter extends ChangeNotifier {
   bool? _permissionGranted;
   bool _disposed = false;
   bool _pollingPaused = false;
+  bool _liveBaselineReady = false;
+  final Set<int> _seenLiveNotificationIds = {};
   Timer? _timer;
 
   /// いま画面で開いているチャットの会話のID。その会話の新着通知は、OSの通知を出さず既読にする
@@ -71,6 +79,8 @@ class NotificationCenter extends ChangeNotifier {
     _userId = id;
     _unreadCount = 0;
     _activeChatRoomId = null;
+    _liveBaselineReady = false;
+    _seenLiveNotificationIds.clear();
     _restartTimer();
     notifyListeners();
     if (id != null) unawaited(refresh());
@@ -80,6 +90,9 @@ class NotificationCenter extends ChangeNotifier {
   void setPollingPaused(bool paused) {
     if (_pollingPaused == paused) return;
     _pollingPaused = paused;
+    // 前景へ戻った直後の取得を基準にし、バックグラウンド中の通知は表示しない。
+    _liveBaselineReady = false;
+    _seenLiveNotificationIds.clear();
     _restartTimer();
     if (!paused && _userId != null) unawaited(refresh());
   }
@@ -122,6 +135,22 @@ class NotificationCenter extends ChangeNotifier {
       final permissionBefore = _permissionGranted;
       await _ensurePermission();
       final pending = await repository.undelivered(userId);
+      if (_pollingPaused) {
+        _liveBaselineReady = false;
+        _seenLiveNotificationIds.clear();
+      } else if (_liveBaselineReady) {
+        for (final notification in pending) {
+          if (_seenLiveNotificationIds.add(notification.id) &&
+              _isLiveToastKind(notification.kind) &&
+              !(notification.kind == NotificationKind.chatMessage &&
+                  notification.refId == _activeChatRoomId)) {
+            _liveNotifications.add(notification);
+          }
+        }
+      } else {
+        _seenLiveNotificationIds.addAll(pending.map((n) => n.id));
+        _liveBaselineReady = true;
+      }
       if (pending.isNotEmpty) {
         // 開いている会話の通知は、OSの通知を出さずに既読にする
         final activeRoom = _activeChatRoomId;
@@ -171,6 +200,15 @@ class NotificationCenter extends ChangeNotifier {
     }
     if (!_disposed && _userId == userId) notifyListeners();
   }
+
+  bool _isLiveToastKind(NotificationKind kind) => switch (kind) {
+    NotificationKind.chatMessage ||
+    NotificationKind.classPostCreated ||
+    NotificationKind.classPostComment ||
+    NotificationKind.classReplyReply ||
+    NotificationKind.classReaction => true,
+    _ => false,
+  };
 
   Future<void> _show(AppNotification notification) async {
     try {
@@ -261,6 +299,7 @@ class NotificationCenter extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _timer?.cancel();
+    unawaited(_liveNotifications.close());
     _session?.removeListener(_onSessionChanged);
     super.dispose();
   }

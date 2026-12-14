@@ -41,6 +41,7 @@ import 'features/class_room/local_file_service.dart';
 import 'features/notification/class_room_notifier.dart';
 import 'features/notification/local_system_notifier.dart';
 import 'features/notification/notification_center.dart';
+import 'features/notification/live_notification_toasts.dart';
 import 'features/notification/notification_repository.dart';
 import 'features/notification/system_notifier.dart';
 import 'features/notification/timetable_change_notifier.dart';
@@ -684,6 +685,10 @@ class NexusApp extends StatelessWidget {
       child: ListenableBuilder(
         listenable: themeColorSettings,
         builder: (context, _) => MaterialApp(
+          builder: (context, child) => LiveNotificationToasts(
+            center: notificationCenter,
+            child: child ?? const SizedBox.shrink(),
+          ),
           scaffoldMessengerKey: scaffoldMessengerKey,
           title: 'NEXUS',
           locale: const Locale('ja', 'JP'),
