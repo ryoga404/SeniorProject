@@ -1,17 +1,42 @@
 # SeniorProject
 KCSK 令和８年度卒業研究（令和９卒）リポジトリ
 
-## iOS アプリの導入・更新（SideStore）
+## iOS アプリの導入・更新（AltStore Classic / SideStore）
 
-Apple Developer Program 未加入（無料 Apple ID）環境では、SideStore ＋ 公式 WireGuard アプリ経由で Nexus をインストール・PC なしで更新できます。
+Apple Developer Program 未加入（無料 Apple ID）環境では、カスタムソース URL を使って **AltStore Classic** または **SideStore** 経由で Nexus をインストール・更新できます。
 
-- **対応 OS**: iOS 15.0 以降（初回セットアップ時のみ PC・USB ケーブルが必要）
-- **SideStore ソース URL**:
+- **対応 OS**: iOS 15.0 以降
+- **カスタムソース URL（AltStore / SideStore 共通）**:
   `https://ryoga404.github.io/SeniorProject/source.json`
 
-### 事前準備：SideStore ＋ WireGuard の導入（初回のみ PC 必要）
+### 方法 1：AltStore Classic（推奨・VPN アプリ不要）
 
-StosVPN / LocalDevVPN が App Store から削除されているため、App Store の公式 **WireGuard** アプリを使用します。
+ループバック VPN アプリ（StosVPN / LocalDevVPN 等）が不要で、SideStore のバージョン依存（0.6.4 以前のサインイン 503 エラー等）の影響を受けずに安定して利用できます。  
+※アップデートや 7 日ごとのリフレッシュ時は、iPhone と同じ Wi-Fi 上で PC の AltServer を起動しておく必要があります。
+
+#### 事前準備（初回のみ USB 接続）
+
+1. **PC に AltServer をインストール**
+   公式サイト（https://altstore.io ）から Mac / Windows 用の **AltServer** をダウンロードしてインストールする（Windows のみ Microsoft Store 版以外の iTunes / iCloud も事前にインストール）。
+2. **iPhone に AltStore を転送**
+   iPhone と PC を USB ケーブルで接続して「このコンピュータを信頼」をタップし、PC のメニューバー（Mac）／タスクトレイ（Windows）の **AltServer → Install AltStore → 自分の iPhone** を選択して Apple Account でサインインする。
+3. **iPhone 側の信頼・デベロッパモード設定**
+   - **設定 > 一般 > VPN とデバイス管理** で自分の Apple Account を **信頼** する。
+   - iOS 16 以降は **設定 > プライバシーとセキュリティ > デベロッパモード** をオンにして再起動する。
+
+#### Nexus のインストール・アップデート
+
+1. PC と iPhone が同じ Wi-Fi に接続され、PC で **AltServer** が起動している状態にする。
+2. iPhone / iPad で **AltStore** を開き、**Sources > `+`** に上記のソース URL を貼り付けて追加する。
+3. 追加されたソース（**Nexus**）から **Nexus** を選び、インストールする。
+4. アップデートや 7 日ごとのリフレッシュも、同じ Wi-Fi 上で AltServer が起動していれば AltStore から無線で実行できます。
+
+### 方法 2：SideStore ＋ 公式 WireGuard アプリ（PC なしで更新したい場合）
+
+StosVPN / LocalDevVPN が App Store から削除されているため、App Store の公式 **WireGuard** アプリを使用します。  
+※SideStore は **`0.7.0-alpha` 以降（または最新の `nightly`）** を使用してください（`0.6.4` 以前は Apple サーバー側変更によりサインイン時に 503 エラーとなり、`0.6.2` は WireGuard 非対応です）。
+
+#### 事前準備（初回のみ PC 必要）
 
 1. **iPhone に WireGuard をインストール**
    App Store から公式の **WireGuard**（無料）をインストールする。
@@ -25,24 +50,17 @@ StosVPN / LocalDevVPN が App Store から削除されているため、App Stor
 5. **WireGuard をオンにして SideStore を初回リフレッシュ**
    **Wi-Fi 接続中**に WireGuard の `SideStore` トンネルをオンにし、SideStore を開いて手順 3 と同じ Apple Account でサインインする。**My Apps** タブから SideStore 本体の初回リフレッシュを実行すれば準備完了（以降は USB ケーブルを外して運用できます）。
 
-### Nexus のインストール手順
+#### Nexus のインストール・アップデート
 
 1. **Wi-Fi 接続中**に WireGuard の `SideStore` トンネルをオンにする。
 2. iPhone / iPad で **SideStore** を開く。
-3. 下部メニューの **Sources** を開き、右上の **`+`** をタップする。
-4. 上記のソース URL を貼り付けて追加する。
-5. 追加されたソース（**Nexus**）から **Nexus** を選び、**Install**（または **GET**）をタップしてインストールする。
-
-### アップデート手順
-
-1. **Wi-Fi 接続中**に WireGuard の `SideStore` トンネルをオンにする。
-2. SideStore を開き、**Sources** または **My Apps** を最新の状態に更新する。
-3. Nexus に新しいバージョンが表示されたら、アップデートを実行する。
+3. 初回は **Sources > `+`** に上記のソース URL を貼り付けて追加し、**Nexus** をインストールする。
+4. アップデート時は **Sources** または **My Apps** を最新の状態に更新し、Nexus のアップデートを実行する。
 
 ### 無料 Apple ID 利用時の注意
 
-- サイドロードしたアプリは **7 日ごとに SideStore 上でのリフレッシュ（再署名）** が必要です（実行時は Wi-Fi 接続 ＋ WireGuard の `SideStore` トンネルをオンにしてください）。
-- WireGuard 方式は **Wi-Fi 接続時のみ動作**します（普段のアプリ利用時は WireGuard をオフにして問題ありません）。
+- サイドロードしたアプリは **7 日ごとにリフレッシュ（再署名）** が必要です（AltStore Classic は同じ Wi-Fi 上の PC AltServer 起動状態で実行、SideStore は Wi-Fi 接続 ＋ WireGuard の `SideStore` トンネルをオンにして実行）。
+- SideStore ＋ WireGuard 方式は **Wi-Fi 接続時のみ動作**します（普段のアプリ利用時は WireGuard をオフにして問題ありません）。
 - 無料 Apple ID では **同時アクティブ最大 3 アプリ・週 10 App ID** の制限があります（Nexus は App Extension を持たないため App ID を 1 個のみ消費します）。
 
 ## iOS リリース手順（開発者向け）
