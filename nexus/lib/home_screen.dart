@@ -1577,7 +1577,7 @@ class _HomeScreenState extends State<HomeScreen> {
             settingsSection: _settingsSection,
           );
           return Scaffold(
-            backgroundColor: Colors.white,
+            backgroundColor: kMonoBackground,
             body: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [

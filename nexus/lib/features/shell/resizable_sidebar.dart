@@ -84,18 +84,26 @@ class _ResizableSidebarState extends State<ResizableSidebar> {
         onTap: _expand,
       );
     }
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        SizedBox(width: _width, child: widget.child),
-        _SidebarHandle(
-          key: kResizableSidebarHandleKey,
-          width: kSidebarHandleWidth,
-          collapsed: false,
-          onDragUpdate: _onDragUpdate,
-        ),
-      ],
+    return SizedBox(
+      width: _width,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          widget.child,
+          Positioned(
+            top: 0,
+            right: 0,
+            bottom: 0,
+            width: kSidebarHandleWidth,
+            child: _SidebarHandle(
+              key: kResizableSidebarHandleKey,
+              width: kSidebarHandleWidth,
+              collapsed: false,
+              onDragUpdate: _onDragUpdate,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -126,7 +134,8 @@ class _SidebarHandle extends StatelessWidget {
         onTap: onTap,
         child: Container(
           width: width,
-          color: collapsed ? kMonoSoft : Colors.transparent,
+          // 開いているときは左メニューと同じ白にして、背景色の帯が隙間に見えないようにする。
+          color: collapsed ? kMonoSoft : kSidebarColor,
           alignment: Alignment.center,
           child: collapsed
               ? const Icon(Icons.drag_indicator, size: 14, color: kMonoGrey)

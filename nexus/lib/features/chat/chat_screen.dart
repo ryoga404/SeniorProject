@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_web_file_selector/flutter_web_file_selector.dart';
 
+import '../auth/mono_form_theme.dart';
 import '../auth/image_picker_service.dart';
 import '../auth/user.dart';
 import '../auth/user_avatar.dart';
@@ -362,7 +363,7 @@ class _ChatScreenState extends State<ChatScreen> {
             }
           },
           child: Scaffold(
-            backgroundColor: Colors.white,
+            backgroundColor: kMonoBackground,
             floatingActionButton: showMobileNewFab
                 ? FloatingActionButton(
                     key: kChatNewButtonKey,
