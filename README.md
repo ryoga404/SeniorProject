@@ -17,9 +17,9 @@ Apple Developer Program 未加入（無料 Apple ID）環境では、カスタ�
 #### 事前準備（初回のみ USB 接続）
 
 1. **PC に AltServer をインストール**
-   公式サイト（https://altstore.io ）から Mac / Windows 用の **AltServer** をダウンロードしてインストールする（Windows のみ Microsoft Store 版以外の iTunes / iCloud も事前にインストール）。
+   公式サイト（https://altstore.io ）から Mac / Windows 用の **AltServer** をダウンロードしてインストールする（Windows は **Microsoft Store 版の最新 iTunes** もインストール。iCloud は不要）。
 2. **iPhone に AltStore を転送**
-   iPhone と PC を USB ケーブルで接続して「このコンピュータを信頼」をタップし、PC のメニューバー（Mac）／タスクトレイ（Windows）の **AltServer → Install AltStore → 自分の iPhone** を選択して Apple Account でサインインする。
+   iPhone と PC を USB ケーブルで接続して「このコンピュータを信頼」をタップし、iTunes（Windows）または Finder（Mac）で Wi-Fi 同期を有効化する。その後、PC のメニューバー（Mac）／タスクトレイ（Windows）の **AltServer → Install AltStore → 自分の iPhone** を選択して Apple Account でサインインする。
 3. **iPhone 側の信頼・デベロッパモード設定**
    - **設定 > 一般 > VPN とデバイス管理** で自分の Apple Account を **信頼** する。
    - iOS 16 以降は **設定 > プライバシーとセキュリティ > デベロッパモード** をオンにして再起動する。
@@ -43,7 +43,7 @@ StosVPN / LocalDevVPN が App Store から削除されているため、App Stor
 2. **`SideStore.conf` を WireGuard へ読み込む**
    SideStore 公式ドキュメント（https://docs.sidestore.io ）の WireGuard ガイドから `SideStore.conf` を iPhone にダウンロードし、WireGuard アプリの **`+` →「ファイルまたはアーカイブから作成」** でインポートする。
 3. **PC から SideStore 本体をインストール**
-   PC（Mac / Windows / Linux）に **iLoader**（または **AltServer**。Windows のみ Microsoft Store 版以外の iTunes / iCloud も必要）をインストールし、USB 接続した iPhone へ SideStore 本体を転送する（iLoader を使用するとペアリングファイルも同時に配置されます）。
+   PC（Mac / Windows / Linux）に **iLoader**（または **AltServer**。Windows は iTunes も必要。iCloud は不要）をインストールし、USB 接続した iPhone へ SideStore 本体を転送する（iLoader を使用するとペアリングファイルも同時に配置されます）。
 4. **iPhone 側の信頼・デベロッパモード設定**
    - **設定 > 一般 > VPN とデバイス管理** で自分の Apple Account を **信頼** する。
    - iOS 16 以降は **設定 > プライバシーとセキュリティ > デベロッパモード** をオンにして再起動する。
