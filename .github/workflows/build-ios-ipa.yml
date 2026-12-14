@@ -115,7 +115,7 @@ jobs:
         env:
           API_BASE_URL: ${{ vars.API_BASE_URL }}
         run: |
-          ARGS=(--release --no-codesign "--build-name=${{ steps.meta.outputs.version }}" "--build-number=${{ steps.meta.outputs.build_number }}")
+          ARGS=(--release --no-codesign "--build-name=${{ steps.meta.outputs.version }}" "--build-number=${{ steps.meta.outputs.build_number }}" --dart-define=CALL_FEATURE_ENABLED=true)
           if [ -n "$API_BASE_URL" ]; then
             ARGS+=("--dart-define=API_BASE_URL=$API_BASE_URL")
           fi
