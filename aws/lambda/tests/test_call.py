@@ -19,7 +19,8 @@ from unittest import mock
 TESTS_DIR = pathlib.Path(__file__).resolve().parent
 LAMBDA_DIR = TESTS_DIR.parent
 VENDOR_DIR = LAMBDA_DIR / "_vendor"
-for p in (str(TESTS_DIR), str(LAMBDA_DIR), str(VENDOR_DIR)):
+WS_VENDOR_DIR = LAMBDA_DIR / "_vendor_ws"
+for p in (str(TESTS_DIR), str(LAMBDA_DIR), str(VENDOR_DIR), str(WS_VENDOR_DIR)):
     if p not in sys.path:
         sys.path.insert(0, p)
 
