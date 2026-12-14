@@ -14,6 +14,23 @@ class ApiChatRepository implements ChatRepository {
   @override
   Listenable get changes => _signal;
 
+  @override
+  Future<void> heartbeatPresence(String userId) async {
+    await _client.postJson('/chat/presence/heartbeat');
+  }
+
+  @override
+  Future<void> markPresenceOffline(String userId) async {
+    await _client.postJson('/chat/presence/offline');
+  }
+
+  @override
+  Future<Set<String>> onlineUserIds(String userId) async {
+    final data = await _client.getJson('/chat/presence');
+    final ids = data['userIds'] as List<dynamic>? ?? const [];
+    return {for (final id in ids) '$id'};
+  }
+
   Never _rethrowChat(ApiException e) {
     switch (e.code) {
       case 'CHAT_WITH_SELF':

@@ -52,6 +52,9 @@ class ChatCenter extends ChangeNotifier {
   bool _disposed = false;
   bool _pollingPaused = false;
   Timer? _timer;
+  Timer? _presenceTimer;
+  bool _presenceForeground = true;
+  Set<String> _onlineUserIds = const {};
 
   /// ログイン中のユーザー。ログアウト中は null
   String? get userId => _userId;
@@ -59,12 +62,21 @@ class ChatCenter extends ChangeNotifier {
   /// 未読メッセージの合計
   int get unreadCount => _unreadCount;
 
+  /// オンラインであることを確認できたユーザーID
+  Set<String> get onlineUserIds => Set.unmodifiable(_onlineUserIds);
+
+  bool isOnline(String userId) => _onlineUserIds.contains(userId);
+
   void _onSessionChanged() {
     final id = _session?.currentUser?.id;
     if (id == _userId) return;
+    final previousId = _userId;
     _userId = id;
     _unreadCount = 0;
     _restartTimer();
+    if (previousId != null) unawaited(_markPresenceOffline(previousId));
+    _onlineUserIds = const {};
+    _restartPresenceTimer();
     notifyListeners();
     if (id != null) unawaited(refresh());
   }
@@ -85,6 +97,60 @@ class ChatCenter extends ChangeNotifier {
     final interval = pollInterval;
     if (interval == null || _userId == null || _disposed || _pollingPaused) return;
     _timer = Timer.periodic(interval, (_) => unawaited(refresh()));
+  }
+
+  /// アプリが前面にあるか。通話中の通常ポーリング停止とは独立して扱う。
+  void setPresenceForeground(bool foreground) {
+    if (_presenceForeground == foreground) return;
+    _presenceForeground = foreground;
+    _restartPresenceTimer();
+    if (!foreground) {
+      final id = _userId;
+      if (id != null) unawaited(_markPresenceOffline(id));
+      if (_onlineUserIds.isNotEmpty) {
+        _onlineUserIds = const {};
+        notifyListeners();
+      }
+    }
+  }
+
+  void _restartPresenceTimer() {
+    _presenceTimer?.cancel();
+    _presenceTimer = null;
+    final id = _userId;
+    if (id == null || !_presenceForeground || _disposed) return;
+    unawaited(_refreshPresence(id));
+    _presenceTimer = Timer.periodic(
+      const Duration(seconds: 30),
+      (_) => unawaited(_refreshPresence(id)),
+    );
+  }
+
+  Future<void> _refreshPresence(String userId) async {
+    if (_disposed || !_presenceForeground || _userId != userId) return;
+    try {
+      await repository.heartbeatPresence(userId);
+      final online = await repository.onlineUserIds(userId);
+      if (_disposed || !_presenceForeground || _userId != userId) return;
+      if (!setEquals(online, _onlineUserIds)) {
+        _onlineUserIds = online;
+        notifyListeners();
+      }
+    } catch (e, stack) {
+      debugPrint('[チャット] オンライン状態の更新に失敗: $e\n$stack');
+      if (!_disposed && _userId == userId && _onlineUserIds.isNotEmpty) {
+        _onlineUserIds = const {};
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<void> _markPresenceOffline(String userId) async {
+    try {
+      await repository.markPresenceOffline(userId);
+    } catch (e, stack) {
+      debugPrint('[チャット] オフライン状態の更新に失敗: $e\n$stack');
+    }
   }
 
   /// 未読数を数え直す。失敗してもアプリは止めない
@@ -208,6 +274,9 @@ class ChatCenter extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _timer?.cancel();
+    _presenceTimer?.cancel();
+    final id = _userId;
+    if (id != null) unawaited(_markPresenceOffline(id));
     repository.changes.removeListener(_onRepositoryChanged);
     _session?.removeListener(_onSessionChanged);
     super.dispose();

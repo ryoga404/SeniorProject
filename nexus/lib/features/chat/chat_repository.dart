@@ -15,6 +15,15 @@ abstract class ChatRepository {
   /// 画面側が一定間隔で読み直して補う（ポーリング）。
   Listenable get changes;
 
+  /// アプリが前面で利用中であることをサーバーに知らせる。
+  Future<void> heartbeatPresence(String userId);
+
+  /// 明示的にバックグラウンドへ移ったときのオンライン状態を解除する。
+  Future<void> markPresenceOffline(String userId);
+
+  /// オンライン状態のユーザーIDを返す。
+  Future<Set<String>> onlineUserIds(String userId);
+
   /// [userId] と [partnerId] の1対1の会話を開く。無ければ作る（何度呼んでも同じ会話）。
   /// 会話のIDを返す。
   ///
@@ -207,6 +216,9 @@ class InMemoryChatRepository implements ChatRepository {
   /// 会話ID → 会話の情報（参加者を含む）
   final Map<String, ChatRoomInfo> _rooms = {};
 
+  /// user ID → 最後に前面利用を確認した時刻
+  final Map<String, DateTime> _presence = {};
+
   /// '会話ID|ユーザーID' → 最後に読んだメッセージID
   final Map<String, int> _lastRead = {};
 
@@ -236,6 +248,26 @@ class InMemoryChatRepository implements ChatRepository {
 
   @override
   Listenable get changes => _signal;
+
+  @override
+  Future<void> heartbeatPresence(String userId) async {
+    _presence[userId] = _now();
+  }
+
+  @override
+  Future<void> markPresenceOffline(String userId) async {
+    _presence.remove(userId);
+  }
+
+  @override
+  Future<Set<String>> onlineUserIds(String userId) async {
+    final cutoff = _now().subtract(const Duration(seconds: 90));
+    _presence.removeWhere((_, lastSeen) => lastSeen.isBefore(cutoff));
+    return {
+      for (final entry in _presence.entries)
+        if (entry.key != userId) entry.key,
+    };
+  }
 
   @override
   Future<String> openDirectRoom({

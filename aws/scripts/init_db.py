@@ -205,6 +205,7 @@ def main() -> int:
         run_sql_file(conn, db_dir / "005_chat_room_hide.sql", transactional=True)
         run_sql_file(conn, db_dir / "006_classroom_blocked_slots.sql", transactional=True)
         run_sql_file(conn, db_dir / "007_chat_calls.sql", transactional=True)
+        run_sql_file(conn, db_dir / "008_chat_presence.sql", transactional=True)
     finally:
         conn.close()
 

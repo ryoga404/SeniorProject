@@ -9,8 +9,10 @@ import '../auth/user_avatar.dart';
 import '../auth/user_profile_dialog.dart';
 import '../shell/mono_list_widgets.dart';
 import 'chat.dart';
+import 'chat_center.dart';
 import 'chat_group_avatar.dart';
 import 'chat_repository.dart';
+import 'chat_online_avatar.dart';
 
 /// テスト用のキー
 const Key kChatGroupDialogKey = ValueKey('chat_group_dialog');
@@ -42,6 +44,7 @@ Key chatGroupInviteCandidateKey(String userId) =>
 Future<bool> showChatGroupDialog(
   BuildContext context, {
   required ChatRepository repository,
+  required ChatCenter chat,
   required AppUser user,
   required String roomId,
   required Future<List<AppUser>> Function() loadUsers,
@@ -53,6 +56,7 @@ Future<bool> showChatGroupDialog(
     context: context,
     builder: (_) => _GroupDialog(
       repository: repository,
+      chat: chat,
       user: user,
       roomId: roomId,
       loadUsers: loadUsers,
@@ -67,6 +71,7 @@ Future<bool> showChatGroupDialog(
 class _GroupDialog extends StatefulWidget {
   const _GroupDialog({
     required this.repository,
+    required this.chat,
     required this.user,
     required this.roomId,
     required this.loadUsers,
@@ -76,6 +81,7 @@ class _GroupDialog extends StatefulWidget {
   });
 
   final ChatRepository repository;
+  final ChatCenter chat;
   final AppUser user;
   final String roomId;
   final Future<List<AppUser>> Function() loadUsers;
@@ -268,6 +274,7 @@ class _GroupDialogState extends State<_GroupDialog> {
       context: context,
       builder: (_) => _InviteDialog(
         candidates: candidates,
+        chat: widget.chat,
         icons: widget.icons,
         maxSelectable: kMaxChatGroupMembers - info.memberIds.length,
       ),
@@ -564,11 +571,15 @@ class _GroupDialogState extends State<_GroupDialog> {
     return ListTile(
       key: chatGroupMemberKey(id),
       contentPadding: EdgeInsets.zero,
-      leading: UserAvatar(
+      leading: ChatOnlineAvatar(
+        chat: widget.chat,
         userId: id,
-        name: name,
-        cache: widget.icons,
-        radius: 18,
+        child: UserAvatar(
+          userId: id,
+          name: name,
+          cache: widget.icons,
+          radius: 18,
+        ),
       ),
       title: Text(me ? '$name（あなた）' : name),
       subtitle: labels.isEmpty ? null : Text(labels.join(' ・ ')),
@@ -597,12 +608,14 @@ class _GroupDialogState extends State<_GroupDialog> {
 class _InviteDialog extends StatefulWidget {
   const _InviteDialog({
     required this.candidates,
+    required this.chat,
     required this.maxSelectable,
     this.icons,
   });
 
   /// 招待できる人（まだグループにいない人）
   final List<AppUser> candidates;
+  final ChatCenter chat;
 
   /// あと何人まで招待できるか（グループの人数の上限から）
   final int maxSelectable;
@@ -668,11 +681,15 @@ class _InviteDialogState extends State<_InviteDialog> {
                             contentPadding:
                                 const EdgeInsets.symmetric(horizontal: 4),
                             controlAffinity: ListTileControlAffinity.leading,
-                            secondary: UserAvatar(
+                            secondary: ChatOnlineAvatar(
+                              chat: widget.chat,
                               userId: u.id,
-                              name: u.displayName,
-                              cache: widget.icons,
-                              radius: 18,
+                              child: UserAvatar(
+                                userId: u.id,
+                                name: u.displayName,
+                                cache: widget.icons,
+                                radius: 18,
+                              ),
                             ),
                             title: Text(
                               u.displayName,

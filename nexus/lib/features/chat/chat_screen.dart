@@ -23,6 +23,7 @@ import 'chat.dart';
 import 'chat_center.dart';
 import 'chat_group_avatar.dart';
 import 'chat_group_dialog.dart';
+import 'chat_online_avatar.dart';
 
 /// この幅未満をスマホとみなす（Material の compact 幅。入力欄のショートカット案内を出さない）
 const double _kChatPhoneWidth = 600;
@@ -276,7 +277,11 @@ class _ChatScreenState extends State<ChatScreen> {
       ..sort((a, b) => a.displayName.compareTo(b.displayName));
     final result = await showDialog<_NewChatResult>(
       context: context,
-      builder: (_) => _NewChatDialog(candidates: candidates, icons: widget.icons),
+      builder: (_) => _NewChatDialog(
+        candidates: candidates,
+        icons: widget.icons,
+        chat: widget.chat,
+      ),
     );
     if (result == null || !mounted) return;
     try {
@@ -537,13 +542,17 @@ class _ChatScreenState extends State<ChatScreen> {
               iconUpdatedAt: room.iconUpdatedAt,
               radius: 22,
             )
-          : UserAvatarButton(
+          : ChatOnlineAvatar(
+              chat: widget.chat,
               userId: room.partnerId,
-              name: name,
-              role: _partner(room.partnerId)?.role,
-              loadProfile: widget.loadProfile,
-              icons: widget.icons,
-              radius: 22,
+              child: UserAvatarButton(
+                userId: room.partnerId,
+                name: name,
+                role: _partner(room.partnerId)?.role,
+                loadProfile: widget.loadProfile,
+                icons: widget.icons,
+                radius: 22,
+              ),
             ),
       title: Text(
         name,
@@ -626,9 +635,14 @@ class _NewChatResult {
 /// 「1対1」では相手をタップするだけで始められる。「グループ」ではグループ名を入れ、
 /// 自分のほかに [kMinChatGroupOtherMembers] 人以上を選んで「作成」を押す
 class _NewChatDialog extends StatefulWidget {
-  const _NewChatDialog({required this.candidates, this.icons});
+  const _NewChatDialog({
+    required this.candidates,
+    required this.chat,
+    this.icons,
+  });
 
   final List<AppUser> candidates;
+  final ChatCenter chat;
   final UserIconCache? icons;
 
   @override
@@ -740,11 +754,15 @@ class _NewChatDialogState extends State<_NewChatDialog> {
                     itemCount: shown.length,
                     itemBuilder: (context, i) {
                       final u = shown[i];
-                      final avatar = UserAvatar(
+                      final avatar = ChatOnlineAvatar(
+                        chat: widget.chat,
                         userId: u.id,
-                        name: u.displayName,
-                        cache: widget.icons,
-                        radius: 18,
+                        child: UserAvatar(
+                          userId: u.id,
+                          name: u.displayName,
+                          cache: widget.icons,
+                          radius: 18,
+                        ),
                       );
                       final subtitle = Text(
                         u.number == null || u.number!.isEmpty
@@ -1016,11 +1034,15 @@ class _ChatConversationState extends State<_ChatConversation> {
                 ListTile(
                   key: chatReaderTileKey(id),
                   contentPadding: EdgeInsets.zero,
-                  leading: UserAvatar(
+                  leading: ChatOnlineAvatar(
+                    chat: widget.chat,
                     userId: id,
-                    name: widget.userOf(id)?.displayName ?? 'ユーザー',
-                    cache: widget.icons,
-                    radius: 18,
+                    child: UserAvatar(
+                      userId: id,
+                      name: widget.userOf(id)?.displayName ?? 'ユーザー',
+                      cache: widget.icons,
+                      radius: 18,
+                    ),
                   ),
                   title: Text(
                     widget.userOf(id)?.displayName ?? 'ユーザー',
@@ -1548,6 +1570,7 @@ class _ChatConversationState extends State<_ChatConversation> {
     final left = await showChatGroupDialog(
       context,
       repository: widget.chat.repository,
+      chat: widget.chat,
       user: widget.user,
       roomId: widget.roomId,
       loadUsers: widget.loadUsers,
@@ -1671,13 +1694,17 @@ class _ChatConversationState extends State<_ChatConversation> {
             radius: 18,
           )
         else if (partner != null)
-          UserAvatarButton(
+          ChatOnlineAvatar(
+            chat: widget.chat,
             userId: partner.id,
-            name: name,
-            role: partner.role,
-            loadProfile: widget.loadProfile,
-            icons: widget.icons,
-            radius: 18,
+            child: UserAvatarButton(
+              userId: partner.id,
+              name: name,
+              role: partner.role,
+              loadProfile: widget.loadProfile,
+              icons: widget.icons,
+              radius: 18,
+            ),
           ),
         const SizedBox(width: 10),
         Expanded(

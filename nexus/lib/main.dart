@@ -145,6 +145,7 @@ class _PollingLifecycleObserver with WidgetsBindingObserver {
     final pausePolling = _appBackgrounded || callCenter.isInCall;
     notificationCenter.setPollingPaused(pausePolling);
     chatCenter.setPollingPaused(pausePolling);
+    chatCenter.setPresenceForeground(!_appBackgrounded);
   }
 
   @override

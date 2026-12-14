@@ -101,6 +101,32 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
     assert caller is not None
     uid = caller["user_id"]
 
+    if path == "/chat/presence/heartbeat" and method == "POST":
+        db.execute(
+            """
+            INSERT INTO chat_user_presence (user_id, last_seen_at)
+            VALUES (:uid, NOW())
+            ON CONFLICT (user_id) DO UPDATE SET last_seen_at = EXCLUDED.last_seen_at
+            """,
+            {"uid": uid},
+        )
+        return 200, {"ok": True}
+
+    if path == "/chat/presence/offline" and method == "POST":
+        db.execute("DELETE FROM chat_user_presence WHERE user_id = :uid", {"uid": uid})
+        return 200, {"ok": True}
+
+    if path == "/chat/presence" and method == "GET":
+        rows = db.query(
+            """
+            SELECT user_id FROM chat_user_presence
+            WHERE last_seen_at >= NOW() - INTERVAL '90 seconds'
+              AND user_id <> :uid
+            """,
+            {"uid": uid},
+        )
+        return 200, {"userIds": [row["user_id"] for row in rows]}
+
     if path == "/chat/unread-total" and method == "GET":
         row = db.query_one(
             """
