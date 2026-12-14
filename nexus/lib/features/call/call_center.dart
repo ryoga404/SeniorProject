@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../auth/auth_session.dart';
+import '../notification/app_notification.dart';
+import '../notification/notification_repository.dart';
 import 'call_config.dart';
 import 'call_models.dart';
 import 'call_proximity.dart';
@@ -84,6 +86,7 @@ class CallCenter extends ChangeNotifier {
   CallCenter({
     required this.repository,
     required this.sessionFactory,
+    this.notificationRepository,
     AuthSession? session,
     CallSignalTransport? transport,
     CallProximityController? proximityController,
@@ -117,6 +120,7 @@ class CallCenter extends ChangeNotifier {
 
   final CallRepository repository;
   final CallSessionFactory sessionFactory;
+  final NotificationRepository? notificationRepository;
   final String? apiBaseUrl;
   final String? Function()? authTokenProvider;
   final Duration? pollInterval;
@@ -142,6 +146,7 @@ class CallCenter extends ChangeNotifier {
 
   final Map<String, ActiveCallInfo> _activeCallsByRoom = {};
   final Set<String> _handledIncomingCallIds = {};
+  final Set<String> _recordedIncomingCallIds = {};
   final Set<String> _consumedNativeAcceptCallIds = {};
   final Map<String, int> _endedCallSeqById = {};
   int _signalSeq = 0;
@@ -271,6 +276,7 @@ class CallCenter extends ChangeNotifier {
     _pushService.stopRinging();
     _activeCallsByRoom.clear();
     _handledIncomingCallIds.clear();
+    _recordedIncomingCallIds.clear();
 
     if (nextId == null) {
       _stopPoll();
@@ -533,6 +539,7 @@ class CallCenter extends ChangeNotifier {
           final alreadyInSame = _currentCall?.callId == call.callId;
           if (call.startedBy != _userId && !alreadyInSame && !isInCall) {
             _showIncoming(call);
+            unawaited(_recordIncomingCallNotification(call));
           }
         }
         notifyListeners();
@@ -584,6 +591,29 @@ class CallCenter extends ChangeNotifier {
           unawaited(_teardownMediaOnly());
         }
         notifyListeners();
+    }
+  }
+
+  Future<void> _recordIncomingCallNotification(ActiveCallInfo call) async {
+    final userId = _userId;
+    final notifications = notificationRepository;
+    if (userId == null || notifications == null || _paused ||
+        !_recordedIncomingCallIds.add(call.callId)) {
+      return;
+    }
+    try {
+      await notifications.addAll([
+        NewNotification(
+          userId: userId,
+          kind: NotificationKind.chatCall,
+          refId: call.roomId,
+          title: call.displayTitle,
+          body: '${call.kind.label}の着信',
+          fromUserId: call.startedBy,
+        ),
+      ]);
+    } catch (e, stack) {
+      debugPrint('[通話] 着信通知を保存できませんでした: $e\n$stack');
     }
   }
 

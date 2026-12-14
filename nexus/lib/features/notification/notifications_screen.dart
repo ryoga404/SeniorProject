@@ -8,6 +8,18 @@ import 'important_colors.dart';
 import 'notification_center.dart';
 import 'system_notifier.dart';
 
+enum _NotificationCategory {
+  all('すべて', Icons.notifications_none),
+  chat('チャット', Icons.chat_bubble_outline),
+  calls('電話・ビデオ通話', Icons.call_outlined),
+  other('その他', Icons.more_horiz);
+
+  const _NotificationCategory(this.label, this.icon);
+
+  final String label;
+  final IconData icon;
+}
+
 /// 通知の一覧。新しい順に並べ、未読には印を付ける。タップすると既読になる。
 ///
 /// 同じ会話・同じクラスのクラスルーム・同じクラスの時間割の通知は、1つにまとめて重ねて出す。
@@ -46,6 +58,7 @@ class NotificationsScreen extends StatefulWidget {
 class _NotificationsScreenState extends State<NotificationsScreen> {
   List<AppNotification>? _items;
   String? _error;
+  _NotificationCategory _category = _NotificationCategory.all;
 
   /// 展開しているまとまり（[_groupKey]）
   final Set<String> _expanded = {};
@@ -310,6 +323,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
 
   Widget _buildListPanel(List<AppNotification> items, int unreadCount) {
     final compact = isCompactViewport(context);
+    final filtered = items.where(_matchesCategory).toList();
     return Container(
       decoration: BoxDecoration(
         color: Colors.white,
@@ -370,14 +384,32 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
             ),
           ),
           const Divider(height: 1, color: kAppLine),
-          if (items.isEmpty)
+          Padding(
+            padding: EdgeInsets.fromLTRB(compact ? 10 : 16, 12, compact ? 10 : 16, 4),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final category in _NotificationCategory.values)
+                  ChoiceChip(
+                    key: ValueKey('notification_category_${category.name}'),
+                    selected: _category == category,
+                    onSelected: (_) => setState(() => _category = category),
+                    avatar: Icon(category.icon, size: 17),
+                    label: Text('${category.label} ${_countFor(items, category)}'),
+                    visualDensity: VisualDensity.compact,
+                  ),
+              ],
+            ),
+          ),
+          if (filtered.isEmpty)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 36, horizontal: 16),
               child: Column(
                 children: [
                   Icon(Icons.notifications_none, size: 32, color: kAppGrey),
                   SizedBox(height: 8),
-                  Text('通知はありません', style: TextStyle(color: kAppGrey)),
+                  Text('この分類の通知はありません', style: TextStyle(color: kAppGrey)),
                 ],
               ),
             )
@@ -387,13 +419,38 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 spacing: 8,
-                children: _buildGroups(items),
+                children: _buildGroups(filtered),
               ),
             ),
         ],
       ),
     );
   }
+
+  bool _matchesCategory(AppNotification notification) => switch (_category) {
+    _NotificationCategory.all => true,
+    _NotificationCategory.chat =>
+      notification.kind == NotificationKind.chatMessage,
+    _NotificationCategory.calls =>
+      notification.kind == NotificationKind.chatCall,
+    _NotificationCategory.other =>
+      notification.kind != NotificationKind.chatMessage &&
+          notification.kind != NotificationKind.chatCall,
+  };
+
+  int _countFor(List<AppNotification> items, _NotificationCategory category) =>
+      items.where((notification) {
+        return switch (category) {
+          _NotificationCategory.all => true,
+          _NotificationCategory.chat =>
+            notification.kind == NotificationKind.chatMessage,
+          _NotificationCategory.calls =>
+            notification.kind == NotificationKind.chatCall,
+          _NotificationCategory.other =>
+            notification.kind != NotificationKind.chatMessage &&
+                notification.kind != NotificationKind.chatCall,
+        };
+      }).length;
 
   /// OSの通知が許可されていないときの案内。対応していない環境（Web など）では出さない
   Widget _buildPermissionNotice(BuildContext context) {

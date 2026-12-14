@@ -273,6 +273,7 @@ Future<void> main() async {
   final callCenter = CallCenter(
     repository: callRepository,
     sessionFactory: LiveKitCallSession.new,
+    notificationRepository: notificationRepository,
     session: session,
     apiBaseUrl: apiClient.baseUrl,
     authTokenProvider: () => apiClient.token,
