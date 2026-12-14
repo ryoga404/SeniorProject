@@ -60,7 +60,7 @@ class _LiveNotificationToastsState extends State<LiveNotificationToasts> {
 
   void _dismissFirst() {
     if (!mounted || _items.isEmpty) return;
-    setState(_items.removeAt(0));
+    setState(() => _items.removeAt(0));
     if (_items.isNotEmpty) _scheduleDismiss();
   }
 
