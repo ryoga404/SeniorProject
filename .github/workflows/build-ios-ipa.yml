@@ -1,0 +1,236 @@
+name: Build and Release iOS IPA (SideStore)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'リリースタグ（例: v1.0.0。空欄時は nexus/pubspec.yaml のバージョンから自動生成）'
+        required: false
+        type: string
+      release_notes:
+        description: 'リリースノート（空欄時は既定メッセージ）'
+        required: false
+        type: string
+      publish_release:
+        description: 'GitHub Releases 公開と gh-pages の source.json 更新を実行する'
+        required: false
+        default: true
+        type: boolean
+
+concurrency:
+  group: ios-ipa-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: macos-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Resolve release metadata
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_RELEASE_NOTES: ${{ inputs.release_notes }}
+          INPUT_PUBLISH_RELEASE: ${{ inputs.publish_release }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          if [ "$EVENT_NAME" = "push" ]; then
+            TAG="$REF_NAME"
+            PUBLISH_RELEASE="true"
+            PUBSPEC_BUILD=""
+          else
+            PUBSPEC_VER="$(grep -E '^version:' nexus/pubspec.yaml | head -n 1 | sed -E 's/^version:[[:space:]]*([^[:space:]#]+).*/\1/')"
+            PUBSPEC_BUILD=""
+            if [ -n "$INPUT_TAG" ]; then
+              TAG="$INPUT_TAG"
+            else
+              TAG="v${PUBSPEC_VER%%+*}"
+              case "$PUBSPEC_VER" in
+                *+*) PUBSPEC_BUILD="${PUBSPEC_VER#*+}" ;;
+              esac
+            fi
+            PUBLISH_RELEASE="${INPUT_PUBLISH_RELEASE:-true}"
+          fi
+
+          case "$TAG" in
+            v*) ;;
+            *) TAG="v$TAG" ;;
+          esac
+
+          RAW_VER="${TAG#v}"
+          case "$RAW_VER" in
+            *+*)
+              VERSION="${RAW_VER%%+*}"
+              BUILD_NUMBER="${RAW_VER#*+}"
+              ;;
+            *)
+              VERSION="$RAW_VER"
+              BUILD_NUMBER="${PUBSPEC_BUILD:-$RUN_NUMBER}"
+              ;;
+          esac
+
+          {
+            echo "tag=$TAG"
+            echo "version=$VERSION"
+            echo "build_number=$BUILD_NUMBER"
+            echo "publish_release=$PUBLISH_RELEASE"
+            echo "notes<<__EOF_NOTES__"
+            if [ -n "$INPUT_RELEASE_NOTES" ]; then
+              printf '%s\n' "$INPUT_RELEASE_NOTES"
+            else
+              printf 'Nexus %s リリース\n' "$TAG"
+            fi
+            echo "__EOF_NOTES__"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Read Flutter version from .fvmrc
+        id: fvm
+        run: echo "version=$(jq -r '.flutter' nexus/.fvmrc)" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ steps.fvm.outputs.version }}
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        working-directory: nexus
+        run: flutter pub get
+
+      - name: Build unsigned iOS release
+        working-directory: nexus
+        env:
+          API_BASE_URL: ${{ vars.API_BASE_URL }}
+        run: |
+          ARGS=(--release --no-codesign "--build-name=${{ steps.meta.outputs.version }}" "--build-number=${{ steps.meta.outputs.build_number }}")
+          if [ -n "$API_BASE_URL" ]; then
+            ARGS+=("--dart-define=API_BASE_URL=$API_BASE_URL")
+          fi
+          flutter build ios "${ARGS[@]}"
+
+      - name: Package unsigned IPA
+        id: ipa
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          APP_PATH="nexus/build/ios/iphoneos/Runner.app"
+          test -d "$APP_PATH"
+
+          BUNDLE_ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP_PATH/Info.plist")
+          if [ "$BUNDLE_ID" != "com.kcsk.nexus" ]; then
+            echo "Unexpected CFBundleIdentifier: $BUNDLE_ID"
+            exit 1
+          fi
+
+          STAGING_DIR="$(mktemp -d)"
+          mkdir -p "$STAGING_DIR/Payload"
+          cp -R "$APP_PATH" "$STAGING_DIR/Payload/Runner.app"
+          rm -rf "$STAGING_DIR/Payload/Runner.app/_CodeSignature"
+
+          IPA_NAME="Nexus-${VERSION}.ipa"
+          IPA_PATH="${GITHUB_WORKSPACE}/${IPA_NAME}"
+          rm -f "$IPA_PATH"
+          (cd "$STAGING_DIR" && zip -r -y "$IPA_PATH" Payload)
+          rm -rf "$STAGING_DIR"
+
+          IPA_SIZE=$(stat -f%z "$IPA_PATH")
+          IPA_SHA256=$(shasum -a 256 "$IPA_PATH" | awk '{print $1}')
+
+          {
+            echo "name=$IPA_NAME"
+            echo "path=$IPA_PATH"
+            echo "size=$IPA_SIZE"
+            echo "sha256=$IPA_SHA256"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: nexus-ios-ipa-${{ steps.meta.outputs.version }}
+          path: ${{ steps.ipa.outputs.path }}
+          retention-days: 7
+
+      - name: Publish GitHub Release
+        if: steps.meta.outputs.publish_release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          IPA_PATH: ${{ steps.ipa.outputs.path }}
+          NOTES: ${{ steps.meta.outputs.notes }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$IPA_PATH" --clobber
+          else
+            gh release create "$TAG" "$IPA_PATH" \
+              --target "$GITHUB_SHA" \
+              --title "Nexus $TAG" \
+              --notes "$NOTES"
+          fi
+
+      - name: Update source.json and deploy to gh-pages
+        if: steps.meta.outputs.publish_release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          BUILD_NUMBER: ${{ steps.meta.outputs.build_number }}
+          IPA_NAME: ${{ steps.ipa.outputs.name }}
+          IPA_SIZE: ${{ steps.ipa.outputs.size }}
+          IPA_SHA256: ${{ steps.ipa.outputs.sha256 }}
+          NOTES: ${{ steps.meta.outputs.notes }}
+        run: |
+          GH_PAGES_DIR="$(mktemp -d)"
+          REMOTE_URL="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+
+          if git ls-remote --exit-code --heads "$REMOTE_URL" gh-pages >/dev/null 2>&1; then
+            git clone --branch gh-pages --single-branch --depth 1 "$REMOTE_URL" "$GH_PAGES_DIR"
+          else
+            git init "$GH_PAGES_DIR"
+            git -C "$GH_PAGES_DIR" checkout -b gh-pages
+            git -C "$GH_PAGES_DIR" remote add origin "$REMOTE_URL"
+          fi
+
+          DOWNLOAD_URL=$(gh release view "$TAG" --json assets --jq ".assets[] | select(.name == \"${IPA_NAME}\") | .url")
+          if [ -z "$DOWNLOAD_URL" ]; then
+            DOWNLOAD_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${IPA_NAME}"
+          fi
+
+          python3 .github/scripts/update_source_json.py \
+            --template source.json \
+            --existing "$GH_PAGES_DIR/source.json" \
+            --output "$GH_PAGES_DIR/source.json" \
+            --info-plist nexus/ios/Runner/Info.plist \
+            --version "$VERSION" \
+            --build-version "$BUILD_NUMBER" \
+            --download-url "$DOWNLOAD_URL" \
+            --size "$IPA_SIZE" \
+            --sha256 "$IPA_SHA256" \
+            --min-os-version "15.0" \
+            --release-notes "$NOTES"
+
+          cp nexus/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-1024x1024@1x.png "$GH_PAGES_DIR/icon.png"
+          touch "$GH_PAGES_DIR/.nojekyll"
+
+          git -C "$GH_PAGES_DIR" config user.name "github-actions[bot]"
+          git -C "$GH_PAGES_DIR" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C "$GH_PAGES_DIR" add source.json icon.png .nojekyll
+
+          if ! git -C "$GH_PAGES_DIR" diff --cached --quiet; then
+            git -C "$GH_PAGES_DIR" commit -m "chore(ios): update source.json for ${TAG}"
+            git -C "$GH_PAGES_DIR" push origin gh-pages
+          fi
+
+          rm -rf "$GH_PAGES_DIR"

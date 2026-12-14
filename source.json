@@ -1,0 +1,32 @@
+{
+  "name": "Nexus",
+  "identifier": "com.kcsk.nexus.source",
+  "subtitle": "Nexus iOS アプリ配布ソース（SideStore / AltStore 向け）",
+  "description": "KCSK 令和8年度卒業研究プロジェクト Nexus の iOS アプリを SideStore / AltStore 経由でインストール・更新するためのソースです。",
+  "iconURL": "https://ryoga404.github.io/SeniorProject/icon.png",
+  "website": "https://github.com/ryoga404/SeniorProject",
+  "tintColor": "#3F51B5",
+  "sourceURL": "https://ryoga404.github.io/SeniorProject/source.json",
+  "apps": [
+    {
+      "name": "Nexus",
+      "bundleIdentifier": "com.kcsk.nexus",
+      "developerName": "KCSK SeniorProject",
+      "subtitle": "時間割・出席・チャット・通話対応のキャンパスアプリ",
+      "localizedDescription": "時間割管理、出席簿・PDF出力、クラスルーム、リアルタイムチャット・音声/ビデオ通話機能を備えた Flutter 製アプリ「Nexus」の iOS 版です。",
+      "iconURL": "https://ryoga404.github.io/SeniorProject/icon.png",
+      "tintColor": "#3F51B5",
+      "screenshotURLs": [],
+      "versions": [],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {
+          "NSCameraUsageDescription": "空間表示やチャットでのビデオ通話のためにカメラを使用します。",
+          "NSMicrophoneUsageDescription": "チャットでの音声通話・ビデオ通話のためにマイクを使用します。",
+          "NSMotionUsageDescription": "端末の姿勢に合わせて空間表示を調整するために使用します。"
+        }
+      }
+    }
+  ],
+  "news": []
+}
