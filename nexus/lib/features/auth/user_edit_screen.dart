@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../school_class/class_repository.dart';
 import 'auth_repository.dart';
+import 'password_confirmation_screen.dart';
 import 'student_course_picker.dart';
 import 'user.dart';
 
@@ -172,6 +173,16 @@ class _UserEditScreenState extends State<UserEditScreen> {
     });
 
     if (!(_formKey.currentState?.validate() ?? false)) return;
+
+    if (widget.updater.role.isAdmin) {
+      final confirmed = await requestPasswordConfirmation(
+        context,
+        repository: widget.repository,
+        userId: widget.updater.id,
+        message: '変更を保存するため、管理者パスワードを入力してください',
+      );
+      if (!mounted || confirmed != true) return;
+    }
 
     setState(() => _saving = true);
     try {

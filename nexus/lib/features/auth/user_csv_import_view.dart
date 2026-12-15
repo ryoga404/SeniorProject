@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../class_room/local_file_service.dart';
 import 'auth_repository.dart';
+import 'password_confirmation_screen.dart';
 import 'mono_form_theme.dart';
 import 'user.dart';
 import 'user_csv.dart';
@@ -117,6 +118,16 @@ class _UserCsvImportViewState extends State<UserCsvImportView> {
     if (_busy || parsed == null) return;
     final rows = parsed.validRows;
     if (rows.isEmpty) return;
+
+    if (widget.creator.role.isAdmin) {
+      final confirmed = await requestPasswordConfirmation(
+        context,
+        repository: widget.repository,
+        userId: widget.creator.id,
+        message: 'ユーザーを一括作成するため、管理者パスワードを入力してください',
+      );
+      if (!mounted || !confirmed) return;
+    }
 
     setState(() {
       _busy = true;

@@ -6,6 +6,8 @@ import '../records/attendance_rules.dart';
 import '../records/grade_scale.dart';
 import '../application/application_repository.dart';
 import '../application/approval_route_settings_view.dart';
+import '../auth/auth_repository.dart';
+import '../auth/password_confirmation_screen.dart';
 import '../shell/app_shell.dart';
 import '../shell/mono_list_widgets.dart';
 import 'academic_config.dart';
@@ -49,6 +51,7 @@ const Key kAttendanceSettingsSaveKey = ValueKey('attendance_settings_save');
 const Key kGradeCountDownKey = ValueKey('grade_count_down');
 const Key kGradeCountUpKey = ValueKey('grade_count_up');
 const Key kGradeCountValueKey = ValueKey('grade_count_value');
+const Key kGradeSettingsSaveKey = ValueKey('grade_settings_save');
 Key gradeValueKey(int index) => ValueKey('grade_value_$index');
 Key gradeDownKey(int index) => ValueKey('grade_down_$index');
 Key gradeUpKey(int index) => ValueKey('grade_up_$index');
@@ -98,6 +101,7 @@ class SettingsScreen extends StatelessWidget {
     this.loadUsedTermIds,
     this.loadMaxUsedGrade,
     this.applicationRepository,
+    this.authRepository,
     this.approvalActorUserId,
     this.isFeatureVisible,
     this.showFeatureToggles = true,
@@ -111,6 +115,8 @@ class SettingsScreen extends StatelessWidget {
 
   /// 承認ルートの保存先。[approvalActorUserId] と両方渡したとき（管理者のとき）だけ「承認ルート」タブを出す
   final ApplicationRepository? applicationRepository;
+
+  final AuthRepository? authRepository;
 
   /// 承認ルートを保存する人（管理者）のユーザーID
   final String? approvalActorUserId;
@@ -158,6 +164,21 @@ class SettingsScreen extends StatelessWidget {
     final approvalActor = approvalActorUserId;
     final showApprovalRoute =
         approvalRepository != null && approvalActor != null;
+    Future<bool> confirmAdminPassword() {
+      final repository = authRepository;
+      if (repository == null || approvalActor == null) {
+        return Future<bool>.value(false);
+      }
+      return requestPasswordConfirmation(
+        context,
+        repository: repository,
+        userId: approvalActor,
+        message: '設定を保存するため、管理者パスワードを入力してください',
+      );
+    }
+
+    final confirmBeforeAdminChange =
+        approvalActor == null ? null : confirmAdminPassword;
     final shellEmbedded = MobileShellHost.isEmbedded(context);
     if (attendance == null &&
         grade == null &&
@@ -176,6 +197,7 @@ class SettingsScreen extends StatelessWidget {
             ? _FeatureSettingsView(
                 settings: settings,
                 isFeatureVisible: isFeatureVisible,
+                confirmBeforeChange: confirmBeforeAdminChange,
               )
             : const MonoMessage('現在変更できる設定項目はありません'),
       );
@@ -187,15 +209,25 @@ class SettingsScreen extends StatelessWidget {
           _FeatureSettingsView(
             settings: settings,
             isFeatureVisible: isFeatureVisible,
+            confirmBeforeChange: confirmBeforeAdminChange,
           ),
         ),
       if (attendance != null)
         (
           SettingsSection.attendance,
-          _AttendanceSettingsView(settings: attendance),
+          _AttendanceSettingsView(
+            settings: attendance,
+            confirmBeforeSave: confirmBeforeAdminChange,
+          ),
         ),
       if (grade != null)
-        (SettingsSection.grade, _GradeSettingsView(settings: grade)),
+        (
+          SettingsSection.grade,
+          _GradeSettingsView(
+            settings: grade,
+            confirmBeforeChange: confirmBeforeAdminChange,
+          ),
+        ),
       if (academic != null)
         (
           SettingsSection.academic,
@@ -203,16 +235,24 @@ class SettingsScreen extends StatelessWidget {
             settings: academic,
             loadUsedTermIds: loadUsedTermIds,
             loadMaxUsedGrade: loadMaxUsedGrade,
+            onBeforeSave: confirmBeforeAdminChange,
           ),
         ),
       if (timetable != null)
-        (SettingsSection.timetable, TimetableSettingsView(settings: timetable)),
+        (
+          SettingsSection.timetable,
+          TimetableSettingsView(
+            settings: timetable,
+            onBeforeSave: confirmBeforeAdminChange,
+          ),
+        ),
       if (showApprovalRoute)
         (
           SettingsSection.approval,
           ApprovalRouteSettingsView(
             repository: approvalRepository,
             actorUserId: approvalActor,
+            onBeforeSave: confirmBeforeAdminChange,
           ),
         ),
       if (chat != null)
@@ -402,10 +442,15 @@ class _ThemeColorSettingsView extends StatelessWidget {
 
 /// 「機能追加」: 機能ごとの有効／無効
 class _FeatureSettingsView extends StatelessWidget {
-  const _FeatureSettingsView({required this.settings, this.isFeatureVisible});
+  const _FeatureSettingsView({
+    required this.settings,
+    this.isFeatureVisible,
+    this.confirmBeforeChange,
+  });
 
   final FeatureSettings settings;
   final bool Function(AppFeature feature)? isFeatureVisible;
+  final Future<bool> Function()? confirmBeforeChange;
 
   @override
   Widget build(BuildContext context) {
@@ -441,7 +486,11 @@ class _FeatureSettingsView extends StatelessWidget {
                   secondary: Icon(feature.icon),
                   title: Text(feature.label),
                   value: settings.isEnabled(feature),
-                  onChanged: (value) => settings.setEnabled(feature, value),
+                  onChanged: (value) async {
+                    final confirm = confirmBeforeChange;
+                    if (confirm != null && !await confirm()) return;
+                    settings.setEnabled(feature, value);
+                  },
                 ),
           ],
         );
@@ -452,9 +501,13 @@ class _FeatureSettingsView extends StatelessWidget {
 
 /// 「出席設定」: 換算ルールおよび遅刻・早退の自動反映上限時間（分）
 class _AttendanceSettingsView extends StatefulWidget {
-  const _AttendanceSettingsView({required this.settings});
+  const _AttendanceSettingsView({
+    required this.settings,
+    this.confirmBeforeSave,
+  });
 
   final AttendanceSettings settings;
+  final Future<bool> Function()? confirmBeforeSave;
 
   @override
   State<_AttendanceSettingsView> createState() =>
@@ -490,6 +543,9 @@ class _AttendanceSettingsViewState extends State<_AttendanceSettingsView> {
   }
 
   Future<void> _save() async {
+    final confirm = widget.confirmBeforeSave;
+    if (confirm != null && !await confirm()) return;
+    if (!mounted) return;
     setState(() {
       _saving = true;
       _error = null;
@@ -779,9 +835,13 @@ class _GradeBandDraft {
 
 /// 「成績設定」: 段階数・評価名（秀優良可不可 / 54321 など）・基準点を自由に設定する
 class _GradeSettingsView extends StatefulWidget {
-  const _GradeSettingsView({required this.settings});
+  const _GradeSettingsView({
+    required this.settings,
+    this.confirmBeforeChange,
+  });
 
   final GradeSettings settings;
+  final Future<bool> Function()? confirmBeforeChange;
 
   @override
   State<_GradeSettingsView> createState() => _GradeSettingsViewState();
@@ -789,7 +849,7 @@ class _GradeSettingsView extends StatefulWidget {
 
 class _GradeSettingsViewState extends State<_GradeSettingsView> {
   late List<_GradeBandDraft> _drafts;
-  bool _updating = false;
+  bool _saving = false;
 
   @override
   void initState() {
@@ -821,10 +881,11 @@ class _GradeSettingsViewState extends State<_GradeSettingsView> {
   }
 
   void _onSettingsChanged() {
-    if (!mounted || _updating) return;
-    if (_draftScale().normalized() == widget.settings.scale) return;
+    if (!mounted || _dirty) return;
     setState(() => _loadFrom(widget.settings.scale));
   }
+
+  bool get _dirty => _draftScale().normalized() != widget.settings.scale;
 
   GradeScale _draftScale() => GradeScale(
     bands: [
@@ -836,20 +897,28 @@ class _GradeSettingsViewState extends State<_GradeSettingsView> {
     ],
   );
 
-  void _commitIfValid() {
+  Future<void> _save() async {
+    if (_saving) return;
     final candidate = _draftScale().normalized();
-    if (candidate.validate() != null) return;
-    _updating = true;
+    if (candidate.validate() != null || !_dirty) return;
+    final confirm = widget.confirmBeforeChange;
+    if (confirm != null && !await confirm()) return;
+    if (!mounted) return;
+    setState(() => _saving = true);
     try {
       widget.settings.setScale(candidate);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('成績設定を保存しました')),
+        );
+      }
     } finally {
-      _updating = false;
+      if (mounted) setState(() => _saving = false);
     }
   }
 
   void _applyScale(GradeScale next) {
     setState(() => _loadFrom(next));
-    _commitIfValid();
   }
 
   void _setLevelCount(int nextCount) {
@@ -865,7 +934,6 @@ class _GradeSettingsViewState extends State<_GradeSettingsView> {
     setState(() {
       _drafts[index].minScore = updated.bands[index].minScore;
     });
-    _commitIfValid();
   }
 
   Future<void> _editThresholdDialog(int index, int min, int max) async {
@@ -900,7 +968,7 @@ class _GradeSettingsViewState extends State<_GradeSettingsView> {
     return ListenableBuilder(
       listenable: widget.settings,
       builder: (context, _) {
-        final activeScale = widget.settings.scale;
+        final activeScale = _draftScale().normalized();
         final summaryParts = [
           for (var i = 0; i < activeScale.bands.length - 1; i++)
             '${activeScale.bands[i].label} ${activeScale.bands[i].minScore}点以上',
@@ -1004,7 +1072,6 @@ class _GradeSettingsViewState extends State<_GradeSettingsView> {
                 ),
                 onLabelChanged: (_) {
                   setState(() {});
-                  _commitIfValid();
                 },
                 onDelete: canDelete ? () => _removeAt(i) : null,
               ),
@@ -1014,7 +1081,6 @@ class _GradeSettingsViewState extends State<_GradeSettingsView> {
               controller: _drafts.last.controller,
               onLabelChanged: (_) {
                 setState(() {});
-                _commitIfValid();
               },
               onDelete: canDelete ? () => _removeAt(_drafts.length - 1) : null,
             ),
@@ -1025,6 +1091,14 @@ class _GradeSettingsViewState extends State<_GradeSettingsView> {
                 '現在の設定: ${summaryParts.join(' / ')}。\n'
                 '個人の成績表（PDF）や成績一覧の「評価」にこの基準が使われます。',
                 style: noteStyle,
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: FilledButton(
+                key: kGradeSettingsSaveKey,
+                onPressed: _saving || !_dirty || problem != null ? null : _save,
+                child: Text(_saving ? '保存中…' : '成績設定を保存'),
               ),
             ),
           ],

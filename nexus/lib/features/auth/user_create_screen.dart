@@ -12,6 +12,7 @@ import 'auth_repository.dart';
 import 'birth_date_input_formatter.dart';
 import 'kana_auto_fill.dart';
 import 'mono_form_theme.dart';
+import 'password_confirmation_screen.dart';
 import 'postal_code_lookup.dart';
 import 'student_course_picker.dart';
 import 'user.dart';
@@ -44,7 +45,7 @@ const Key kNewUserTabsKey = ValueKey('new_user_tabs');
 
 /// ユーザー作成画面。作れる役割は作る人の役割で決まる。
 ///
-/// - 管理者: 教員(すべての職種)と学生
+/// - 管理者: 管理者（最大3人）、教員（すべての職種）と学生
 /// - 教員（上位）: 教員（通常）・就職・事務・広報
 /// - 教員（通常）: 学生のみ
 /// - それ以外: 作れない
@@ -135,7 +136,8 @@ class _UserCreateScreenState extends State<UserCreateScreen> {
 
   List<UserRole> get _roles {
     final roles = widget.creator.role.creatableRoles;
-    if (widget.creator.role.isAdmin && (_adminCount ?? 0) >= 3) {
+    if (widget.creator.role.isAdmin &&
+        (_adminCount ?? 0) >= kMaxAdminUsers) {
       return roles.where((role) => role != UserRole.admin).toList();
     }
     return roles;
@@ -192,7 +194,7 @@ class _UserCreateScreenState extends State<UserCreateScreen> {
       if (!mounted) return;
       setState(() {
         _adminCount = users.where((user) => user.role.isAdmin).length;
-        if (_adminCount! >= 3 && _role == UserRole.admin) {
+        if (_adminCount! >= kMaxAdminUsers && _role == UserRole.admin) {
           _role = _roles.first;
         }
       });
@@ -288,6 +290,16 @@ class _UserCreateScreenState extends State<UserCreateScreen> {
             .showSnackBar(SnackBar(content: Text(e.message)));
         return;
       }
+    }
+
+    if (widget.creator.role.isAdmin) {
+      final confirmed = await requestPasswordConfirmation(
+        context,
+        repository: widget.repository,
+        userId: widget.creator.id,
+        message: 'ユーザーを作成するため、管理者パスワードを入力してください',
+      );
+      if (!mounted || !confirmed) return;
     }
 
     setState(() => _saving = true);
@@ -563,7 +575,11 @@ class _UserCreateScreenState extends State<UserCreateScreen> {
                     for (final role in _roles)
                       DropdownMenuItem<UserRole>(
                         value: role,
-                        child: Text(role.label),
+                        child: Text(
+                          role == UserRole.admin
+                              ? '管理者（最大${kMaxAdminUsers}人）'
+                              : role.label,
+                        ),
                       ),
                   ],
                   onChanged: _saving
@@ -584,9 +600,12 @@ class _UserCreateScreenState extends State<UserCreateScreen> {
               ),
               if (widget.creator.role.isAdmin)
                 Text(
-                  _adminCount != null && _adminCount! >= 3
-                      ? '管理者は上限の3人に達しています'
-                      : '管理者は全体で最大3人まで作成できます',
+                  _adminCount != null && _adminCount! >= kMaxAdminUsers
+                      ? '管理者は上限の${kMaxAdminUsers}人に達しています'
+                      : _adminCount == null
+                      ? '管理者は全体で最大${kMaxAdminUsers}人まで作成できます'
+                      : '管理者は全体で最大${kMaxAdminUsers}人まで作成できます'
+                            '（現在 $_adminCount 人）',
                   style: muted,
                 ),
             ]),

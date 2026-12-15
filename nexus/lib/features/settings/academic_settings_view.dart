@@ -31,6 +31,7 @@ class AcademicSettingsView extends StatefulWidget {
     required this.settings,
     this.loadUsedTermIds,
     this.loadMaxUsedGrade,
+    this.onBeforeSave,
   });
 
   final AcademicSettings settings;
@@ -40,6 +41,8 @@ class AcademicSettingsView extends StatefulWidget {
 
   /// 科目で使われている学年の最大を返す。渡すと、それより学年の数を減らせない
   final Future<int> Function()? loadMaxUsedGrade;
+
+  final Future<bool> Function()? onBeforeSave;
 
   @override
   State<AcademicSettingsView> createState() => _AcademicSettingsViewState();
@@ -167,6 +170,9 @@ class _AcademicSettingsViewState extends State<AcademicSettingsView> {
     if (_saving) return;
     final next = _draft();
     if (next.validate() != null) return;
+    final beforeSave = widget.onBeforeSave;
+    if (beforeSave != null && !await beforeSave()) return;
+    if (!mounted) return;
     final original = widget.settings.config;
     setState(() => _saving = true);
     try {

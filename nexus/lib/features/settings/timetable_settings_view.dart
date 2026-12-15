@@ -8,9 +8,14 @@ const Key kTimetablePeriodRemoveKey = ValueKey('timetable_period_remove');
 const Key kTimetablePeriodSaveKey = ValueKey('timetable_period_save');
 
 class TimetableSettingsView extends StatefulWidget {
-  const TimetableSettingsView({super.key, required this.settings});
+  const TimetableSettingsView({
+    super.key,
+    required this.settings,
+    this.onBeforeSave,
+  });
 
   final TimetablePeriodSettings settings;
+  final Future<bool> Function()? onBeforeSave;
 
   @override
   State<TimetableSettingsView> createState() => _TimetableSettingsViewState();
@@ -72,6 +77,9 @@ class _TimetableSettingsViewState extends State<TimetableSettingsView> {
       setState(() => _error = problem);
       return;
     }
+    final beforeSave = widget.onBeforeSave;
+    if (beforeSave != null && !await beforeSave()) return;
+    if (!mounted) return;
     setState(() {
       _saving = true;
       _error = null;

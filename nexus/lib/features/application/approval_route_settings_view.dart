@@ -28,12 +28,15 @@ class ApprovalRouteSettingsView extends StatefulWidget {
     super.key,
     required this.repository,
     required this.actorUserId,
+    this.onBeforeSave,
   });
 
   final ApplicationRepository repository;
 
   /// 保存する人（管理者）のユーザーID
   final String actorUserId;
+
+  final Future<bool> Function()? onBeforeSave;
 
   @override
   State<ApprovalRouteSettingsView> createState() =>
@@ -90,6 +93,9 @@ class _ApprovalRouteSettingsViewState extends State<ApprovalRouteSettingsView> {
   Future<void> _save() async {
     final steps = _steps;
     if (steps == null || _saving) return;
+    final beforeSave = widget.onBeforeSave;
+    if (beforeSave != null && !await beforeSave()) return;
+    if (!mounted) return;
     setState(() {
       _saving = true;
       _error = null;

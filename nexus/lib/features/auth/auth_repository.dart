@@ -798,7 +798,8 @@ class InMemoryAuthRepository implements AuthRepository {
   AppUser _add(NewUser input) {
     validateNewUser(input);
     if (input.role == UserRole.admin &&
-        _users.values.where((u) => u.user.role.isAdmin).length >= 3) {
+        _users.values.where((u) => u.user.role.isAdmin).length >=
+            kMaxAdminUsers) {
       throw const AdminLimitReachedException();
     }
     final emails = input.emails;

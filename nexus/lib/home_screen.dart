@@ -928,6 +928,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ? widget.applicationRepository
             : null,
         approvalActorUserId: isAdmin ? user?.id : null,
+        authRepository: isAdmin ? widget.session?.repository : null,
         // そのロールで使わない機能は、切り替えの項目にも出さない
         isFeatureVisible: (feature) => _featureVisibleTo(feature, user),
         // 学生は機能の切り替えをしない（設定画面は白紙）
