@@ -518,6 +518,136 @@ class AuthRoutesTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(body["profile"]["courseIds"], ["AI", "IS"])
 
+    def test_create_additional_admin_enforces_limit_of_three(self) -> None:
+        admin = {"user_id": "u-admin-1", "role": "admin"}
+        senior = {"user_id": "u-senior", "role": "teacher_senior"}
+        body = {
+            "role": "admin",
+            "email": "admin2@example.com",
+            "password": "password1",
+            "displayName": "管理者 二郎",
+        }
+
+        # 1. Non-admin cannot create admin
+        with self.assertRaises(ApiError) as ctx_perm:
+            auth_routes.handle("POST", "/users", body, {}, senior)
+        self.assertEqual(ctx_perm.exception.status_code, 403)
+        self.assertEqual(ctx_perm.exception.code, "USER_PERMISSION_DENIED")
+
+        # 2. Admin can create another admin while total < 3 (acquires advisory lock)
+        exec_calls: list[str] = []
+
+        def fake_query_ok(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
+            if "COUNT(*) AS count FROM users WHERE role = 'admin'" in sql:
+                return {"count": 2}
+            return None
+
+        with mock.patch.object(db, "transaction", _fake_tx), \
+             mock.patch.object(db, "query_one", side_effect=fake_query_ok), \
+             mock.patch.object(db, "execute", side_effect=lambda sql, *args, **kwargs: exec_calls.append(sql) or 1):
+            status, resp = auth_routes.handle("POST", "/users", body, {}, admin)  # type: ignore[misc]
+        self.assertEqual(status, 201)
+        self.assertEqual(resp["user"]["role"], "admin")
+        self.assertEqual(resp["user"]["displayName"], "管理者 二郎")
+        self.assertTrue(any("pg_advisory_xact_lock" in sql for sql in exec_calls))
+
+        # 3. Admin creation fails with 409 ADMIN_LIMIT_REACHED when 3 admins already exist
+        def fake_query_full(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
+            if "COUNT(*) AS count FROM users WHERE role = 'admin'" in sql:
+                return {"count": 3}
+            return None
+
+        with mock.patch.object(db, "transaction", _fake_tx), \
+             mock.patch.object(db, "query_one", side_effect=fake_query_full), \
+             mock.patch.object(db, "execute") as mock_exec:
+            with self.assertRaises(ApiError) as ctx_limit:
+                auth_routes.handle("POST", "/users", body, {}, admin)
+        self.assertEqual(ctx_limit.exception.status_code, 409)
+        self.assertEqual(ctx_limit.exception.code, "ADMIN_LIMIT_REACHED")
+        self.assertFalse(any("INSERT INTO users" in call.args[0] for call in mock_exec.call_args_list))
+
+    def test_update_user_role_change_permissions(self) -> None:
+        admin = {"user_id": "u-admin", "role": "admin"}
+        senior = {"user_id": "u-senior", "role": "teacher_senior"}
+        teacher = {"user_id": "u-teacher", "role": "teacher"}
+
+        # 1. Teacher can change role between subordinate teacher roles (teacher_clerk -> teacher_publicity)
+        def fake_update_clerk(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
+            if "FROM users WHERE user_id" in sql:
+                return {"user_id": "u-clerk", "role": "teacher_clerk"}
+            return None
+
+        with mock.patch.object(db, "transaction", _fake_tx), \
+             mock.patch.object(db, "query_one", side_effect=fake_update_clerk), \
+             mock.patch.object(db, "execute", return_value=1):
+            status, resp = auth_routes.handle(
+                "PUT",
+                "/users/u-clerk",
+                {
+                    "role": "teacher_publicity",
+                    "email": "clerk@example.com",
+                    "lastName": "鈴木",
+                    "firstName": "一郎",
+                    "number": "T010",
+                },
+                {},
+                teacher,
+            )  # type: ignore[misc]
+        self.assertEqual(status, 200)
+        self.assertEqual(resp["user"]["role"], "teacher_publicity")
+
+        # 2. Denied role changes
+        denied_cases = [
+            (senior, "u-t", "teacher", "teacher_senior"),
+            (admin, "u-t", "teacher", "admin"),
+            (admin, "u-a", "admin", "teacher"),
+            (admin, "u-s", "student", "teacher"),
+            (admin, "u-t", "teacher", "student"),
+        ]
+        for actor, target_uid, cur_role, next_role in denied_cases:
+            with mock.patch.object(db, "query_one", return_value={"user_id": target_uid, "role": cur_role}):
+                with self.assertRaises(ApiError) as ctx:
+                    auth_routes.handle(
+                        "PUT",
+                        f"/users/{target_uid}",
+                        {
+                            "role": next_role,
+                            "email": "user@example.com",
+                            "lastName": "山田",
+                            "firstName": "花子",
+                            "number": "U100",
+                            "displayName": "管理者",
+                        },
+                        {},
+                        actor,
+                    )
+            self.assertEqual(ctx.exception.status_code, 403, f"Expected 403 for {actor['role']}: {cur_role}->{next_role}")
+            self.assertEqual(ctx.exception.code, "USER_PERMISSION_DENIED")
+
+        # 3. Admin can update another admin without changing role
+        def fake_update_admin(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
+            if "FROM users WHERE user_id" in sql:
+                return {"user_id": "u-admin-2", "role": "admin"}
+            return None
+
+        with mock.patch.object(db, "transaction", _fake_tx), \
+             mock.patch.object(db, "query_one", side_effect=fake_update_admin), \
+             mock.patch.object(db, "execute", return_value=1):
+            status, resp = auth_routes.handle(
+                "PUT",
+                "/users/u-admin-2",
+                {
+                    "role": "admin",
+                    "email": "admin2@example.com",
+                    "displayName": "管理者 二郎（更新）",
+                },
+                {},
+                admin,
+            )  # type: ignore[misc]
+        self.assertEqual(status, 200)
+        self.assertEqual(resp["user"]["role"], "admin")
+        self.assertEqual(resp["user"]["displayName"], "管理者 二郎（更新）")
+
 
 class SchoolClassRoutesTest(unittest.TestCase):
     def test_update_course_rejects_invalid_years(self) -> None:
