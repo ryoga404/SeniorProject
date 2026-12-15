@@ -70,12 +70,14 @@ def can_create_role(creator_role: str, target_role: str) -> bool:
 
 
 def can_change_role(actor_role: str, current_role: str, target_role: str) -> bool:
+    if current_role not in ROLE_LEVEL or target_role not in ROLE_LEVEL:
+        return False
     if current_role == "student" or target_role == "student":
         return False
     actor_level = ROLE_LEVEL.get(actor_role, 0)
     return (
-        actor_level > ROLE_LEVEL.get(current_role, 0)
-        and actor_level > ROLE_LEVEL.get(target_role, 0)
+        actor_level > ROLE_LEVEL[current_role]
+        and actor_level > ROLE_LEVEL[target_role]
     )
 
 

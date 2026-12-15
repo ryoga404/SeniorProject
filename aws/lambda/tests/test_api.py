@@ -47,13 +47,28 @@ class AuthJwtTest(unittest.TestCase):
 
 class CommonHelpersTest(unittest.TestCase):
     def test_role_creation_matrix(self) -> None:
+        self.assertTrue(common.can_create_role("admin", "admin"))
         self.assertTrue(common.can_create_role("admin", "teacher_senior"))
         self.assertTrue(common.can_create_role("admin", "student"))
+        self.assertFalse(common.can_create_role("teacher_senior", "admin"))
         self.assertFalse(common.can_create_role("teacher_senior", "student"))
         self.assertTrue(common.can_create_role("teacher_senior", "teacher"))
         self.assertTrue(common.can_create_role("teacher", "student"))
         self.assertFalse(common.can_create_role("teacher_clerk", "student"))
         self.assertFalse(common.can_create_role("student", "student"))
+
+    def test_role_change_matrix(self) -> None:
+        self.assertTrue(common.can_change_role("admin", "teacher", "teacher_senior"))
+        self.assertTrue(common.can_change_role("teacher_senior", "teacher", "teacher_career"))
+        self.assertTrue(common.can_change_role("teacher", "teacher_clerk", "teacher_publicity"))
+        # Same or higher rank, admin promotion/demotion, and any student involvement are denied
+        self.assertFalse(common.can_change_role("teacher_senior", "teacher", "teacher_senior"))
+        self.assertFalse(common.can_change_role("teacher", "teacher_senior", "teacher_clerk"))
+        self.assertFalse(common.can_change_role("admin", "teacher", "admin"))
+        self.assertFalse(common.can_change_role("admin", "admin", "teacher"))
+        self.assertFalse(common.can_change_role("admin", "student", "teacher"))
+        self.assertFalse(common.can_change_role("admin", "teacher", "student"))
+        self.assertFalse(common.can_change_role("admin", "unknown", "teacher"))
 
     def test_normalize_kana_and_phone(self) -> None:
         self.assertEqual(common.normalize_kana("ヤマダ タロウ"), "やまだ たろう")
