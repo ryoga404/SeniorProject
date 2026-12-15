@@ -258,7 +258,7 @@ class _UserEditScreenState extends State<UserEditScreen> {
                   children: [
                     // ロール表示 / 選択
                     if (widget.user.role.isTeacher &&
-                        widget.updater.role.isAdmin) ...[
+                        widget.updater.role.level > widget.user.role.level) ...[
                       DropdownButtonFormField<UserRole>(
                         key: kEditUserRoleKey,
                         value: _role,
@@ -269,6 +269,7 @@ class _UserEditScreenState extends State<UserEditScreen> {
                         ),
                         items: [
                           for (final r in UserRole.teacherRoles)
+                            if (widget.updater.role.level > r.level)
                             DropdownMenuItem(value: r, child: Text(r.label)),
                         ],
                         onChanged: (value) {

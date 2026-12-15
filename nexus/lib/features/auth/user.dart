@@ -96,6 +96,14 @@ enum UserRole {
   /// この役割のユーザーが、[target] の役割のユーザーを作れるか
   bool canCreate(UserRole target) => creatableRoles.contains(target);
 
+  /// この役割が、[current] のユーザーを [target] へ変更できるか。
+  /// 学生は学生ロール固定とし、変更元・変更先の両方が自分より下位の場合だけ許可する。
+  bool canChangeRole(UserRole current, UserRole target) =>
+      !current.isStudent &&
+      !target.isStudent &&
+      level > current.level &&
+      level > target.level;
+
   /// この役割が作れる役割。教員の職種は上位から順、最後に学生。
   ///
   /// - 管理者: 教員すべてと学生
@@ -105,7 +113,7 @@ enum UserRole {
   List<UserRole> get creatableRoles {
     switch (this) {
       case UserRole.admin:
-        return const [...teacherRoles, UserRole.student];
+        return const [...teacherRoles, UserRole.student, UserRole.admin];
       case UserRole.seniorTeacher:
         return const [teacher, careerTeacher, clerkTeacher, publicityTeacher];
       case UserRole.teacher:

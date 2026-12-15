@@ -70,6 +70,11 @@ class DuplicateUserNumberException extends AuthException {
     : super('番号「$number」は既に登録されています');
 }
 
+/// 登録できる管理者の上限（3人）に達した
+class AdminLimitReachedException extends AuthException {
+  const AdminLimitReachedException() : super('管理者は最大3人まで登録できます');
+}
+
 /// 自分と同じか上の役割のユーザーは作れない
 class UserPermissionDeniedException extends AuthException {
   UserPermissionDeniedException(UserRole creator, UserRole target)
@@ -720,7 +725,11 @@ class InMemoryAuthRepository implements AuthRepository {
     final existing = _users[userId];
     if (existing == null) throw const InvalidCredentialsException();
 
-    if (!updaterRole.isAdmin && !updaterRole.canCreate(data.role)) {
+    if (data.role != existing.user.role) {
+      if (!updaterRole.canChangeRole(existing.user.role, data.role)) {
+        throw UserPermissionDeniedException(updaterRole, data.role);
+      }
+    } else if (!updaterRole.isAdmin && !updaterRole.canCreate(data.role)) {
       throw UserPermissionDeniedException(updaterRole, data.role);
     }
 
@@ -788,6 +797,10 @@ class InMemoryAuthRepository implements AuthRepository {
 
   AppUser _add(NewUser input) {
     validateNewUser(input);
+    if (input.role == UserRole.admin &&
+        _users.values.where((u) => u.user.role.isAdmin).length >= 3) {
+      throw const AdminLimitReachedException();
+    }
     final emails = input.emails;
     final number = input.number.trim();
     for (final e in emails) {

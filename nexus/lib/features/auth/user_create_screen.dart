@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -122,6 +124,7 @@ class _UserCreateScreenState extends State<UserCreateScreen> {
   late final PostalCodeLookup _postalLookup;
   bool _obscure = true;
   bool _saving = false;
+  int? _adminCount;
   String? _emailError;
   String? _numberError;
 
@@ -130,7 +133,13 @@ class _UserCreateScreenState extends State<UserCreateScreen> {
   String? _postalMessage;
   int _postalRequest = 0;
 
-  List<UserRole> get _roles => widget.creator.role.creatableRoles;
+  List<UserRole> get _roles {
+    final roles = widget.creator.role.creatableRoles;
+    if (widget.creator.role.isAdmin && (_adminCount ?? 0) >= 3) {
+      return roles.where((role) => role != UserRole.admin).toList();
+    }
+    return roles;
+  }
 
   bool get _needsPersonal => _role != UserRole.admin;
 
@@ -171,9 +180,25 @@ class _UserCreateScreenState extends State<UserCreateScreen> {
     super.initState();
     // 作れる役割の先頭（作れない役割のときは、画面側で案内を出す）
     _role = _roles.isEmpty ? UserRole.student : _roles.first;
+    if (widget.creator.role.isAdmin) unawaited(_loadAdminCount());
     _lastKanaFill = KanaAutoFill(source: _lastName, target: _lastKana);
     _firstKanaFill = KanaAutoFill(source: _firstName, target: _firstKana);
     _postalLookup = widget.postalLookup ?? ZipCloudPostalCodeLookup();
+  }
+
+  Future<void> _loadAdminCount() async {
+    try {
+      final users = await widget.repository.allUsers();
+      if (!mounted) return;
+      setState(() {
+        _adminCount = users.where((user) => user.role.isAdmin).length;
+        if (_adminCount! >= 3 && _role == UserRole.admin) {
+          _role = _roles.first;
+        }
+      });
+    } catch (_) {
+      // 作成時の上限判定はサーバーでも行う。
+    }
   }
 
   @override
@@ -557,6 +582,13 @@ class _UserCreateScreenState extends State<UserCreateScreen> {
                 '${widget.creator.role.label}が作成できるのは、${_roles.map((r) => r.label).join('・')}です',
                 style: muted,
               ),
+              if (widget.creator.role.isAdmin)
+                Text(
+                  _adminCount != null && _adminCount! >= 3
+                      ? '管理者は上限の3人に達しています'
+                      : '管理者は全体で最大3人まで作成できます',
+                  style: muted,
+                ),
             ]),
             if (_needsPersonal) ...[
               _section('基本情報', [

@@ -32,6 +32,8 @@ class ApiAuthRepository implements AuthRepository {
         throw DuplicateUserNumberException(
           (e.details['number'] as String?) ?? '',
         );
+      case 'ADMIN_LIMIT_REACHED':
+        throw const AdminLimitReachedException();
       case 'USER_PERMISSION_DENIED':
         final creator = e.details['creatorRole'] as String?;
         final target = e.details['targetRole'] as String?;
