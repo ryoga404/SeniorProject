@@ -13,7 +13,9 @@ import s3_media
 from errors import ApiError
 from routes.common import (
     MAX_IMAGE_BYTES,
+    MAX_ADMIN_USERS,
     ROLE_LEVEL,
+    can_change_role,
     can_create_role,
     is_admin,
     is_student,
@@ -206,6 +208,19 @@ def _create_user_internal(data: dict[str, Any], initial_setup: bool = False) -> 
             existing_any = db.query_one("SELECT user_id FROM users LIMIT 1", tx_id=tx)
             if existing_any:
                 raise ApiError(409, "INITIAL_SETUP_ALREADY_DONE", "初期設定は完了しています")
+        elif is_admin(role):
+            # 同時作成時にも3人を超えないよう、管理者作成をトランザクション単位で直列化する。
+            db.execute("SELECT pg_advisory_xact_lock(72901524031)", tx_id=tx)
+            admin_count = db.query_one(
+                "SELECT COUNT(*) AS count FROM users WHERE role = 'admin'",
+                tx_id=tx,
+            )
+            if admin_count and int(admin_count["count"]) >= MAX_ADMIN_USERS:
+                raise ApiError(
+                    409,
+                    "ADMIN_LIMIT_REACHED",
+                    f"管理者は最大{MAX_ADMIN_USERS}人まで登録できます",
+                )
 
         for _, addr in emails:
             same = db.query_one(
@@ -632,10 +647,14 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
             new_role = str(body.get("role") or "")
             if new_role not in ROLE_LEVEL:
                 raise ApiError(400, "INVALID_USER_INPUT", "役割が不正です")
-            if not is_admin(caller["role"]) and (
-                not can_create_role(caller["role"], existing["role"])
-                or not can_create_role(caller["role"], new_role)
-            ):
+            role_changed = new_role != existing["role"]
+            can_update_target = (
+                can_change_role(caller["role"], existing["role"], new_role)
+                if role_changed
+                else is_admin(caller["role"])
+                or can_create_role(caller["role"], existing["role"])
+            )
+            if not can_update_target:
                 raise ApiError(
                     403,
                     "USER_PERMISSION_DENIED",

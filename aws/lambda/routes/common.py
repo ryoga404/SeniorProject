@@ -28,7 +28,7 @@ TEACHER_ROLES = frozenset({
 })
 
 CREATABLE_ROLES: dict[str, frozenset[str]] = {
-    "admin": TEACHER_ROLES | {"student"},
+    "admin": TEACHER_ROLES | {"student", "admin"},
     "teacher_senior": frozenset({"teacher", "teacher_career", "teacher_clerk", "teacher_publicity"}),
     "teacher": frozenset({"student"}),
     "teacher_career": frozenset(),
@@ -46,6 +46,7 @@ MAX_CHAT_GROUP_MEMBERS = 50
 MIN_CHAT_GROUP_MEMBERS_AFTER_REMOVAL = 2
 CLASS_REACTION_EMOJIS = ("👍", "❤️", "😊", "🎉", "👀")
 CLASS_POST_TAGS = ("important", "deadline")
+MAX_ADMIN_USERS = 3
 
 
 def is_admin(role: str) -> bool:
@@ -66,6 +67,16 @@ def is_staff(role: str) -> bool:
 
 def can_create_role(creator_role: str, target_role: str) -> bool:
     return target_role in CREATABLE_ROLES.get(creator_role, frozenset())
+
+
+def can_change_role(actor_role: str, current_role: str, target_role: str) -> bool:
+    if current_role == "student" or target_role == "student":
+        return False
+    actor_level = ROLE_LEVEL.get(actor_role, 0)
+    return (
+        actor_level > ROLE_LEVEL.get(current_role, 0)
+        and actor_level > ROLE_LEVEL.get(target_role, 0)
+    )
 
 
 def can_manage_class(created_by: str | None, actor_id: str | None, actor_role: str | None) -> bool:

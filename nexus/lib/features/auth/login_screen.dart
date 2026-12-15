@@ -268,11 +268,17 @@ class _LoginScreenState extends State<LoginScreen> {
   Widget build(BuildContext context) {
     final theme = monoFormTheme(Theme.of(context));
     final setup = _setup;
+    final dark = theme.brightness == Brightness.dark;
+    final surface = dark ? theme.colorScheme.surfaceContainerHigh : Colors.white;
+    final borderColor = dark ? theme.colorScheme.outlineVariant : kMonoLine;
+    final mutedForeground = dark
+        ? theme.colorScheme.onSurfaceVariant
+        : kMonoGrey;
 
     return Theme(
       data: theme,
       child: Scaffold(
-        backgroundColor: kMonoBackground,
+        backgroundColor: dark ? theme.colorScheme.surface : kMonoBackground,
         body: SafeArea(
           child: LayoutBuilder(
             builder: (context, constraints) {
@@ -294,9 +300,9 @@ class _LoginScreenState extends State<LoginScreen> {
                       child: Container(
                         padding: EdgeInsets.all(compact ? 22 : 32),
                         decoration: BoxDecoration(
-                          color: Colors.white,
+                          color: surface,
                           borderRadius: BorderRadius.circular(24),
-                          border: Border.all(color: kMonoLine),
+                          border: Border.all(color: borderColor),
                           boxShadow: const [
                             BoxShadow(
                               color: Color(0x0A000000),
@@ -316,7 +322,9 @@ class _LoginScreenState extends State<LoginScreen> {
                                   width: 76,
                                   height: 76,
                                   decoration: BoxDecoration(
-                                    color: kMonoSoft,
+                                    color: dark
+                                        ? theme.colorScheme.surfaceContainerHighest
+                                        : kMonoSoft,
                                     borderRadius: BorderRadius.circular(22),
                                   ),
                                   child: Center(
@@ -351,7 +359,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                 _guide(),
                                 textAlign: TextAlign.center,
                                 style: theme.textTheme.bodyMedium?.copyWith(
-                                  color: kMonoGrey,
+                                  color: mutedForeground,
                                   height: 1.5,
                                 ),
                               ),
@@ -658,6 +666,12 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   List<Widget> _loginFields(ThemeData theme) {
+    final dark = theme.brightness == Brightness.dark;
+    final surface = dark ? theme.colorScheme.surfaceContainerHigh : Colors.white;
+    final borderColor = dark ? theme.colorScheme.outlineVariant : kMonoLine;
+    final mutedForeground = dark
+        ? theme.colorScheme.onSurfaceVariant
+        : kMonoGrey;
     switch (_step) {
       case _Step.email:
         return [
@@ -684,10 +698,14 @@ class _LoginScreenState extends State<LoginScreen> {
             Container(
               margin: const EdgeInsets.only(bottom: 8),
               decoration: BoxDecoration(
-                color: d.kind == _selected ? kMonoSoft : Colors.white,
+                color: d.kind == _selected
+                    ? theme.colorScheme.secondaryContainer
+                    : surface,
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(
-                  color: d.kind == _selected ? kMonoInk : kMonoLine,
+                  color: d.kind == _selected
+                      ? theme.colorScheme.secondary
+                      : borderColor,
                 ),
               ),
               child: ListTile(
@@ -699,7 +717,9 @@ class _LoginScreenState extends State<LoginScreen> {
                   d.kind == _selected
                       ? Icons.radio_button_checked
                       : Icons.radio_button_unchecked,
-                  color: d.kind == _selected ? kMonoInk : kMonoGrey,
+                  color: d.kind == _selected
+                      ? theme.colorScheme.onSecondaryContainer
+                      : mutedForeground,
                 ),
                 title: Text(d.kind.label),
                 subtitle: Text(d.masked),

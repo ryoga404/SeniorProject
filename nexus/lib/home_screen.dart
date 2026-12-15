@@ -236,7 +236,6 @@ class _HomeScreenState extends State<HomeScreen> {
         final viewer = snapshot.data;
         if (viewer == null) {
           return const Scaffold(
-            backgroundColor: Colors.white,
             body: Center(child: CircularProgressIndicator()),
           );
         }
@@ -1301,7 +1300,7 @@ class _HomeScreenState extends State<HomeScreen> {
     return Theme(
       data: monoScreenTheme(Theme.of(context)),
       child: Scaffold(
-        backgroundColor: kMonoBackground,
+        backgroundColor: Theme.of(context).colorScheme.surface,
         appBar: showTitle ? AppBar(title: const Text('ホーム')) : null,
         body: _buildDashboard(),
       ),
@@ -1454,7 +1453,10 @@ class _HomeScreenState extends State<HomeScreen> {
                         user.role.label,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 12, color: kMonoGrey),
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
                       ),
                     ],
                   ),
@@ -1534,8 +1536,10 @@ class _HomeScreenState extends State<HomeScreen> {
     }
 
     return Container(
-      decoration: const BoxDecoration(
-        border: Border(top: BorderSide(color: kMonoLine)),
+      decoration: BoxDecoration(
+        border: Border(
+          top: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
+        ),
       ),
       child: NavigationBar(
         selectedIndex: selectedIndex,
@@ -1590,7 +1594,7 @@ class _HomeScreenState extends State<HomeScreen> {
             settingsSection: _settingsSection,
           );
           return Scaffold(
-            backgroundColor: kMonoBackground,
+            backgroundColor: Theme.of(context).colorScheme.surface,
             body: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -1632,13 +1636,16 @@ class _HomeScreenState extends State<HomeScreen> {
             },
             child: Scaffold(
               key: _mobileScaffoldKey,
-              backgroundColor: kMonoBackground,
+              backgroundColor: Theme.of(context).colorScheme.surface,
               appBar: AppBar(
                 automaticallyImplyLeading: false,
                 title: Text(_mobileTitle),
-                bottom: const PreferredSize(
+                bottom: PreferredSize(
                   preferredSize: Size.fromHeight(1),
-                  child: Divider(height: 1, color: kMonoLine),
+                  child: Divider(
+                    height: 1,
+                    color: Theme.of(context).colorScheme.outlineVariant,
+                  ),
                 ),
               ),
               body: Stack(

@@ -32,15 +32,18 @@ final ButtonStyle kMonoCompactOutlined = OutlinedButton.styleFrom(
 ThemeData monoScreenTheme(ThemeData base) {
   final mono = monoFormTheme(base);
   final dialogs = monoDialogTheme(base);
+  final dark = base.brightness == Brightness.dark;
+  final surface = base.colorScheme.surface;
+  final onSurface = base.colorScheme.onSurface;
   return mono.copyWith(
     appBarTheme: AppBarTheme(
-      backgroundColor: kMonoBackground,
-      foregroundColor: kMonoInk,
+      backgroundColor: dark ? surface : kMonoBackground,
+      foregroundColor: dark ? onSurface : kMonoInk,
       surfaceTintColor: Colors.transparent,
       elevation: 0,
       scrolledUnderElevation: 0,
       titleTextStyle: mono.textTheme.titleLarge?.copyWith(
-        color: kMonoInk,
+        color: dark ? onSurface : kMonoInk,
         fontWeight: FontWeight.w700,
       ),
     ),
@@ -56,42 +59,46 @@ ThemeData monoScreenTheme(ThemeData base) {
 ThemeData monoDialogTheme(ThemeData base) {
   final mono = monoFormTheme(base);
   final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(10));
+  final dark = base.brightness == Brightness.dark;
+  final surface = dark ? base.colorScheme.surfaceContainerHigh : Colors.white;
+  final foreground = dark ? base.colorScheme.onSurface : kMonoInk;
+  final outline = dark ? base.colorScheme.outlineVariant : kMonoLine;
+  final hover = dark ? base.colorScheme.surfaceContainerHighest : kMonoSoft;
   return mono.copyWith(
-    // ドロップダウンやメニューの背景が薄紫にならないよう、白にそろえる
-    canvasColor: Colors.white,
-    hoverColor: kMonoSoft,
-    highlightColor: kMonoSoft,
+    canvasColor: surface,
+    hoverColor: hover,
+    highlightColor: hover,
     dialogTheme: DialogThemeData(
-      backgroundColor: Colors.white,
+      backgroundColor: surface,
       surfaceTintColor: Colors.transparent,
       insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(14),
-        side: const BorderSide(color: kMonoLine),
+        side: BorderSide(color: outline),
       ),
-      titleTextStyle: const TextStyle(
+      titleTextStyle: TextStyle(
         fontSize: 18,
         fontWeight: FontWeight.w700,
-        color: kMonoInk,
+        color: foreground,
       ),
-      contentTextStyle: const TextStyle(
+      contentTextStyle: TextStyle(
         fontSize: 14,
         height: 1.5,
-        color: kMonoInk,
+        color: foreground,
       ),
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
-        backgroundColor: kMonoInk,
-        foregroundColor: Colors.white,
+        backgroundColor: dark ? base.colorScheme.primary : kMonoInk,
+        foregroundColor: dark ? base.colorScheme.onPrimary : Colors.white,
         minimumSize: const Size(96, 44),
         shape: shape,
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
-        foregroundColor: kMonoInk,
-        side: const BorderSide(color: kMonoLine),
+        foregroundColor: foreground,
+        side: BorderSide(color: outline),
         minimumSize: const Size(96, 44),
         shape: shape,
       ),
@@ -140,14 +147,19 @@ class ResponsiveMonoDialog extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final compact = isCompactViewport(context);
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final surface = dark ? Theme.of(context).colorScheme.surface : Colors.white;
+    final background = dark ? Theme.of(context).colorScheme.surface : kMonoBackground;
+    final foreground = dark ? Theme.of(context).colorScheme.onSurface : kMonoInk;
+    final outline = dark ? Theme.of(context).colorScheme.outlineVariant : kMonoLine;
     if (compact) {
       return Dialog.fullscreen(
-        backgroundColor: kMonoBackground,
+        backgroundColor: background,
         child: Scaffold(
-          backgroundColor: kMonoBackground,
+          backgroundColor: background,
           appBar: AppBar(
-            backgroundColor: Colors.white,
-            foregroundColor: kMonoInk,
+            backgroundColor: surface,
+            foregroundColor: foreground,
             surfaceTintColor: Colors.transparent,
             elevation: 0,
             leading: IconButton(
@@ -156,9 +168,9 @@ class ResponsiveMonoDialog extends StatelessWidget {
               onPressed: onClose ?? () => Navigator.of(context).pop(),
             ),
             title: title,
-            bottom: const PreferredSize(
+            bottom: PreferredSize(
               preferredSize: Size.fromHeight(1),
-              child: Divider(height: 1, color: kMonoLine),
+              child: Divider(height: 1, color: outline),
             ),
           ),
           body: scrollable
@@ -175,12 +187,12 @@ class ResponsiveMonoDialog extends StatelessWidget {
           bottomNavigationBar: actions.isEmpty
               ? null
               : Material(
-                  color: Colors.white,
+                  color: surface,
                   child: SafeArea(
                     top: false,
                     child: Container(
-                      decoration: const BoxDecoration(
-                        border: Border(top: BorderSide(color: kMonoLine)),
+                      decoration: BoxDecoration(
+                        border: Border(top: BorderSide(color: outline)),
                       ),
                       padding: const EdgeInsets.symmetric(
                         horizontal: 16,
@@ -227,12 +239,15 @@ class MonoPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
     return Material(
-      color: Colors.white,
+      color: dark ? Theme.of(context).colorScheme.surfaceContainerHigh : Colors.white,
       clipBehavior: Clip.antiAlias,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
-        side: const BorderSide(color: kMonoLine),
+        side: BorderSide(
+          color: dark ? Theme.of(context).colorScheme.outlineVariant : kMonoLine,
+        ),
       ),
       child: child,
     );

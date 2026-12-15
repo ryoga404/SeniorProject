@@ -48,6 +48,7 @@ class AppSidebar extends StatelessWidget {
   final bool inDrawer;
 
   Widget _accountTile(BuildContext context, {required Widget child}) {
+    final colors = Theme.of(context).colorScheme;
     if (accountMenu.isEmpty) {
       return InkWell(onTap: onAccountTap, child: child);
     }
@@ -61,11 +62,11 @@ class AppSidebar extends StatelessWidget {
             : Offset(constraints.maxWidth + 4, 0),
         padding: EdgeInsets.zero,
         elevation: 4,
-        color: Colors.white,
+        color: colors.surface,
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(10),
-          side: const BorderSide(color: kMonoLine),
+          side: BorderSide(color: colors.outlineVariant),
         ),
         constraints: const BoxConstraints(minWidth: 180),
         onSelected: (action) => action.onTap(),
@@ -78,11 +79,11 @@ class AppSidebar extends StatelessWidget {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(action.icon, size: 18, color: kMonoInk),
+                  Icon(action.icon, size: 18, color: colors.onSurface),
                   const SizedBox(width: 12),
                   Text(
                     action.label,
-                    style: const TextStyle(fontSize: 14, color: kMonoInk),
+                    style: TextStyle(fontSize: 14, color: colors.onSurface),
                   ),
                 ],
               ),
@@ -95,10 +96,11 @@ class AppSidebar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     return Container(
-      decoration: const BoxDecoration(
-        color: kSidebarColor,
-        border: Border(right: BorderSide(color: kMonoLine)),
+      decoration: BoxDecoration(
+        color: colors.surface,
+        border: Border(right: BorderSide(color: colors.outlineVariant)),
       ),
       child: SafeArea(
         child: Column(
@@ -113,7 +115,7 @@ class AppSidebar extends StatelessWidget {
                 ),
               ),
             ),
-            const Divider(height: 1, color: kMonoLine),
+            Divider(height: 1, color: colors.outlineVariant),
             _accountTile(
               context,
               child: Padding(
@@ -121,10 +123,10 @@ class AppSidebar extends StatelessWidget {
                 child: Row(
                   children: [
                     accountAvatar ??
-                        const Icon(
+                        Icon(
                           Icons.account_circle,
                           size: 36,
-                          color: kMonoGrey,
+                          color: colors.onSurfaceVariant,
                         ),
                     const SizedBox(width: 10),
                     Expanded(
@@ -136,10 +138,10 @@ class AppSidebar extends StatelessWidget {
                             accountName,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 14,
                               fontWeight: FontWeight.w600,
-                              color: kMonoInk,
+                              color: colors.onSurface,
                             ),
                           ),
                           if (accountRole != null)
@@ -147,9 +149,9 @@ class AppSidebar extends StatelessWidget {
                               accountRole!,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 12,
-                                color: kMonoGrey,
+                                color: colors.onSurfaceVariant,
                               ),
                             ),
                         ],
@@ -160,7 +162,7 @@ class AppSidebar extends StatelessWidget {
                       Icon(
                         inDrawer ? Icons.expand_less : Icons.chevron_right,
                         size: 20,
-                        color: kMonoGrey,
+                        color: colors.onSurfaceVariant,
                       ),
                   ],
                 ),
@@ -215,6 +217,7 @@ class SidebarItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     // 今開いている項目は、設定中のテーマカラーの背景と太めの文字で示す
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 1),
@@ -245,7 +248,9 @@ class SidebarItem extends StatelessWidget {
                       style: TextStyle(
                         fontSize: 14,
                         fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                        color: selected || !compact ? kMonoInk : const Color(0xFF3A3A3A),
+                        color: selected || !compact
+                            ? colors.onSurface
+                            : colors.onSurfaceVariant,
                       ),
                     ),
                   ),
@@ -256,15 +261,15 @@ class SidebarItem extends StatelessWidget {
                       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                       alignment: Alignment.center,
                       decoration: BoxDecoration(
-                        color: kMonoInk,
+                        color: colors.onSurface,
                         borderRadius: BorderRadius.circular(999),
                       ),
                       child: Text(
                         '$badge',
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 11,
                           fontWeight: FontWeight.w600,
-                          color: Colors.white,
+                          color: colors.surface,
                         ),
                       ),
                     ),
@@ -329,6 +334,7 @@ class _SidebarAccordionState extends State<SidebarAccordion> {
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -338,7 +344,7 @@ class _SidebarAccordionState extends State<SidebarAccordion> {
             key: widget.headerKey,
             onTap: _toggle,
             borderRadius: BorderRadius.circular(8),
-            hoverColor: kMonoSoft,
+            hoverColor: colors.surfaceContainerHighest,
             child: ConstrainedBox(
               constraints: const BoxConstraints(minHeight: 44),
               child: Padding(
@@ -349,17 +355,17 @@ class _SidebarAccordionState extends State<SidebarAccordion> {
                       child: Text(
                         widget.label,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 14,
                           fontWeight: FontWeight.w500,
-                          color: kMonoInk,
+                          color: colors.onSurface,
                         ),
                       ),
                     ),
                     Icon(
                       _expanded ? Icons.expand_less : Icons.expand_more,
                       size: 20,
-                      color: kMonoGrey,
+                      color: colors.onSurfaceVariant,
                     ),
                   ],
                 ),
@@ -389,13 +395,14 @@ class SidebarDots extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final color = Theme.of(context).colorScheme.onSurfaceVariant;
     return Padding(
       padding: const EdgeInsets.only(left: 28),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           for (var i = 0; i < 4; i++)
-            const Text('•', style: TextStyle(fontSize: 14, color: kMonoGrey)),
+            Text('•', style: TextStyle(fontSize: 14, color: color)),
         ],
       ),
     );

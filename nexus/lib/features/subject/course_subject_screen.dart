@@ -58,7 +58,7 @@ class _CourseSubjectScreenState extends State<CourseSubjectScreen> {
       data: monoFormTheme(Theme.of(context)),
       child: Builder(
         builder: (context) => Scaffold(
-          backgroundColor: kMonoBackground,
+          backgroundColor: Theme.of(context).colorScheme.surface,
           body: SafeArea(
             top: !shellEmbedded,
             child: Column(

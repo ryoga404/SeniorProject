@@ -11,6 +11,21 @@ const Color kMonoBackground = Color(0xFFF7F7F7);
 ///
 /// 入力チェックのエラー表示だけは、見落とさないよう標準の赤のままにしている
 ThemeData monoFormTheme(ThemeData base) {
+  if (base.brightness == Brightness.dark) {
+    final selectionColor = base.colorScheme.secondaryContainer;
+    return base.copyWith(
+      scaffoldBackgroundColor: base.colorScheme.surface,
+      colorScheme: base.colorScheme.copyWith(
+        primaryContainer: selectionColor,
+        secondaryContainer: selectionColor,
+        tertiaryContainer: selectionColor,
+        onPrimaryContainer: base.colorScheme.onPrimaryContainer,
+        onSecondaryContainer: base.colorScheme.onSecondaryContainer,
+        onTertiaryContainer: base.colorScheme.onTertiaryContainer,
+      ),
+    );
+  }
+
   OutlineInputBorder border(Color color, [double width = 1]) =>
       OutlineInputBorder(
         borderRadius: BorderRadius.circular(10),

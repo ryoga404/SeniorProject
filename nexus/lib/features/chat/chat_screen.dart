@@ -363,7 +363,7 @@ class _ChatScreenState extends State<ChatScreen> {
             }
           },
           child: Scaffold(
-            backgroundColor: kMonoBackground,
+            backgroundColor: Theme.of(context).colorScheme.surface,
             floatingActionButton: showMobileNewFab
                 ? FloatingActionButton(
                     key: kChatNewButtonKey,

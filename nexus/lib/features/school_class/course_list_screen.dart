@@ -175,13 +175,13 @@ class _CourseListScreenState extends State<CourseListScreen> {
     return Theme(
       data: monoFormTheme(Theme.of(context)),
       child: Scaffold(
-        backgroundColor: kMonoBackground,
+        backgroundColor: Theme.of(context).colorScheme.surface,
         appBar: widget.embedded
             ? null
             : AppBar(
                 title: const Text('学科'),
-                backgroundColor: kMonoBackground,
-                foregroundColor: kMonoInk,
+                backgroundColor: Theme.of(context).colorScheme.surface,
+                foregroundColor: Theme.of(context).colorScheme.onSurface,
                 surfaceTintColor: Colors.transparent,
                 elevation: 0,
               ),

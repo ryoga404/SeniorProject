@@ -451,10 +451,13 @@ class _UserCreateScreenState extends State<UserCreateScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (showTitle)
-            const Row(
+            Row(
               children: [
-                Icon(Icons.person_add_alt_1_outlined, color: kMonoInk),
-                SizedBox(width: 8),
+                Icon(
+                  Icons.person_add_alt_1_outlined,
+                  color: Theme.of(context).colorScheme.onSurface,
+                ),
+                const SizedBox(width: 8),
                 Expanded(
                   child: Text(
                     'ユーザーの作成',
@@ -462,7 +465,7 @@ class _UserCreateScreenState extends State<UserCreateScreen> {
                     style: TextStyle(
                       fontSize: 22,
                       fontWeight: FontWeight.bold,
-                      color: kMonoInk,
+                      color: Theme.of(context).colorScheme.onSurface,
                     ),
                   ),
                 ),
@@ -501,23 +504,27 @@ class _UserCreateScreenState extends State<UserCreateScreen> {
 
   /// 白い枠の中に項目をまとめる区切り。項目の間は同じ幅で空ける
   Widget _section(String title, List<Widget> children) {
+    final colors = Theme.of(context).colorScheme;
+    final dark = Theme.of(context).brightness == Brightness.dark;
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: dark ? colors.surfaceContainerHigh : Colors.white,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: kMonoLine),
+        border: Border.all(
+          color: dark ? colors.outlineVariant : kMonoLine,
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
             title,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 16,
               fontWeight: FontWeight.bold,
-              color: kMonoInk,
+              color: colors.onSurface,
             ),
           ),
           const SizedBox(height: 12),
@@ -542,7 +549,9 @@ class _UserCreateScreenState extends State<UserCreateScreen> {
   }
 
   Widget _buildForm(ThemeData theme) {
-    final muted = theme.textTheme.bodySmall?.copyWith(color: kMonoGrey);
+    final muted = theme.textTheme.bodySmall?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant,
+    );
     final stackNarrow = MediaQuery.sizeOf(context).width < 460;
 
     return Form(
@@ -714,9 +723,12 @@ class _UserCreateScreenState extends State<UserCreateScreen> {
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
+                    Text(
                       '性別（必須）',
-                      style: TextStyle(fontSize: 12, color: kMonoGrey),
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
                     ),
                     const SizedBox(height: 6),
                     SegmentedButton<String>(

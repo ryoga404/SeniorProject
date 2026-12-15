@@ -50,7 +50,7 @@ class AppShell extends StatelessWidget {
     }
     // サイドバーの InkWell が必要とする Material を用意する
     return Material(
-      color: Colors.white,
+      color: Theme.of(context).colorScheme.surface,
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

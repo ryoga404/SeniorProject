@@ -17,9 +17,9 @@ enum ThemeColorOption {
 /// 端末内だけで使うテーマカラー設定。
 class ThemeColorSettings extends ChangeNotifier {
   ThemeColorSettings({SharedPreferences? preferences})
-    : this._(ThemeColorOption.blue, preferences);
+    : this._(ThemeColorOption.blue, false, preferences);
 
-  ThemeColorSettings._(this._color, this._preferences);
+  ThemeColorSettings._(this._color, this._isDarkMode, this._preferences);
 
   static Future<ThemeColorSettings> load() async {
     final preferences = await SharedPreferences.getInstance();
@@ -32,22 +32,40 @@ class ThemeColorSettings extends ChangeNotifier {
       (option) => option.name == savedName,
       orElse: () => ThemeColorOption.blue,
     );
-    return ThemeColorSettings._(color, preferences);
+    return ThemeColorSettings._(
+      color,
+      preferences.getBool(darkModeStorageKey) ?? false,
+      preferences,
+    );
   }
 
   @visibleForTesting
   static const storageKey = 'theme_color_option';
 
+  @visibleForTesting
+  static const darkModeStorageKey = 'theme_dark_mode';
+
   ThemeColorOption _color;
+  bool _isDarkMode;
   final SharedPreferences? _preferences;
 
   ThemeColorOption get color => _color;
+  bool get isDarkMode => _isDarkMode;
 
   Future<bool> setColor(ThemeColorOption value) async {
     if (_color == value) return true;
     final saved = await _preferences?.setString(storageKey, value.name) ?? true;
     if (!saved) return false;
     _color = value;
+    notifyListeners();
+    return true;
+  }
+
+  Future<bool> setDarkMode(bool value) async {
+    if (_isDarkMode == value) return true;
+    final saved = await _preferences?.setBool(darkModeStorageKey, value) ?? true;
+    if (!saved) return false;
+    _isDarkMode = value;
     notifyListeners();
     return true;
   }

@@ -356,12 +356,35 @@ const List<String> _kJapaneseFontFallback = [
 ];
 
 /// アプリ全体の見た目。選択状態のアクセントカラーと、読みやすい日本語表示を設定する。
-ThemeData _buildTheme(Color selectionColor) {
-  final base = ThemeData(colorSchemeSeed: Colors.indigo, useMaterial3: true);
+ThemeData _buildTheme(
+  Color selectionColor, {
+  required Brightness brightness,
+}) {
+  final base = ThemeData(
+    colorSchemeSeed: Colors.indigo,
+    brightness: brightness,
+    useMaterial3: true,
+  );
+  final darkSelectionColor = HSLColor.fromColor(selectionColor)
+      .withSaturation(0.62)
+      .withLightness(0.34)
+      .toColor();
+  final effectiveSelectionColor = brightness == Brightness.dark
+      ? darkSelectionColor
+      : selectionColor;
   final colorScheme = base.colorScheme.copyWith(
-    primaryContainer: selectionColor,
-    secondaryContainer: selectionColor,
-    tertiaryContainer: selectionColor,
+    primaryContainer: effectiveSelectionColor,
+    onPrimaryContainer: brightness == Brightness.dark
+        ? Colors.white
+        : base.colorScheme.onPrimaryContainer,
+    secondaryContainer: effectiveSelectionColor,
+    onSecondaryContainer: brightness == Brightness.dark
+        ? Colors.white
+        : base.colorScheme.onSecondaryContainer,
+    tertiaryContainer: effectiveSelectionColor,
+    onTertiaryContainer: brightness == Brightness.dark
+        ? Colors.white
+        : base.colorScheme.onTertiaryContainer,
   );
   final text = base.textTheme
       .copyWith(
@@ -706,7 +729,17 @@ class NexusApp extends StatelessWidget {
             GlobalCupertinoLocalizations.delegate,
           ],
           debugShowCheckedModeBanner: false,
-          theme: _buildTheme(themeColorSettings.color.color),
+          theme: _buildTheme(
+            themeColorSettings.color.color,
+            brightness: Brightness.light,
+          ),
+          darkTheme: _buildTheme(
+            themeColorSettings.color.color,
+            brightness: Brightness.dark,
+          ),
+          themeMode: themeColorSettings.isDarkMode
+              ? ThemeMode.dark
+              : ThemeMode.light,
           // ブラウザの URL が /timetable などでも、最初のルートは1つだけにする。
           // どの画面を開くかは、ログイン後にホーム画面が URL を見て決める
           onGenerateRoute: (_) => rootRoute(),

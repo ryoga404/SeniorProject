@@ -296,7 +296,10 @@ class SettingsScreen extends StatelessWidget {
         body: shellEmbedded
             ? Column(
                 children: [
-                  Material(color: Colors.white, child: tabBar),
+                  Material(
+                    color: Theme.of(context).colorScheme.surface,
+                    child: tabBar,
+                  ),
                   Expanded(child: tabView),
                 ],
               )
@@ -386,8 +389,27 @@ class _ThemeColorSettingsView extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           Text(
-            '色の設定はこの端末内だけに保存され、AWSには送信されません。',
+            'テーマカラーと表示モードはこの端末内だけに保存され、AWSには送信されません。',
             style: theme.textTheme.bodySmall,
+          ),
+          const SizedBox(height: 12),
+          SwitchListTile(
+            key: const ValueKey('theme_dark_mode_toggle'),
+            contentPadding: EdgeInsets.zero,
+            secondary: Icon(
+              settings.isDarkMode ? Icons.dark_mode : Icons.light_mode,
+            ),
+            title: const Text('ダークモード'),
+            subtitle: Text(settings.isDarkMode ? 'オン' : 'オフ'),
+            value: settings.isDarkMode,
+            onChanged: (value) async {
+              final saved = await settings.setDarkMode(value);
+              if (!saved && context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('表示モードを保存できませんでした')),
+                );
+              }
+            },
           ),
           const SizedBox(height: 20),
           Wrap(
