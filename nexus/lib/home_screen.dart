@@ -117,6 +117,7 @@ class HomeScreen extends StatefulWidget {
     this.timetablePeriodSettings,
     this.gradeSettings,
     this.session,
+    this.institutionName,
     this.notificationCenter,
     this.timetableNotifier,
     this.chatCenter,
@@ -167,6 +168,9 @@ class HomeScreen extends StatefulWidget {
 
   /// ログイン状態。省略するとログインなしで動く（ユーザー作成・ログアウトの項目も出ない）
   final AuthSession? session;
+
+  /// ログイン前に選択した教育機関名。
+  final String? institutionName;
 
   /// ログイン中のユーザーの通知。サイドバーの「通知」の未読バッジと、通知一覧に使う。
   /// 省略するとバッジは出ず、「通知」を押しても何も起きない
@@ -514,7 +518,8 @@ class _HomeScreenState extends State<HomeScreen> {
     }
     if (schoolClass == null || !mounted) return;
     final targetClass = schoolClass;
-    final path = '${_featurePath(AppFeature.schoolClass)}/${Uri.encodeComponent(classId)}';
+    final path =
+        '${_featurePath(AppFeature.schoolClass)}/${Uri.encodeComponent(classId)}';
     if (!_isWide) {
       AppUrl.instance.go(path);
       await Navigator.of(context).push<void>(
@@ -591,9 +596,7 @@ class _HomeScreenState extends State<HomeScreen> {
       case AppFeature.userCreate:
         final creator = widget.session?.currentUser;
         if (creator == null || widget.session == null) {
-          return const Scaffold(
-            body: Center(child: Text('ユーザー作成にはログインが必要です')),
-          );
+          return const Scaffold(body: Center(child: Text('ユーザー作成にはログインが必要です')));
         }
         return _userCreateScreen(creator);
       case AppFeature.academicRecords:
@@ -837,11 +840,8 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  void _openFeature(AppFeature feature) => _push(
-    _screenFor(feature),
-    path: _featurePath(feature),
-    current: feature,
-  );
+  void _openFeature(AppFeature feature) =>
+      _push(_screenFor(feature), path: _featurePath(feature), current: feature);
 
   void _openTodayTimetable() {
     final user = widget.session?.currentUser;
@@ -894,8 +894,7 @@ class _HomeScreenState extends State<HomeScreen> {
         SettingsSection.attendance,
         SettingsSection.grade,
         SettingsSection.academic,
-        if (widget.timetablePeriodSettings != null)
-          SettingsSection.timetable,
+        if (widget.timetablePeriodSettings != null) SettingsSection.timetable,
       ],
       if (isAdmin && user != null && widget.applicationRepository != null)
         SettingsSection.approval,
@@ -1158,9 +1157,8 @@ class _HomeScreenState extends State<HomeScreen> {
             radius: 20,
           );
     final chatStatusCenter = widget.chatCenter;
-    final accountAvatar = user == null ||
-            avatar == null ||
-            chatStatusCenter == null
+    final accountAvatar =
+        user == null || avatar == null || chatStatusCenter == null
         ? avatar
         : ChatOnlineAvatar(
             chat: chatStatusCenter,
@@ -1173,6 +1171,7 @@ class _HomeScreenState extends State<HomeScreen> {
       // 名前だけを出し、ロールはその下に小さく出す
       accountName: user?.displayName ?? 'アカウント名',
       accountRole: user?.role.label,
+      accountInstitution: widget.institutionName,
       accountAvatar: accountAvatar,
       // ユーザー名をタップすると、ユーザー情報の表示とログアウトのメニューを出す
       accountMenu: user == null

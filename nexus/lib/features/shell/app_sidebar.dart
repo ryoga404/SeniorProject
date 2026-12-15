@@ -21,6 +21,7 @@ class AppSidebar extends StatelessWidget {
     required this.children,
     required this.accountName,
     this.accountRole,
+    this.accountInstitution,
     this.accountAvatar,
     this.onAccountTap,
     this.accountMenu = const [],
@@ -37,6 +38,9 @@ class AppSidebar extends StatelessWidget {
 
   /// アカウント名の下に小さく出すロール名。省略すると出さない
   final String? accountRole;
+
+  /// 学校・組織名。ロール名の下に小さく表示する。
+  final String? accountInstitution;
 
   /// アカウント名の左に出すアイコン。省略すると既定の人型アイコン
   final Widget? accountAvatar;
@@ -154,6 +158,16 @@ class AppSidebar extends StatelessWidget {
                                 color: colors.onSurfaceVariant,
                               ),
                             ),
+                          if (accountInstitution != null)
+                            Text(
+                              accountInstitution!,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: colors.onSurfaceVariant,
+                              ),
+                            ),
                         ],
                       ),
                     ),
@@ -247,7 +261,9 @@ class SidebarItem extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: 14,
-                        fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                        fontWeight: selected
+                            ? FontWeight.w700
+                            : FontWeight.w500,
                         color: selected || !compact
                             ? colors.onSurface
                             : colors.onSurfaceVariant,
@@ -258,7 +274,10 @@ class SidebarItem extends StatelessWidget {
                     const SizedBox(width: 8),
                     Container(
                       constraints: const BoxConstraints(minWidth: 20),
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2,
+                      ),
                       alignment: Alignment.center,
                       decoration: BoxDecoration(
                         color: colors.onSurface,

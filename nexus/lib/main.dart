@@ -24,6 +24,7 @@ import 'features/auth/auth_session.dart';
 import 'features/auth/emailjs_config.dart';
 import 'features/auth/emailjs_otp_sender.dart';
 import 'features/auth/image_picker_service.dart';
+import 'features/auth/institution_code_screen.dart';
 import 'features/auth/login_screen.dart';
 import 'features/auth/native_otp_sender_factory.dart';
 import 'features/auth/otp.dart';
@@ -356,10 +357,7 @@ const List<String> _kJapaneseFontFallback = [
 ];
 
 /// アプリ全体の見た目。選択状態のアクセントカラーと、読みやすい日本語表示を設定する。
-ThemeData _buildTheme(
-  Color selectionColor, {
-  required Brightness brightness,
-}) {
+ThemeData _buildTheme(Color selectionColor, {required Brightness brightness}) {
   final base = ThemeData(
     colorSchemeSeed: Colors.indigo,
     brightness: brightness,
@@ -627,7 +625,7 @@ class NexusApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    Widget homeFor() => _DeferredHomeScreen(
+    Widget homeFor(String? institutionName) => _DeferredHomeScreen(
       builder: () => home_screen.HomeScreen(
         subjectRepository: subjectRepository,
         timetableRepository: timetableRepository,
@@ -646,6 +644,7 @@ class NexusApp extends StatelessWidget {
         timetablePeriodSettings: timetablePeriodSettings,
         gradeSettings: gradeSettings,
         session: session,
+        institutionName: institutionName,
         notificationCenter: notificationCenter,
         chatCenter: chatCenter,
         callCenter: callCenter,
@@ -656,54 +655,10 @@ class NexusApp extends StatelessWidget {
 
     final auth = session;
     Widget root() => auth == null
-        ? homeFor()
-        : ListenableBuilder(
-            listenable: auth,
-            builder: (context, _) {
-              if (!auth.ready) {
-                if (auth.initError != null) {
-                  return Scaffold(
-                    body: Center(
-                      child: Padding(
-                        padding: const EdgeInsets.all(24),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Text('サーバーに接続できませんでした'),
-                            const SizedBox(height: 12),
-                            FilledButton(
-                              onPressed: () {
-                                unawaited(
-                                  auth.initialize().catchError((
-                                    Object e,
-                                    StackTrace stack,
-                                  ) {
-                                    debugPrint(
-                                      '[起動初期化] セッション再初期化に失敗: $e\n$stack',
-                                    );
-                                  }),
-                                );
-                              },
-                              child: const Text('再試行'),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  );
-                }
-                return const Scaffold(body: Center(child: _LoadingLetters()));
-              }
-              // ログインしていない間はログイン画面（ユーザーがいないときは初期管理者の作成）
-              if (auth.currentUser == null) {
-                return LoginScreen(session: auth);
-              }
-              return homeFor();
-            },
-          );
+        ? homeFor(null)
+        : _InstitutionAuthGate(session: auth, homeBuilder: homeFor);
     // 名前の無いルートにする。名前（'/'）があると MaterialApp が起動時に URL を書き換えてしまう
-    Route<void> rootRoute() =>
-        MaterialPageRoute<void>(builder: (_) => root());
+    Route<void> rootRoute() => MaterialPageRoute<void>(builder: (_) => root());
 
     return AppUrlScope(
       child: ListenableBuilder(
@@ -809,6 +764,74 @@ class _LoadingLettersState extends State<_LoadingLetters>
 
 bool _homeLibraryLoaded = false;
 Future<void>? _homeLibraryFuture;
+
+/// ログインの前に教育機関を選び、その選択をログアウト後もこの起動中は保つ。
+class _InstitutionAuthGate extends StatefulWidget {
+  const _InstitutionAuthGate({
+    required this.session,
+    required this.homeBuilder,
+  });
+
+  final AuthSession session;
+  final Widget Function(String? institutionName) homeBuilder;
+
+  @override
+  State<_InstitutionAuthGate> createState() => _InstitutionAuthGateState();
+}
+
+class _InstitutionAuthGateState extends State<_InstitutionAuthGate> {
+  String? _institutionName;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.session,
+    builder: (context, _) {
+      final auth = widget.session;
+      if (!auth.ready) {
+        if (auth.initError != null) {
+          return Scaffold(
+            body: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Text('サーバーに接続できませんでした'),
+                    const SizedBox(height: 12),
+                    FilledButton(
+                      onPressed: () => unawaited(
+                        auth.initialize().catchError((
+                          Object e,
+                          StackTrace stack,
+                        ) {
+                          debugPrint('[起動初期化] セッション再初期化に失敗: $e\n$stack');
+                        }),
+                      ),
+                      child: const Text('再試行'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        }
+        return const Scaffold(body: Center(child: _LoadingLetters()));
+      }
+      final institution = _institutionName;
+      if (institution == null) {
+        return InstitutionCodeScreen(
+          onAccepted: (name) => setState(() => _institutionName = name),
+        );
+      }
+      if (auth.currentUser != null) return widget.homeBuilder(institution);
+      return LoginScreen(
+        session: auth,
+        institutionName: institution,
+        onChangeInstitution: () => setState(() => _institutionName = null),
+      );
+    },
+  );
+}
 
 Future<void> _ensureHomeLibraryLoaded() {
   if (_homeLibraryLoaded) return Future<void>.value();

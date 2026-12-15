@@ -53,9 +53,16 @@ enum _Step {
 /// 「初期管理者の作成」になる。作った管理者でそのままログインする。
 /// ログインに成功すると [AuthSession] が変わるので、画面の切り替えは呼び出し側が行う。
 class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key, required this.session});
+  const LoginScreen({
+    super.key,
+    required this.session,
+    this.institutionName = '',
+    this.onChangeInstitution,
+  });
 
   final AuthSession session;
+  final String institutionName;
+  final VoidCallback? onChangeInstitution;
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
@@ -269,7 +276,9 @@ class _LoginScreenState extends State<LoginScreen> {
     final theme = monoFormTheme(Theme.of(context));
     final setup = _setup;
     final dark = theme.brightness == Brightness.dark;
-    final surface = dark ? theme.colorScheme.surfaceContainerHigh : Colors.white;
+    final surface = dark
+        ? theme.colorScheme.surfaceContainerHigh
+        : Colors.white;
     final borderColor = dark ? theme.colorScheme.outlineVariant : kMonoLine;
     final mutedForeground = dark
         ? theme.colorScheme.onSurfaceVariant
@@ -284,15 +293,18 @@ class _LoginScreenState extends State<LoginScreen> {
             builder: (context, constraints) {
               final compact = constraints.maxWidth < 480;
               return SingleChildScrollView(
-                keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
                 padding: EdgeInsets.symmetric(
                   horizontal: compact ? 16 : 24,
                   vertical: 28,
                 ),
                 child: ConstrainedBox(
                   constraints: BoxConstraints(
-                    minHeight: (constraints.maxHeight - 56)
-                        .clamp(0.0, double.infinity),
+                    minHeight: (constraints.maxHeight - 56).clamp(
+                      0.0,
+                      double.infinity,
+                    ),
                   ),
                   child: Center(
                     child: ConstrainedBox(
@@ -323,7 +335,9 @@ class _LoginScreenState extends State<LoginScreen> {
                                   height: 76,
                                   decoration: BoxDecoration(
                                     color: dark
-                                        ? theme.colorScheme.surfaceContainerHighest
+                                        ? theme
+                                              .colorScheme
+                                              .surfaceContainerHighest
                                         : kMonoSoft,
                                     borderRadius: BorderRadius.circular(22),
                                   ),
@@ -346,6 +360,17 @@ class _LoginScreenState extends State<LoginScreen> {
                                   letterSpacing: 2,
                                 ),
                               ),
+                              if (widget.institutionName.isNotEmpty) ...[
+                                const SizedBox(height: 6),
+                                Text(
+                                  widget.institutionName,
+                                  textAlign: TextAlign.center,
+                                  style: theme.textTheme.titleMedium?.copyWith(
+                                    fontWeight: FontWeight.w600,
+                                    color: mutedForeground,
+                                  ),
+                                ),
+                              ],
                               const SizedBox(height: 20),
                               Text(
                                 setup ? '初期管理者の作成' : 'ログイン',
@@ -445,6 +470,15 @@ class _LoginScreenState extends State<LoginScreen> {
                                   key: kLoginBackKey,
                                   onPressed: _busy ? null : _backToEmail,
                                   child: const Text('メールアドレスを入力し直す'),
+                                ),
+                              if (widget.onChangeInstitution != null &&
+                                  _step == _Step.email &&
+                                  !setup)
+                                TextButton(
+                                  onPressed: _busy
+                                      ? null
+                                      : widget.onChangeInstitution,
+                                  child: const Text('教育機関を変更'),
                                 ),
                             ],
                           ),
@@ -667,7 +701,9 @@ class _LoginScreenState extends State<LoginScreen> {
 
   List<Widget> _loginFields(ThemeData theme) {
     final dark = theme.brightness == Brightness.dark;
-    final surface = dark ? theme.colorScheme.surfaceContainerHigh : Colors.white;
+    final surface = dark
+        ? theme.colorScheme.surfaceContainerHigh
+        : Colors.white;
     final borderColor = dark ? theme.colorScheme.outlineVariant : kMonoLine;
     final mutedForeground = dark
         ? theme.colorScheme.onSurfaceVariant
