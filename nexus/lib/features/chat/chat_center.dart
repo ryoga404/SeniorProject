@@ -65,7 +65,9 @@ class ChatCenter extends ChangeNotifier {
   /// オンラインであることを確認できたユーザーID
   Set<String> get onlineUserIds => Set.unmodifiable(_onlineUserIds);
 
-  bool isOnline(String userId) => _onlineUserIds.contains(userId);
+  bool isOnline(String userId) => userId == _userId
+      ? _presenceForeground
+      : _onlineUserIds.contains(userId);
 
   void _onSessionChanged() {
     final id = _session?.currentUser?.id;
@@ -109,9 +111,9 @@ class ChatCenter extends ChangeNotifier {
       if (id != null) unawaited(_markPresenceOffline(id));
       if (_onlineUserIds.isNotEmpty) {
         _onlineUserIds = const {};
-        notifyListeners();
       }
     }
+    notifyListeners();
   }
 
   void _restartPresenceTimer() {

@@ -26,6 +26,7 @@ import 'features/call/call_center.dart';
 import 'features/call/incoming_call_overlay.dart';
 import 'features/chat/chat.dart' show ChatException;
 import 'features/chat/chat_center.dart';
+import 'features/chat/chat_online_avatar.dart';
 import 'features/chat/chat_screen.dart';
 import 'features/home/home_dashboard.dart';
 import 'features/notification/notification_center.dart';
@@ -1148,20 +1149,31 @@ class _HomeScreenState extends State<HomeScreen> {
       if (inDrawer) _mobileScaffoldKey.currentState?.closeDrawer();
       action();
     };
+    final avatar = user == null
+        ? null
+        : UserAvatar(
+            userId: user.id,
+            name: user.displayName,
+            cache: widget.session?.icons,
+            radius: 20,
+          );
+    final chatStatusCenter = widget.chatCenter;
+    final accountAvatar = user == null ||
+            avatar == null ||
+            chatStatusCenter == null
+        ? avatar
+        : ChatOnlineAvatar(
+            chat: chatStatusCenter,
+            userId: user.id,
+            child: avatar,
+          );
 
     return AppSidebar(
       inDrawer: inDrawer,
       // 名前だけを出し、ロールはその下に小さく出す
       accountName: user?.displayName ?? 'アカウント名',
       accountRole: user?.role.label,
-      accountAvatar: user == null
-          ? null
-          : UserAvatar(
-              userId: user.id,
-              name: user.displayName,
-              cache: widget.session?.icons,
-              radius: 20,
-            ),
+      accountAvatar: accountAvatar,
       // ユーザー名をタップすると、ユーザー情報の表示とログアウトのメニューを出す
       accountMenu: user == null
           ? const []
