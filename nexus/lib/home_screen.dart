@@ -340,6 +340,8 @@ class _HomeScreenState extends State<HomeScreen> {
   /// 学生は所属クラス、教員は自分が担当する授業に絞る（[TimetableViewer.isMyEntry]）。
   /// 全員対象のときは、複数クラスが混ざらないよう先頭のクラスだけを出す。
   Future<void> _loadToday() async {
+    // 管理者にはホーム（今日の時間割）がないので読み込まない
+    if (_isAdminUser) return;
     List<TimetableEntry> mine;
     var events = <TimetableEvent>[];
     try {
@@ -415,6 +417,32 @@ class _HomeScreenState extends State<HomeScreen> {
     return user == null || user.role.isStaff;
   }
 
+  /// ログイン中のユーザーが管理者か。管理者はホーム・チャット・通知・時間割・学科科目・クラス・
+  /// 各種申請・出席成績を使えず、ユーザー一覧・ユーザー作成・設定（機能追加・チャットを除く）・
+  /// ユーザー情報だけを使う（ロール別機能使用可能一覧）。未ログイン（開発用）は false
+  bool get _isAdminUser => widget.session?.currentUser?.role.isAdmin ?? false;
+
+  /// 管理者には通知・チャットを見せない
+  ChatCenter? get _chatCenter => _isAdminUser ? null : widget.chatCenter;
+  NotificationCenter? get _notificationCenter =>
+      _isAdminUser ? null : widget.notificationCenter;
+
+  /// [all]（有効な機能）のうち、[user] に見せるもの。
+  /// 管理者は機能追加の切り替えを使えないので、ユーザー作成は有効・無効にかかわらず出す
+  List<AppFeature> _visibleFeatures(List<AppFeature> all, AppUser? user) {
+    final result = [
+      for (final f in all)
+        if (_featureVisibleTo(f, user)) f,
+    ];
+    if (user != null &&
+        user.role.isAdmin &&
+        !result.contains(AppFeature.userCreate) &&
+        _featureVisibleTo(AppFeature.userCreate, user)) {
+      result.add(AppFeature.userCreate);
+    }
+    return result;
+  }
+
   /// このユーザーに、機能をサイドバーで見せるか。
   /// 「科目」は学生と教員（広報）には不要、「学科」は学生には不要なので出さない。
   /// 教員（広報）・教員（事務）は、どの機能も出さない（ホーム・チャット・通知・設定・ログアウトだけ）。
@@ -429,6 +457,9 @@ class _HomeScreenState extends State<HomeScreen> {
           user.role.creatableRoles.isNotEmpty;
     }
     if (user == null) return true;
+    // 管理者は、ユーザー作成（上で判定済み）以外の機能を使わない。
+    // 出席・成績は設定（出席設定・成績設定）だけ
+    if (user.role.isAdmin) return false;
     // 教員（広報）・教員（事務）は、ホーム・チャット・通知・設定・ログアウトだけ（機能はひとつも出さない）
     if (user.role == UserRole.publicityTeacher ||
         user.role == UserRole.clerkTeacher) {
@@ -510,6 +541,7 @@ class _HomeScreenState extends State<HomeScreen> {
   /// ホームの重要・お知らせの投稿から、そのクラスのクラスルームを開く。
   /// クラスが見つからないとき（削除されたなど）は何もしない
   Future<void> _openClassRoom(String classId) async {
+    if (_isAdminUser) return;
     final SchoolClass? schoolClass;
     try {
       schoolClass = await widget.classRepository.findById(classId);
@@ -743,8 +775,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final second = segments.length > 1 ? segments[1] : null;
     final user = widget.session?.currentUser;
     bool canUse(AppFeature feature) =>
-        _settings.enabledFeatures.contains(feature) &&
-        _featureVisibleTo(feature, user);
+        _visibleFeatures(_settings.enabledFeatures, user).contains(feature);
 
     for (final feature in AppFeature.values) {
       if (_featurePath(feature) != '/$first' || !canUse(feature)) continue;
@@ -760,7 +791,7 @@ class _HomeScreenState extends State<HomeScreen> {
       case 'chat' when _canChat:
         _openChat();
         return;
-      case 'notifications' when widget.notificationCenter != null:
+      case 'notifications' when _notificationCenter != null:
         _openNotifications();
         return;
       case 'settings':
@@ -778,8 +809,11 @@ class _HomeScreenState extends State<HomeScreen> {
         _openProfile(user);
         return;
       case 'users' when user != null && widget.session != null:
+        // 管理者のホーム（最初の画面）がユーザー一覧
         if (second == null && user.role.isAdmin) {
-          _openUserList(user);
+          _goHome();
+          _screenPath = '/';
+          AppUrl.instance.go('/', replace: true);
           return;
         }
         // 機能追加でユーザー作成をオフにしているときは開かない
@@ -886,10 +920,14 @@ class _HomeScreenState extends State<HomeScreen> {
   /// テーマカラー・チャット設定は全ユーザー共通で、各端末内だけに保存する。
   List<SettingsSection> _settingsSections(AppUser? user) {
     final isAdmin = user == null || user.role.isAdmin;
+    // 管理者は、設定のうち機能追加とチャットは使えない
+    final adminRole = user != null && user.role.isAdmin;
     return [
-      if (widget.chatSettings != null && _isDesktopClient) SettingsSection.chat,
+      if (widget.chatSettings != null && _isDesktopClient && !adminRole)
+        SettingsSection.chat,
       if (widget.themeColorSettings != null) SettingsSection.themeColor,
-      if (!(user?.role.isStudent ?? false)) SettingsSection.features,
+      if (!(user?.role.isStudent ?? false) && !adminRole)
+        SettingsSection.features,
       if (isAdmin) ...[
         SettingsSection.attendance,
         SettingsSection.grade,
@@ -910,7 +948,9 @@ class _HomeScreenState extends State<HomeScreen> {
       SettingsScreen(
         section: section,
         settings: _settings,
-        chatSettings: _isDesktopClient ? widget.chatSettings : null,
+        chatSettings: _isDesktopClient && !_isAdminUser
+            ? widget.chatSettings
+            : null,
         themeColorSettings: widget.themeColorSettings,
         attendanceSettings: isAdmin ? _attendanceSettings : null,
         gradeSettings: isAdmin ? _gradeSettings : null,
@@ -930,7 +970,7 @@ class _HomeScreenState extends State<HomeScreen> {
         // そのロールで使わない機能は、切り替えの項目にも出さない
         isFeatureVisible: (feature) => _featureVisibleTo(feature, user),
         // 学生は機能の切り替えをしない（設定画面は白紙）
-        showFeatureToggles: !(user?.role.isStudent ?? false),
+        showFeatureToggles: !(user?.role.isStudent ?? false) && !_isAdminUser,
       ),
       path: section != null ? '/settings/${section.name}' : '/settings',
       settingsSection: section,
@@ -940,7 +980,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   /// 通知一覧を開く。通知をタップすると、その会話・クラスルーム・時間割を開く
   void _openNotifications() {
-    final center = widget.notificationCenter;
+    final center = _notificationCenter;
     if (center == null) return;
     final user = widget.session?.currentUser;
     // 使えない機能（無効、またはそのロールに見せない機能）へは移動しない
@@ -968,8 +1008,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   /// チャットを使えるか（チャットの仕組みとログインがあるとき）
-  bool get _canChat =>
-      widget.chatCenter != null && widget.session?.currentUser != null;
+  bool get _canChat => _chatCenter != null && widget.session?.currentUser != null;
 
   /// チャットを開く。[roomId] を渡すと、最初からその会話を開いておく
   void _openChat({String? roomId}) {
@@ -1052,19 +1091,15 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  void _openUserList(AppUser user) {
-    final session = widget.session;
-    if (session == null) return;
-    _push(
-      UserListScreen(
-        repository: session.repository,
-        currentUser: user,
-        onUserUpdated: session.updateCurrentUser,
-        icons: session.icons,
-        classRepository: widget.classRepository,
-      ),
-      path: '/users',
-      title: 'ユーザー一覧',
+  /// ユーザー一覧。管理者のホーム（最初の画面）として使う
+  Widget _userListScreen(AppUser user) {
+    final session = widget.session!;
+    return UserListScreen(
+      repository: session.repository,
+      currentUser: user,
+      onUserUpdated: session.updateCurrentUser,
+      icons: session.icons,
+      classRepository: widget.classRepository,
     );
   }
 
@@ -1127,22 +1162,19 @@ class _HomeScreenState extends State<HomeScreen> {
     SettingsSection? settingsSection,
   }) {
     final settingsSections = _settingsSections(user);
-    final features = [
-      for (final f in allFeatures)
-        if (_featureVisibleTo(f, user)) f,
-    ];
+    final features = _visibleFeatures(allFeatures, user);
+    final adminSidebar = user != null && user.role.isAdmin;
     // 「その他機能」の下に並べる項目。時間割はトップレベルにあるので含めない。
     // ユーザー作成は機能追加でオフにできる（ユーザー一覧の後ろに出すため、ここでは別扱い）
     final otherFeatures = [
       for (final f in features)
         if (f != AppFeature.timetable && f != AppFeature.userCreate) f,
     ];
-    final showUserList = user != null && user.role.isAdmin;
     final showUserCreate =
         user != null && features.contains(AppFeature.userCreate);
     // サブメニューがひとつもないときは、「その他機能」のボタン自体を出さない
     final showOtherMenu =
-        otherFeatures.isNotEmpty || showUserList || showUserCreate;
+        otherFeatures.isNotEmpty || showUserCreate;
     // ドロワーから開くときは、先にドロワーを閉じる
     VoidCallback act(VoidCallback action) => () {
       if (inDrawer) _mobileScaffoldKey.currentState?.closeDrawer();
@@ -1156,7 +1188,7 @@ class _HomeScreenState extends State<HomeScreen> {
             cache: widget.session?.icons,
             radius: 20,
           );
-    final chatStatusCenter = widget.chatCenter;
+    final chatStatusCenter = _chatCenter;
     final accountAvatar =
         user == null || avatar == null || chatStatusCenter == null
         ? avatar
@@ -1190,17 +1222,27 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ],
       children: [
-        SidebarItem(
-          label: 'ホーム',
-          selected: home,
-          onTap: home ? null : act(_goHome),
-        ),
-        SidebarItem(
-          label: 'チャット',
-          badge: widget.chatCenter?.unreadCount ?? 0,
-          selected: chat,
-          onTap: !_canChat || chat ? null : act(_openChat),
-        ),
+        // 管理者はホーム・チャットを使えない。最初の画面はユーザー一覧
+        if (adminSidebar)
+          SidebarItem(
+            key: kHomeTabUserListKey,
+            label: 'ユーザー一覧',
+            selected: home,
+            onTap: home ? null : act(_goHome),
+          )
+        else ...[
+          SidebarItem(
+            label: 'ホーム',
+            selected: home,
+            onTap: home ? null : act(_goHome),
+          ),
+          SidebarItem(
+            label: 'チャット',
+            badge: _chatCenter?.unreadCount ?? 0,
+            selected: chat,
+            onTap: !_canChat || chat ? null : act(_openChat),
+          ),
+        ],
         if (features.contains(AppFeature.timetable))
           SidebarItem(
             label: AppFeature.timetable.label,
@@ -1209,14 +1251,15 @@ class _HomeScreenState extends State<HomeScreen> {
                 ? null
                 : act(() => _openFeature(AppFeature.timetable)),
           ),
-        SidebarItem(
-          label: '通知',
-          badge: widget.notificationCenter?.unreadCount ?? 0,
-          selected: notifications,
-          onTap: widget.notificationCenter == null || notifications
-              ? null
-              : act(_openNotifications),
-        ),
+        if (!adminSidebar)
+          SidebarItem(
+            label: '通知',
+            badge: _notificationCenter?.unreadCount ?? 0,
+            selected: notifications,
+            onTap: _notificationCenter == null || notifications
+                ? null
+                : act(_openNotifications),
+          ),
         const SizedBox(height: 24),
         // 「その他機能」はアコーディオン。見出しを押すと開閉する。
         // 下の「設定」とは排他的で、どちらかを開くともう一方は閉じる。
@@ -1238,14 +1281,6 @@ class _HomeScreenState extends State<HomeScreen> {
                   onTap: current == feature
                       ? null
                       : act(() => _openFeature(feature)),
-                ),
-              // 管理者だけに出す（ユーザー一覧）
-              if (user != null && showUserList)
-                SidebarItem(
-                  key: kHomeTabUserListKey,
-                  label: 'ユーザー一覧',
-                  compact: true,
-                  onTap: act(() => _openUserList(user)),
                 ),
               // 自分より下の役割のユーザーを作れる人（管理者・上位／通常の教員）で、
               // 機能追加でオフにしていないときだけ出す
@@ -1296,6 +1331,14 @@ class _HomeScreenState extends State<HomeScreen> {
   /// 機能の有効・無効と今日の授業の変更を自分で購読する。
   /// [showTitle] なら上部バー「ホーム」を出す（狭い画面は外側の上部バーがあるので出さない）
   Widget _buildHomeContent({required bool showTitle}) {
+    // 管理者にはホームがなく、最初の画面はユーザー一覧
+    final admin = widget.session?.currentUser;
+    if (admin != null && admin.role.isAdmin) {
+      return Theme(
+        data: monoScreenTheme(Theme.of(context)),
+        child: _userListScreen(admin),
+      );
+    }
     return Theme(
       data: monoScreenTheme(Theme.of(context)),
       child: Scaffold(
@@ -1354,10 +1397,7 @@ class _HomeScreenState extends State<HomeScreen> {
       action();
     }
 
-    final visibleFeatures = [
-      for (final f in allFeatures)
-        if (_featureVisibleTo(f, user)) f,
-    ];
+    final visibleFeatures = _visibleFeatures(allFeatures, user);
     // ユーザー作成は機能追加でオフにできる。ユーザー一覧の後ろに出すため、下で別に足す
     final features = [
       for (final f in visibleFeatures)
@@ -1372,14 +1412,6 @@ class _HomeScreenState extends State<HomeScreen> {
           onTap: () => run(
             _currentFeature == feature ? () {} : () => _openFeature(feature),
           ),
-        ),
-      // 管理者だけに出す（ユーザー一覧）
-      if (user != null && user.role.isAdmin)
-        MoreMenuItem(
-          itemKey: kHomeTabUserListKey,
-          label: 'ユーザー一覧',
-          icon: CupertinoIcons.person_2,
-          onTap: () => run(() => _openUserList(user)),
         ),
       // 自分より下の役割のユーザーを作れる人で、機能追加でオフにしていないときだけ出す
       if (user != null && visibleFeatures.contains(AppFeature.userCreate))
@@ -1473,24 +1505,31 @@ class _HomeScreenState extends State<HomeScreen> {
   /// 狭い画面用の下部ボトムナビゲーション。
   /// ホーム・チャット・時間割・通知（利用可能なもの）と、下から上に開くメニューを出す「その他」を並べる。
   Widget _buildMobileBottomNav(AppUser? user, List<AppFeature> allFeatures) {
-    final visibleFeatures = [
-      for (final f in allFeatures)
-        if (_featureVisibleTo(f, user)) f,
-    ];
+    final visibleFeatures = _visibleFeatures(allFeatures, user);
     final tabs = <_MobileNavItem>[
-      _MobileNavItem(
-        label: 'ホーム',
-        icon: CupertinoIcons.house,
-        selectedIcon: CupertinoIcons.house_fill,
-        selected: _homeSelected,
-        onTap: _homeSelected ? null : _goHome,
-      ),
+      // 管理者はホームがなく、最初の画面はユーザー一覧
+      if (user != null && user.role.isAdmin)
+        _MobileNavItem(
+          label: 'ユーザー一覧',
+          icon: CupertinoIcons.person_2,
+          selectedIcon: CupertinoIcons.person_2_fill,
+          selected: _homeSelected,
+          onTap: _homeSelected ? null : _goHome,
+        )
+      else
+        _MobileNavItem(
+          label: 'ホーム',
+          icon: CupertinoIcons.house,
+          selectedIcon: CupertinoIcons.house_fill,
+          selected: _homeSelected,
+          onTap: _homeSelected ? null : _goHome,
+        ),
       if (_canChat)
         _MobileNavItem(
           label: 'チャット',
           icon: CupertinoIcons.chat_bubble,
           selectedIcon: CupertinoIcons.chat_bubble_fill,
-          badge: widget.chatCenter?.unreadCount ?? 0,
+          badge: _chatCenter?.unreadCount ?? 0,
           selected: _chatSelected,
           onTap: _chatSelected ? null : _openChat,
         ),
@@ -1504,12 +1543,12 @@ class _HomeScreenState extends State<HomeScreen> {
               ? null
               : () => _openFeature(AppFeature.timetable),
         ),
-      if (widget.notificationCenter != null)
+      if (_notificationCenter != null)
         _MobileNavItem(
           label: '通知',
           icon: CupertinoIcons.bell,
           selectedIcon: CupertinoIcons.bell_fill,
-          badge: widget.notificationCenter?.unreadCount ?? 0,
+          badge: _notificationCenter?.unreadCount ?? 0,
           selected: _notificationsSelected,
           onTap: _notificationsSelected ? null : _openNotifications,
         ),
@@ -1573,8 +1612,8 @@ class _HomeScreenState extends State<HomeScreen> {
       // 機能の有効・無効と、通知・チャットの未読数のどれが変わっても作り直す
       listenable: Listenable.merge([
         _settings,
-        if (widget.notificationCenter != null) widget.notificationCenter!,
-        if (widget.chatCenter != null) widget.chatCenter!,
+        if (_notificationCenter != null) _notificationCenter!,
+        if (_chatCenter != null) _chatCenter!,
       ]),
       builder: (context, _) {
         final features = _settings.enabledFeatures;
@@ -1666,7 +1705,8 @@ class _HomeScreenState extends State<HomeScreen> {
       },
     );
 
-    final callCenter = widget.callCenter;
+    // 管理者はチャット・通話を使えないので、着信ポップアップも出さない
+    final callCenter = _isAdminUser ? null : widget.callCenter;
     if (callCenter == null) return body;
     return IncomingCallOverlay(
       callCenter: callCenter,

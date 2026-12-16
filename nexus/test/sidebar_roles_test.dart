@@ -82,7 +82,7 @@ double _top(WidgetTester tester, Finder finder) =>
     tester.getTopLeft(finder).dy;
 
 void main() {
-  testWidgets('狭い画面の通知画面から下部メニューでホームに戻れる', (tester) async {
+  testWidgets('管理者はホーム・チャット・通知・時間割を使えず、下部メニューはユーザー一覧とその他だけ', (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -113,14 +113,13 @@ void main() {
         );
 
     expect(find.byIcon(Icons.menu), findsNothing);
-    await tester.tap(inBottomNav('通知'));
-    await tester.pumpAndSettle();
-    expect(find.text('通知一覧'), findsOneWidget);
-
-    await tester.tap(inBottomNav('ホーム'));
-    await tester.pumpAndSettle();
-
-    expect(find.text('通知一覧'), findsNothing);
+    // 管理者の最初の画面はユーザー一覧。ホーム・チャット・時間割・通知はない
+    expect(inBottomNav('ユーザー一覧'), findsOneWidget);
+    expect(inBottomNav('その他'), findsOneWidget);
+    expect(inBottomNav('ホーム'), findsNothing);
+    expect(inBottomNav('チャット'), findsNothing);
+    expect(inBottomNav('時間割'), findsNothing);
+    expect(inBottomNav('通知'), findsNothing);
   });
 
   group('サイドバー', () {
