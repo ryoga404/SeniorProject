@@ -11,6 +11,7 @@ const Map<String, String> kInstitutionCodes = {
 
 const Key kInstitutionCodeInputKey = ValueKey('institution_code_input');
 const Key kInstitutionCodeSubmitKey = ValueKey('institution_code_submit');
+const Key kInstitutionCodeTableKey = ValueKey('institution_code_table');
 
 class InstitutionCodeScreen extends StatefulWidget {
   const InstitutionCodeScreen({super.key, required this.onAccepted});
@@ -43,6 +44,50 @@ class _InstitutionCodeScreenState extends State<InstitutionCodeScreen> {
     widget.onAccepted(name);
   }
 
+  Future<void> _showInstitutionCodeTable() => showDialog<void>(
+    context: context,
+    builder: (dialogContext) {
+      final theme = Theme.of(dialogContext);
+      return AlertDialog(
+        title: const Text('教育機関コード対応表'),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final entry in kInstitutionCodes.entries)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SizedBox(
+                        width: 104,
+                        child: Text(
+                          entry.key,
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(child: Text(entry.value)),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('閉じる'),
+          ),
+        ],
+      );
+    },
+  );
+
   @override
   Widget build(BuildContext context) {
     final theme = monoFormTheme(Theme.of(context));
@@ -58,156 +103,175 @@ class _InstitutionCodeScreenState extends State<InstitutionCodeScreen> {
       child: Scaffold(
         backgroundColor: dark ? theme.colorScheme.surface : kMonoBackground,
         body: SafeArea(
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final compact = constraints.maxWidth < 480;
-              return SingleChildScrollView(
-                padding: EdgeInsets.symmetric(
-                  horizontal: compact ? 16 : 24,
-                  vertical: 28,
-                ),
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(
-                    minHeight: (constraints.maxHeight - 56).clamp(
-                      0.0,
-                      double.infinity,
+          child: Stack(
+            children: [
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final compact = constraints.maxWidth < 480;
+                  return SingleChildScrollView(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: compact ? 16 : 24,
+                      vertical: 28,
                     ),
-                  ),
-                  child: Center(
                     child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 460),
-                      child: Container(
-                        padding: EdgeInsets.all(compact ? 22 : 32),
-                        decoration: BoxDecoration(
-                          color: surface,
-                          borderRadius: BorderRadius.circular(24),
-                          border: Border.all(color: borderColor),
-                          boxShadow: const [
-                            BoxShadow(
-                              color: Color(0x0A000000),
-                              blurRadius: 28,
-                              offset: Offset(0, 12),
-                            ),
-                          ],
+                      constraints: BoxConstraints(
+                        minHeight: (constraints.maxHeight - 56).clamp(
+                          0.0,
+                          double.infinity,
                         ),
-                        child: Form(
-                          key: _formKey,
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              Center(
-                                child: Container(
-                                  width: 76,
-                                  height: 76,
-                                  decoration: BoxDecoration(
-                                    color: dark
-                                        ? theme
-                                              .colorScheme
-                                              .surfaceContainerHighest
-                                        : kMonoSoft,
-                                    borderRadius: BorderRadius.circular(22),
-                                  ),
-                                  child: Center(
-                                    child: Image.asset(
-                                      'assets/icon/icon_toka.png',
-                                      height: 58,
-                                      fit: BoxFit.contain,
-                                      semanticLabel: 'NEXUS',
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(height: 16),
-                              Text(
-                                'NEXUS',
-                                textAlign: TextAlign.center,
-                                style: theme.textTheme.headlineSmall?.copyWith(
-                                  fontWeight: FontWeight.w800,
-                                  letterSpacing: 2,
-                                ),
-                              ),
-                              const SizedBox(height: 20),
-                              Text(
-                                '教育機関コード',
-                                textAlign: TextAlign.center,
-                                style: theme.textTheme.titleLarge?.copyWith(
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              const SizedBox(height: 8),
-                              Text(
-                                '所属する教育機関のコードを入力してください',
-                                textAlign: TextAlign.center,
-                                style: theme.textTheme.bodyMedium?.copyWith(
-                                  color: muted,
-                                  height: 1.5,
-                                ),
-                              ),
-                              const SizedBox(height: 24),
-                              TextFormField(
-                                key: kInstitutionCodeInputKey,
-                                controller: _code,
-                                textCapitalization:
-                                    TextCapitalization.characters,
-                                textInputAction: TextInputAction.done,
-                                onFieldSubmitted: (_) => _submit(),
-                                inputFormatters: [
-                                  FilteringTextInputFormatter.allow(
-                                    RegExp('[a-zA-Z0-9]'),
-                                  ),
-                                ],
-                                decoration: const InputDecoration(
-                                  labelText: '教育機関コード',
-                                  hintText: 'EDCKCS01',
-                                  prefixIcon: Icon(
-                                    Icons.account_balance_outlined,
-                                  ),
-                                  border: OutlineInputBorder(
-                                    borderRadius: BorderRadius.all(
-                                      Radius.circular(12),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              if (_error != null) ...[
-                                const SizedBox(height: 12),
-                                Text(
-                                  _error!,
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(
-                                    color: theme.colorScheme.error,
-                                  ),
+                      ),
+                      child: Center(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 460),
+                          child: Container(
+                            padding: EdgeInsets.all(compact ? 22 : 32),
+                            decoration: BoxDecoration(
+                              color: surface,
+                              borderRadius: BorderRadius.circular(24),
+                              border: Border.all(color: borderColor),
+                              boxShadow: const [
+                                BoxShadow(
+                                  color: Color(0x0A000000),
+                                  blurRadius: 28,
+                                  offset: Offset(0, 12),
                                 ),
                               ],
-                              const SizedBox(height: 24),
-                              FilledButton(
-                                key: kInstitutionCodeSubmitKey,
-                                onPressed: _submit,
-                                style: FilledButton.styleFrom(
-                                  minimumSize: const Size.fromHeight(52),
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(14),
+                            ),
+                            child: Form(
+                              key: _formKey,
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  Center(
+                                    child: Container(
+                                      width: 76,
+                                      height: 76,
+                                      decoration: BoxDecoration(
+                                        color: dark
+                                            ? theme
+                                                  .colorScheme
+                                                  .surfaceContainerHighest
+                                            : kMonoSoft,
+                                        borderRadius: BorderRadius.circular(22),
+                                      ),
+                                      child: Center(
+                                        child: Image.asset(
+                                          'assets/icon/icon_toka.png',
+                                          height: 58,
+                                          fit: BoxFit.contain,
+                                          semanticLabel: 'NEXUS',
+                                        ),
+                                      ),
+                                    ),
                                   ),
-                                ),
-                                child: const Row(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    Text('次へ'),
-                                    SizedBox(width: 8),
-                                    Icon(Icons.arrow_forward_rounded, size: 18),
+                                  const SizedBox(height: 16),
+                                  Text(
+                                    'NEXUS',
+                                    textAlign: TextAlign.center,
+                                    style: theme.textTheme.headlineSmall
+                                        ?.copyWith(
+                                          fontWeight: FontWeight.w800,
+                                          letterSpacing: 2,
+                                        ),
+                                  ),
+                                  const SizedBox(height: 20),
+                                  Text(
+                                    '教育機関コード',
+                                    textAlign: TextAlign.center,
+                                    style: theme.textTheme.titleLarge?.copyWith(
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    '所属する教育機関のコードを入力してください',
+                                    textAlign: TextAlign.center,
+                                    style: theme.textTheme.bodyMedium?.copyWith(
+                                      color: muted,
+                                      height: 1.5,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 24),
+                                  TextFormField(
+                                    key: kInstitutionCodeInputKey,
+                                    controller: _code,
+                                    textCapitalization:
+                                        TextCapitalization.characters,
+                                    textInputAction: TextInputAction.done,
+                                    onFieldSubmitted: (_) => _submit(),
+                                    inputFormatters: [
+                                      FilteringTextInputFormatter.allow(
+                                        RegExp('[a-zA-Z0-9]'),
+                                      ),
+                                    ],
+                                    decoration: const InputDecoration(
+                                      labelText: '教育機関コード',
+                                      hintText: 'EDCKCS01',
+                                      prefixIcon: Icon(
+                                        Icons.account_balance_outlined,
+                                      ),
+                                      border: OutlineInputBorder(
+                                        borderRadius: BorderRadius.all(
+                                          Radius.circular(12),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  if (_error != null) ...[
+                                    const SizedBox(height: 12),
+                                    Text(
+                                      _error!,
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        color: theme.colorScheme.error,
+                                      ),
+                                    ),
                                   ],
-                                ),
+                                  const SizedBox(height: 24),
+                                  FilledButton(
+                                    key: kInstitutionCodeSubmitKey,
+                                    onPressed: _submit,
+                                    style: FilledButton.styleFrom(
+                                      minimumSize: const Size.fromHeight(52),
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(14),
+                                      ),
+                                    ),
+                                    child: const Row(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      children: [
+                                        Text('次へ'),
+                                        SizedBox(width: 8),
+                                        Icon(
+                                          Icons.arrow_forward_rounded,
+                                          size: 18,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
                               ),
-                            ],
+                            ),
                           ),
                         ),
                       ),
                     ),
-                  ),
+                  );
+                },
+              ),
+              Positioned(
+                top: 4,
+                right: 8,
+                child: IconButton(
+                  key: kInstitutionCodeTableKey,
+                  tooltip: '教育機関コード対応表',
+                  onPressed: _showInstitutionCodeTable,
+                  icon: const Icon(Icons.help_outline_rounded),
                 ),
-              );
-            },
+              ),
+            ],
           ),
         ),
       ),
