@@ -303,7 +303,6 @@ class _InstitutionCodeScreenState extends State<InstitutionCodeScreen> {
                                     ],
                                     decoration: const InputDecoration(
                                       labelText: '教育機関コード',
-                                      hintText: 'EDCKCS01',
                                       prefixIcon: Icon(
                                         Icons.account_balance_outlined,
                                       ),
