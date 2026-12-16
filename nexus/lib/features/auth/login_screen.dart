@@ -1,11 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../24/f24_flag.dart';
-import '../24/f24_gate.dart';
-import '../24/f24_view.dart';
-import '../ar/ar_gate.dart';
-import '../ar/ar_view.dart';
 import 'mono_form_theme.dart';
 import 'auth_repository.dart';
 import 'auth_dev_config.dart';
@@ -95,41 +90,8 @@ class _LoginScreenState extends State<LoginScreen> {
 
   bool get _setup => widget.session.needsSetup;
 
-  final _f24Gate = F24Gate();
-
-  @override
-  void initState() {
-    super.initState();
-    // どこにもフォーカスがないときも受け取れるよう、キーボード全体を見る
-    if (kF24On) HardwareKeyboard.instance.addHandler(_onHardwareKey);
-  }
-
-  /// true を返すと、そのキーは入力欄に渡らない
-  bool _onHardwareKey(KeyEvent event) {
-    // この画面が一番手前で、メールアドレスを入力する手順のとき、
-    // かつ入力欄を使っていないときだけ数える
-    final typing =
-        FocusManager.instance.primaryFocus?.context
-            ?.findAncestorStateOfType<EditableTextState>() !=
-        null;
-    final active =
-        !typing &&
-        !_busy &&
-        !_setup &&
-        _step == _Step.email &&
-        (ModalRoute.of(context)?.isCurrent ?? false);
-    if (!active) {
-      _f24Gate.clear();
-      return false;
-    }
-    if (!_f24Gate.accept(event)) return false;
-    _openF24();
-    return true;
-  }
-
   @override
   void dispose() {
-    HardwareKeyboard.instance.removeHandler(_onHardwareKey);
     _email.dispose();
     _displayName.dispose();
     _adminAddress.dispose();
@@ -160,10 +122,6 @@ class _LoginScreenState extends State<LoginScreen> {
 
   Future<void> _submit() async {
     if (_busy) return;
-    if (!_setup && _step == _Step.email && ArGate.matches(_email.text)) {
-      _openAr();
-      return;
-    }
     if (!(_formKey.currentState?.validate() ?? false)) return;
 
     if (_setup) {
@@ -194,23 +152,6 @@ class _LoginScreenState extends State<LoginScreen> {
           () => widget.session.verifyLoginCode(_email.text, _code.text),
         );
     }
-  }
-
-  /// 画面を重ねて開く。戻ったときに入力が残らないよう、先に消す
-  void _openF24() {
-    if (!kF24On) return;
-    _email.clear();
-    setState(() => _error = null);
-    Navigator.of(context)
-        .push(MaterialPageRoute<void>(builder: (_) => const F24View()));
-  }
-
-  void _openAr() {
-    FocusScope.of(context).unfocus();
-    _email.clear();
-    setState(() => _error = null);
-    Navigator.of(context)
-        .push(MaterialPageRoute<void>(builder: (_) => const ArView()));
   }
 
   /// 送信先の候補を調べる。1つだけならそのまま送り、複数なら選ばせる
