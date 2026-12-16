@@ -52,14 +52,14 @@ class ApplicationType {
 
 /// 申請の種類ごとの承認担当（職種）。
 ///
-/// 管理者と、教員（上位・通常）はすべての申請を承認できる。就職・事務・広報の教員は、
-/// ここに書かれた種類だけを承認できる。担当を変えるときはこの表だけを直す。
+/// 管理者と、教員（上位・通常）はすべての申請を承認できる。就職・事務の教員は、
+/// ここに書かれた種類だけを承認できる。教員（広報）は申請を承認できない。
 ///
-/// ※ 就職・事務・広報の担当分けは仮の割り当て（学校の運用に合わせて調整すること）。
+/// ※ 就職・事務の担当分けは仮の割り当て（学校の運用に合わせて調整すること）。
 const Map<TeacherLine, Set<String>> kApplicationReviewScope = {
   TeacherLine.career: {'certificate', 'company_event', 'resume'},
   TeacherLine.clerk: {'classroom'},
-  TeacherLine.publicity: {'classroom'},
+  TeacherLine.publicity: {},
 };
 
 /// [role] の人が、種類 [type] の申請を承認・却下できるか
@@ -126,6 +126,8 @@ class StudentApplication {
   bool canBeReviewedBy(String userId, UserRole role) {
     if (status != ApplicationStatus.pending) return false;
     if (approverUserIds.contains(userId)) return false;
+    // 個別の承認ルートに広報ロールが残っていても、承認不可の方針を優先する。
+    if (!canReviewApplication(role, type)) return false;
     final roles = nextStepRoleIds;
     if (roles != null) return roles.contains(role.dbValue);
     return canReviewApplication(role, type);
@@ -172,7 +174,10 @@ class ApprovalRoute {
 /// 承認ルートに設定できるロール（管理者と教員の各職種）
 const List<UserRole> kApprovalRouteRoles = [
   UserRole.admin,
-  ...UserRole.teacherRoles,
+  UserRole.seniorTeacher,
+  UserRole.teacher,
+  UserRole.careerTeacher,
+  UserRole.clerkTeacher,
 ];
 
 /// 承認ルートに設定できる次数の上限（1次〜この次数まで）
