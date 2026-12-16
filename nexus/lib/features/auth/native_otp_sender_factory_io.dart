@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart' show debugPrint;
 
+import 'auth_repository.dart' show OtpSendException;
 import 'http_otp_sender.dart';
 import 'otp.dart';
 import 'smtp_otp_sender.dart';
