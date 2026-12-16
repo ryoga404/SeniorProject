@@ -117,8 +117,8 @@ flutter:
   # PDF用の日本語フォント置き場（NotoSansJP-Regular.ttf / NotoSansJP-Bold.ttf を置くとオフラインでも出力できる）
   assets:
     - assets/fonts/
-    # アプリアイコンの元画像。アプリ内で Image.asset('assets/icon/icon.png') として使える
-    - assets/icon/
+    # ログイン・教育機関コード入力画面で使うロゴだけを同梱する
+    - assets/icon/icon_toka.png
 
   # To add assets to your application, add an assets section, like this:
   # assets:

@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -8,8 +9,7 @@ import 'chat_repository.dart';
 ///
 /// [iconUpdatedAt] は、グループのアイコンを設定した最後の時刻（`ChatRoomInfo.iconUpdatedAt` /
 /// `ChatRoomSummary.iconUpdatedAt`）。null なら未設定で、画像は読まない。
-/// この時刻が変わったときだけ画像を読み直す（読んだ画像はメモリに持つので、一覧をスクロールしても
-/// 何度もDBを読まない）。
+/// この時刻が変わったときだけ画像を読み直す。最近使った64件をメモリに保持する。
 class ChatGroupAvatar extends StatefulWidget {
   const ChatGroupAvatar({
     super.key,
@@ -34,7 +34,8 @@ class ChatGroupAvatar extends StatefulWidget {
 
 class _ChatGroupAvatarState extends State<ChatGroupAvatar> {
   /// 「会話ID|設定時刻」→ 読み込み済みの画像
-  static final Map<String, Uint8List> _cache = {};
+  static const int _maxCachedIcons = 64;
+  static final LinkedHashMap<String, Uint8List> _cache = LinkedHashMap();
 
   Uint8List? _icon;
 
@@ -67,8 +68,9 @@ class _ChatGroupAvatarState extends State<ChatGroupAvatar> {
       _icon = null;
       return;
     }
-    final cached = _cache[key];
+    final cached = _cache.remove(key);
     if (cached != null) {
+      _cache[key] = cached;
       _icon = cached;
       return;
     }
@@ -83,7 +85,11 @@ class _ChatGroupAvatarState extends State<ChatGroupAvatar> {
         userId: widget.userId,
       );
       if (icon == null) return;
+      _cache.remove(key);
       _cache[key] = icon;
+      while (_cache.length > _maxCachedIcons) {
+        _cache.remove(_cache.keys.first);
+      }
       if (!mounted || _cacheKey != key) return;
       setState(() => _icon = icon);
     } catch (_) {
@@ -95,6 +101,8 @@ class _ChatGroupAvatarState extends State<ChatGroupAvatar> {
   Widget build(BuildContext context) {
     final icon = widget.iconUpdatedAt == null ? null : _icon;
     final scheme = Theme.of(context).colorScheme;
+    final decodeWidth =
+        (widget.radius * 2 * MediaQuery.devicePixelRatioOf(context)).ceil();
     return Semantics(
       label: 'グループのアイコン',
       child: icon == null
@@ -106,7 +114,10 @@ class _ChatGroupAvatarState extends State<ChatGroupAvatar> {
             )
           : CircleAvatar(
               radius: widget.radius,
-              backgroundImage: MemoryImage(icon),
+              backgroundImage: ResizeImage(
+                MemoryImage(icon),
+                width: decodeWidth,
+              ),
             ),
     );
   }

@@ -345,6 +345,12 @@ class _LoginScreenState extends State<LoginScreen> {
                                     child: Image.asset(
                                       'assets/icon/icon_toka.png',
                                       height: 58,
+                                      cacheWidth:
+                                          (58 *
+                                                  MediaQuery.devicePixelRatioOf(
+                                                    context,
+                                                  ))
+                                              .ceil(),
                                       fit: BoxFit.contain,
                                       semanticLabel: 'NEXUS',
                                     ),
