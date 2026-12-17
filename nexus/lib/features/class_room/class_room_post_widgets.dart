@@ -437,6 +437,10 @@ class ClassReactionBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return SelectionContainer.disabled(child: _buildReactions());
+  }
+
+  Widget _buildReactions() {
     return Wrap(
       spacing: 6,
       runSpacing: 4,
@@ -680,7 +684,7 @@ class _CommentTile extends StatelessWidget {
                       minimumSize: const Size(48, 40),
                     ),
                     onPressed: onReply,
-                    child: const Text('返信'),
+                    child: const SelectionContainer.disabled(child: Text('返信')),
                   ),
                 ],
               ),
@@ -796,8 +800,13 @@ class ClassPostCard extends StatelessWidget {
     );
   }
 
+  /// 投稿とコメントの文字は、選んでコピーできる（リアクションとボタンの文字は選択の対象外）
   @override
   Widget build(BuildContext context) {
+    return SelectionArea(child: _buildPanel(context));
+  }
+
+  Widget _buildPanel(BuildContext context) {
     // タイトルが無い古い投稿（タイトル追加前のデータ）は、本文だけを出す
     final hasTitle = post.title.isNotEmpty;
     final hasBody = post.body.trim().isNotEmpty;
@@ -998,7 +1007,7 @@ class ClassPostCard extends StatelessWidget {
                 key: kPostCommentButtonKey,
                 onPressed: onComment,
                 icon: const Icon(Icons.mode_comment_outlined, size: 18),
-                label: const Text('コメント'),
+                label: const SelectionContainer.disabled(child: Text('コメント')),
               ),
             ),
           ],
