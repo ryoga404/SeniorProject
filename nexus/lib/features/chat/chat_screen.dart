@@ -416,28 +416,30 @@ class _ChatScreenState extends State<ChatScreen> {
         final label = missing.isEmpty
             ? 'スリープ中に着信画面を表示するにはアプリ権限を許可してください'
             : 'スリープ着信には「${missing.join('・')}」の許可が必要です';
+        final dark = Theme.of(context).brightness == Brightness.dark;
+        final bg = dark ? const Color(0xFF332712) : const Color(0xFFFFF8E1);
+        final accent = dark ? const Color(0xFFFBBF24) : const Color(0xFFE65100);
+        final fg = dark ? const Color(0xFFFEF3C7) : const Color(0xFF4E342E);
         return Material(
-          color: const Color(0xFFFFF8E1),
+          color: bg,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             child: Row(
               children: [
-                const Icon(
+                Icon(
                   Icons.notifications_active_outlined,
                   size: 18,
-                  color: Color(0xFFE65100),
+                  color: accent,
                 ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
                     label,
-                    style: const TextStyle(
-                      fontSize: 12,
-                      color: Color(0xFF4E342E),
-                    ),
+                    style: TextStyle(fontSize: 12, color: fg),
                   ),
                 ),
                 TextButton(
+                  style: TextButton.styleFrom(foregroundColor: accent),
                   onPressed: () =>
                       unawaited(center.openFullScreenCallPermissionSettings()),
                   child: const Text('設定を開く'),
@@ -445,6 +447,7 @@ class _ChatScreenState extends State<ChatScreen> {
                 IconButton(
                   tooltip: '閉じる',
                   iconSize: 18,
+                  color: fg,
                   visualDensity: VisualDensity.compact,
                   onPressed: center.dismissFullScreenCallPermissionNotice,
                   icon: const Icon(Icons.close),
@@ -458,26 +461,27 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Widget _buildHeader() {
+    final p = MonoPalette.of(context);
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
       child: Row(
         children: [
-          const Icon(Icons.chat_bubble_outline, color: kAppInk),
+          Icon(Icons.chat_bubble_outline, color: p.ink),
           const SizedBox(width: 8),
-          const Expanded(
+          Expanded(
             child: Text(
               'チャット',
               style: TextStyle(
                 fontSize: 22,
                 fontWeight: FontWeight.bold,
-                color: kAppInk,
+                color: p.ink,
               ),
             ),
           ),
           IconButton(
             key: kChatNewButtonKey,
             tooltip: '新しい会話',
-            icon: const Icon(Icons.edit_square, color: kAppInk),
+            icon: Icon(Icons.edit_square, color: p.ink),
             onPressed: _startNewChat,
           ),
         ],
@@ -1624,9 +1628,10 @@ class _ChatConversationState extends State<_ChatConversation> {
         if (active == null) return const SizedBox.shrink();
         final inThisCall = center.currentCall?.callId == active.callId;
         final count = active.participantIds.length;
+        final dark = Theme.of(context).brightness == Brightness.dark;
         return Material(
           key: kChatActiveCallBannerKey,
-          color: const Color(0xFFE8F5E9),
+          color: dark ? const Color(0xFF163022) : const Color(0xFFE8F5E9),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
             child: Row(
@@ -1634,14 +1639,18 @@ class _ChatConversationState extends State<_ChatConversation> {
                 Icon(
                   active.kind.isVideo ? Icons.videocam : Icons.call,
                   size: 18,
-                  color: const Color(0xFF2E7D32),
+                  color: dark
+                      ? const Color(0xFF4ADE80)
+                      : const Color(0xFF2E7D32),
                 ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
                     '${active.kind.label}が進行中（$count人参加中）',
-                    style: const TextStyle(
-                      color: Color(0xFF1B5E20),
+                    style: TextStyle(
+                      color: dark
+                          ? const Color(0xFFDCFCE7)
+                          : const Color(0xFF1B5E20),
                       fontWeight: FontWeight.w600,
                       fontSize: 13,
                     ),
@@ -1653,7 +1662,9 @@ class _ChatConversationState extends State<_ChatConversation> {
                       ? null
                       : () => _startCall(active.kind),
                   style: FilledButton.styleFrom(
-                    backgroundColor: const Color(0xFF2E7D32),
+                    backgroundColor: dark
+                        ? const Color(0xFF22863A)
+                        : const Color(0xFF2E7D32),
                     foregroundColor: Colors.white,
                     visualDensity: VisualDensity.compact,
                     padding: const EdgeInsets.symmetric(
@@ -2231,6 +2242,10 @@ class _MessageBubble extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final bubbleFg = mine ? scheme.onPrimaryContainer : scheme.onSurface;
+    final bubbleMuted = mine
+        ? scheme.onPrimaryContainer.withValues(alpha: 0.72)
+        : scheme.onSurfaceVariant;
     final hasText = stripChatMarkup(message.body).trim().isNotEmpty;
     final bubble = Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -2247,7 +2262,7 @@ class _MessageBubble extends StatelessWidget {
             Text(
               'メッセージの送信を取り消しました',
               style: theme.textTheme.bodyMedium?.copyWith(
-                color: scheme.outline,
+                color: bubbleMuted,
                 fontStyle: FontStyle.italic,
               ),
             )
@@ -2268,7 +2283,10 @@ class _MessageBubble extends StatelessWidget {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(Icons.insert_drive_file_outlined, color: scheme.primary),
+                      Icon(
+                        Icons.insert_drive_file_outlined,
+                        color: mine ? bubbleFg : scheme.primary,
+                      ),
                       const SizedBox(width: 8),
                       Flexible(
                         child: Column(
@@ -2279,13 +2297,14 @@ class _MessageBubble extends StatelessWidget {
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                               style: theme.textTheme.bodyMedium?.copyWith(
+                                color: bubbleFg,
                                 fontWeight: FontWeight.w600,
                               ),
                             ),
                             Text(
                               '${_formatBytes(message.fileSize)} ・ タップして開く',
                               style: theme.textTheme.labelSmall
-                                  ?.copyWith(color: scheme.outline),
+                                  ?.copyWith(color: bubbleMuted),
                             ),
                           ],
                         ),
@@ -2299,7 +2318,7 @@ class _MessageBubble extends StatelessWidget {
             // 以前に装飾で送られたメッセージも、記号を取り除いて普通の文字で見せる
             SelectableText(
               stripChatMarkup(message.body),
-              style: theme.textTheme.bodyMedium,
+              style: theme.textTheme.bodyMedium?.copyWith(color: bubbleFg),
             ),
         ],
       ),

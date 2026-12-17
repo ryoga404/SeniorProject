@@ -80,12 +80,13 @@ class ClassRoomMarkupField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = MonoPalette.of(context);
     Widget formatButton(Key key, String tooltip, IconData icon, ChatFormat f) {
       return IconButton(
         key: key,
         tooltip: tooltip,
         iconSize: 20,
-        color: kMonoGrey,
+        color: p.grey,
         visualDensity: VisualDensity.compact,
         icon: Icon(icon),
         onPressed: () => _toggle(f),
@@ -164,7 +165,7 @@ class _Thumb extends StatelessWidget {
           child: DecoratedBox(
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: kMonoLine),
+              border: Border.all(color: MonoPalette.of(context).line),
             ),
             child: ClipRRect(
               borderRadius: BorderRadius.circular(8),
@@ -190,8 +191,13 @@ class _Thumb extends StatelessWidget {
   }
 }
 
-Widget _brokenImage() => const Center(
-      child: Icon(Icons.broken_image_outlined, color: kMonoGrey),
+Widget _brokenImage() => Builder(
+      builder: (context) => Center(
+        child: Icon(
+          Icons.broken_image_outlined,
+          color: MonoPalette.of(context).grey,
+        ),
+      ),
     );
 
 /// 投稿を書く・編集するときの、添付画像の一覧（小さな画像と取り消しボタン）。
@@ -361,14 +367,15 @@ class _ClassPostImageGalleryState extends State<ClassPostImageGallery> {
                 );
               }
               final image = snapshot.data;
+              final p = MonoPalette.of(context);
               if (image == null) {
-                return const SizedBox(
+                return SizedBox(
                   width: 160,
                   height: 80,
                   child: Center(
                     child: Text(
                       '画像を表示できません',
-                      style: TextStyle(color: kMonoGrey),
+                      style: TextStyle(color: p.grey),
                     ),
                   ),
                 );
@@ -379,7 +386,7 @@ class _ClassPostImageGalleryState extends State<ClassPostImageGallery> {
                 child: DecoratedBox(
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: kMonoLine),
+                    border: Border.all(color: p.line),
                   ),
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(8),
@@ -392,13 +399,13 @@ class _ClassPostImageGalleryState extends State<ClassPostImageGallery> {
                         image.bytes,
                         fit: BoxFit.contain,
                         gaplessPlayback: true,
-                        errorBuilder: (_, __, ___) => const SizedBox(
+                        errorBuilder: (_, __, ___) => SizedBox(
                           width: 160,
                           height: 80,
                           child: Center(
                             child: Text(
                               '画像を表示できません',
-                              style: TextStyle(color: kMonoGrey),
+                              style: TextStyle(color: p.grey),
                             ),
                           ),
                         ),
@@ -441,72 +448,77 @@ class ClassReactionBar extends StatelessWidget {
   }
 
   Widget _buildReactions() {
-    return Wrap(
-      spacing: 6,
-      runSpacing: 4,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        for (final entry in reactions.entries)
-          Builder(
-            builder: (context) {
-              final mine = entry.value.contains(currentUserId);
-              final shape = RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(8),
-                side: BorderSide(color: mine ? kMonoInk : kMonoLine),
-              );
-              return Tooltip(
-                message: '${entry.value.length}人',
-                child: Material(
-                  color: mine ? kMonoSoft : Colors.white,
-                  shape: shape,
-                  child: InkWell(
-                    key: classReactionKey(targetKey, entry.key),
-                    customBorder: shape,
-                    onTap: () => onToggle(entry.key),
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(minHeight: 36),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 6,
-                        ),
-                        child: Text(
-                          '${entry.key} ${entry.value.length}',
-                          style: const TextStyle(fontSize: 13, color: kMonoInk),
+    return Builder(
+      builder: (context) {
+        final p = MonoPalette.of(context);
+        return Wrap(
+          spacing: 6,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            for (final entry in reactions.entries)
+              Builder(
+                builder: (context) {
+                  final mine = entry.value.contains(currentUserId);
+                  final shape = RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(8),
+                    side: BorderSide(color: mine ? p.ink : p.line),
+                  );
+                  return Tooltip(
+                    message: '${entry.value.length}人',
+                    child: Material(
+                      color: mine ? p.elevated : p.soft,
+                      shape: shape,
+                      child: InkWell(
+                        key: classReactionKey(targetKey, entry.key),
+                        customBorder: shape,
+                        onTap: () => onToggle(entry.key),
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(minHeight: 36),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 6,
+                            ),
+                            child: Text(
+                              '${entry.key} ${entry.value.length}',
+                              style: TextStyle(fontSize: 13, color: p.ink),
+                            ),
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                ),
-              );
-            },
-          ),
-        PopupMenuButton<String>(
-          key: classReactionAddKey(targetKey),
-          tooltip: 'リアクションを追加',
-          padding: EdgeInsets.zero,
-          color: Colors.white,
-          surfaceTintColor: Colors.transparent,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(10),
-            side: const BorderSide(color: kMonoLine),
-          ),
-          icon: const Icon(
-            Icons.add_reaction_outlined,
-            size: 20,
-            color: kMonoGrey,
-          ),
-          onSelected: onToggle,
-          itemBuilder: (_) => [
-            for (final emoji in kClassReactionEmojis)
-              PopupMenuItem<String>(
-                key: classReactionPickKey(targetKey, emoji),
-                value: emoji,
-                child: Text(emoji, style: const TextStyle(fontSize: 20)),
+                  );
+                },
               ),
+            PopupMenuButton<String>(
+              key: classReactionAddKey(targetKey),
+              tooltip: 'リアクションを追加',
+              padding: EdgeInsets.zero,
+              color: p.isDark ? p.elevated : p.surface,
+              surfaceTintColor: Colors.transparent,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+                side: BorderSide(color: p.line),
+              ),
+              icon: Icon(
+                Icons.add_reaction_outlined,
+                size: 20,
+                color: p.grey,
+              ),
+              onSelected: onToggle,
+              itemBuilder: (_) => [
+                for (final emoji in kClassReactionEmojis)
+                  PopupMenuItem<String>(
+                    key: classReactionPickKey(targetKey, emoji),
+                    value: emoji,
+                    child: Text(emoji, style: const TextStyle(fontSize: 20)),
+                  ),
+              ],
+            ),
           ],
-        ),
-      ],
+        );
+      },
     );
   }
 }
@@ -607,11 +619,12 @@ class _CommentTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = MonoPalette.of(context);
     return Padding(
       padding: EdgeInsets.only(top: 10, right: 12, left: indent),
       child: DecoratedBox(
         decoration: BoxDecoration(
-          color: kMonoBackground,
+          color: p.isDark ? p.soft : kMonoBackground,
           borderRadius: BorderRadius.circular(10),
         ),
         child: Padding(
@@ -633,17 +646,17 @@ class _CommentTile extends StatelessWidget {
                       reply.author,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
-                        color: kMonoInk,
+                        color: p.ink,
                       ),
                     ),
                   ),
                   const SizedBox(width: 8),
                   Text(
                     formatClassRoomDateTime(reply.createdAt),
-                    style: const TextStyle(fontSize: 12, color: kMonoGrey),
+                    style: TextStyle(fontSize: 12, color: p.grey),
                   ),
                 ],
               ),
@@ -652,17 +665,17 @@ class _CommentTile extends StatelessWidget {
                   padding: const EdgeInsets.only(top: 2),
                   child: Text(
                     '$replyToさんへの返信',
-                    style: const TextStyle(fontSize: 12, color: kMonoGrey),
+                    style: TextStyle(fontSize: 12, color: p.grey),
                   ),
                 ),
               const SizedBox(height: 4),
               Text.rich(
                 chatMessageSpan(
                   reply.body,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 14,
                     height: 1.5,
-                    color: kMonoInk,
+                    color: p.ink,
                   ),
                 ),
               ),
@@ -680,7 +693,7 @@ class _CommentTile extends StatelessWidget {
                   TextButton(
                     key: classReplyButtonKey(reply.id),
                     style: TextButton.styleFrom(
-                      foregroundColor: kMonoGrey,
+                      foregroundColor: p.grey,
                       minimumSize: const Size(48, 40),
                     ),
                     onPressed: onReply,
@@ -710,6 +723,7 @@ class ClassPostTagChips extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = MonoPalette.of(context);
     return Wrap(
       spacing: 6,
       runSpacing: 4,
@@ -718,14 +732,14 @@ class ClassPostTagChips extends StatelessWidget {
           Builder(
             builder: (context) {
               final filled = tag == ClassPostTag.important;
-              final foreground = filled ? Colors.white : kMonoInk;
+              final foreground = filled ? p.onInk : p.ink;
               return Container(
                 key: ValueKey('class_post_tag_${tag.dbValue}'),
                 padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
                 decoration: BoxDecoration(
-                  color: filled ? kMonoInk : Colors.white,
+                  color: filled ? p.ink : p.soft,
                   borderRadius: BorderRadius.circular(999),
-                  border: Border.all(color: kMonoInk),
+                  border: Border.all(color: filled ? p.ink : p.line),
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
@@ -791,11 +805,16 @@ class ClassPostCard extends StatelessWidget {
   /// 投稿者・コメントした人の名前の横に出すアイコンの入れ物
   final UserIconCache? iconCache;
 
-  Widget _action(String tooltip, IconData icon, VoidCallback onPressed) {
+  Widget _action(
+    BuildContext context,
+    String tooltip,
+    IconData icon,
+    VoidCallback onPressed,
+  ) {
     return IconButton(
       tooltip: tooltip,
       visualDensity: VisualDensity.compact,
-      icon: Icon(icon, size: 20, color: kMonoGrey),
+      icon: Icon(icon, size: 20, color: MonoPalette.of(context).grey),
       onPressed: onPressed,
     );
   }
@@ -807,6 +826,7 @@ class ClassPostCard extends StatelessWidget {
   }
 
   Widget _buildPanel(BuildContext context) {
+    final p = MonoPalette.of(context);
     // タイトルが無い古い投稿（タイトル追加前のデータ）は、本文だけを出す
     final hasTitle = post.title.isNotEmpty;
     final hasBody = post.body.trim().isNotEmpty;
@@ -833,17 +853,17 @@ class ClassPostCard extends StatelessWidget {
                     children: [
                       Text(
                         post.author,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 14,
                           fontWeight: FontWeight.w600,
-                          color: kMonoInk,
+                          color: p.ink,
                         ),
                       ),
                       Text(
                         post.isEdited
                             ? '${formatClassRoomDateTime(post.createdAt)} ・ 編集済み'
                             : formatClassRoomDateTime(post.createdAt),
-                        style: const TextStyle(fontSize: 12, color: kMonoGrey),
+                        style: TextStyle(fontSize: 12, color: p.grey),
                       ),
                     ],
                   ),
@@ -851,7 +871,7 @@ class ClassPostCard extends StatelessWidget {
                 if (isCompactViewport(context) && (canEdit || canDelete))
                   PopupMenuButton<String>(
                     tooltip: '操作',
-                    icon: const Icon(Icons.more_vert, color: kMonoGrey),
+                    icon: Icon(Icons.more_vert, color: p.grey),
                     onSelected: (value) {
                       if (value == 'edit') onEdit();
                       if (value == 'delete') onDelete();
@@ -893,9 +913,9 @@ class ClassPostCard extends StatelessWidget {
                     ],
                   )
                 else ...[
-                  if (canEdit) _action('編集', Icons.edit_outlined, onEdit),
-                  if (canDelete) _action('削除', Icons.delete_outline, onDelete),
-                  _action('既読者', Icons.visibility_outlined, onRead),
+                  if (canEdit) _action(context, '編集', Icons.edit_outlined, onEdit),
+                  if (canDelete) _action(context, '削除', Icons.delete_outline, onDelete),
+                  _action(context, '既読者', Icons.visibility_outlined, onRead),
                 ],
               ],
             ),
@@ -910,25 +930,25 @@ class ClassPostCard extends StatelessWidget {
                     padding:
                         const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
                     decoration: BoxDecoration(
-                      color: kMonoSoft,
+                      color: p.soft,
                       borderRadius: BorderRadius.circular(999),
-                      border: Border.all(color: kMonoLine),
+                      border: Border.all(color: p.line),
                     ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const Icon(
+                        Icon(
                           Icons.lock_outline,
                           size: 13,
-                          color: kMonoInk,
+                          color: p.ink,
                         ),
                         const SizedBox(width: 4),
                         Text(
                           '限定公開（${post.recipientIds.length}人）',
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w600,
-                            color: kMonoInk,
+                            color: p.ink,
                           ),
                         ),
                       ],
@@ -950,10 +970,10 @@ class ClassPostCard extends StatelessWidget {
                 padding: const EdgeInsets.only(right: 12),
                 child: Text(
                   post.title,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 16,
                     fontWeight: FontWeight.w700,
-                    color: kMonoInk,
+                    color: p.ink,
                   ),
                 ),
               ),
@@ -965,10 +985,10 @@ class ClassPostCard extends StatelessWidget {
                 child: Text.rich(
                   chatMessageSpan(
                     post.body,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 14,
                       height: 1.6,
-                      color: kMonoInk,
+                      color: p.ink,
                     ),
                   ),
                 ),

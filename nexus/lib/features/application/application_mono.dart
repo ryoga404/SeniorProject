@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../auth/mono_form_theme.dart';
+export '../auth/mono_form_theme.dart' show MonoPalette;
 import 'application.dart';
 
 // 各種申請まわりのモノトーン配色（白・黒・グレー階調のみ）
@@ -27,22 +29,19 @@ class ApplicationStatusBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = MonoPalette.of(context);
     final (Color background, Color foreground, Color border) = switch (status) {
-      ApplicationStatus.pending => (kAppSoft, kAppInk, kAppLine),
-      ApplicationStatus.approved => (kAppInk, Colors.white, kAppInk),
-      ApplicationStatus.issued => (
-          const Color(0xFF444444),
-          Colors.white,
-          const Color(0xFF444444),
-        ),
-      ApplicationStatus.received => (
-          const Color(0xFF595959),
-          Colors.white,
-          const Color(0xFF595959),
-        ),
-      ApplicationStatus.rejected => (Colors.white, kAppInk, kAppInk),
+      ApplicationStatus.pending => (p.soft, p.ink, p.line),
+      ApplicationStatus.approved => (p.ink, p.onInk, p.ink),
+      ApplicationStatus.issued => p.isDark
+          ? (const Color(0xFF333842), p.ink, const Color(0xFF474E5C))
+          : (const Color(0xFF444444), Colors.white, const Color(0xFF444444)),
+      ApplicationStatus.received => p.isDark
+          ? (const Color(0xFF282C34), p.ink, const Color(0xFF3E4450))
+          : (const Color(0xFF595959), Colors.white, const Color(0xFF595959)),
+      ApplicationStatus.rejected => (p.surface, p.ink, p.ink),
       ApplicationStatus.draft ||
-      ApplicationStatus.withdrawn => (Colors.white, kAppGrey, kAppLine),
+      ApplicationStatus.withdrawn => (p.surface, p.grey, p.line),
     };
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),

@@ -263,16 +263,16 @@ class _ClassRoomFilesScreenState extends State<ClassRoomFilesScreen> {
                 child: Text(
                   file.name,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 15,
                     fontWeight: FontWeight.w600,
-                    color: kMonoInk,
+                    color: MonoPalette.of(context).ink,
                   ),
                 ),
               ),
               IconButton(
                 tooltip: '閉じる',
-                icon: const Icon(Icons.close, color: kMonoGrey),
+                icon: Icon(Icons.close, color: MonoPalette.of(context).grey),
                 onPressed: () => setState(() {
                   _selected = null;
                   _selectedBytes = null;
@@ -330,11 +330,11 @@ class _ClassRoomFilesScreenState extends State<ClassRoomFilesScreen> {
         appBar: AppBar(
           title: Text('ファイル ・ ${widget.schoolClass.name}'),
           bottom: _busy
-              ? const PreferredSize(
-                  preferredSize: Size.fromHeight(2),
+              ? PreferredSize(
+                  preferredSize: const Size.fromHeight(2),
                   child: LinearProgressIndicator(
                     minHeight: 2,
-                    backgroundColor: kMonoLine,
+                    backgroundColor: MonoPalette.of(context).line,
                   ),
                 )
               : null,
@@ -405,18 +405,21 @@ class _ClassRoomFilesScreenState extends State<ClassRoomFilesScreen> {
           ),
           SizedBox(
             width: 132,
-            child: DropdownButtonFormField<ClassFileSort>(
-              initialValue: _sort,
-              isExpanded: true,
-              dropdownColor: Colors.white,
-              borderRadius: BorderRadius.circular(10),
-              focusColor: Colors.transparent,
-              icon: const Icon(Icons.expand_more, color: kMonoGrey),
-              style: const TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w400,
-                color: kMonoInk,
-              ),
+            child: Builder(
+              builder: (context) {
+                final p = MonoPalette.of(context);
+                return DropdownButtonFormField<ClassFileSort>(
+                  initialValue: _sort,
+                  isExpanded: true,
+                  dropdownColor: p.isDark ? p.elevated : p.surface,
+                  borderRadius: BorderRadius.circular(10),
+                  focusColor: Colors.transparent,
+                  icon: Icon(Icons.expand_more, color: p.grey),
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w400,
+                    color: p.ink,
+                  ),
               decoration: const InputDecoration(
                 isDense: true,
                 contentPadding:
@@ -447,6 +450,8 @@ class _ClassRoomFilesScreenState extends State<ClassRoomFilesScreen> {
                   child: Text('サイズ順'),
                 ),
               ],
+            );
+              },
             ),
           ),
           FilledButton.icon(
@@ -477,35 +482,36 @@ class _ClassRoomFilesScreenState extends State<ClassRoomFilesScreen> {
       itemCount: _files.length,
       separatorBuilder: (_, __) => const Divider(height: 1),
       itemBuilder: (context, index) {
+        final p = MonoPalette.of(context);
         final file = _files[index];
         return ListTile(
           selected: split && _selected?.id == file.id,
-          selectedTileColor: kMonoSoft,
-          selectedColor: kMonoInk,
+          selectedTileColor: p.soft,
+          selectedColor: p.ink,
           contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
           leading: Container(
             width: 36,
             height: 36,
             decoration: BoxDecoration(
-              color: kMonoSoft,
+              color: p.soft,
               borderRadius: BorderRadius.circular(8),
             ),
-            child: Icon(_iconFor(file.name), size: 20, color: kMonoInk),
+            child: Icon(_iconFor(file.name), size: 20, color: p.ink),
           ),
           title: Text(
             file.name,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 14,
               fontWeight: FontWeight.w600,
-              color: kMonoInk,
+              color: p.ink,
             ),
           ),
           subtitle: Text(
             '${formatFileSize(file.size)} ・ ${file.uploader} ・ '
             '${formatClassRoomDateTime(file.uploadedAt)}',
-            style: const TextStyle(fontSize: 12, color: kMonoGrey),
+            style: TextStyle(fontSize: 12, color: p.grey),
           ),
           onTap: _busy ? null : () => _open(file, split: split),
           trailing: () {
@@ -519,7 +525,7 @@ class _ClassRoomFilesScreenState extends State<ClassRoomFilesScreen> {
               return PopupMenuButton<String>(
                 tooltip: '操作',
                 enabled: !_busy,
-                icon: const Icon(Icons.more_vert, color: kMonoGrey),
+                icon: Icon(Icons.more_vert, color: p.grey),
                 onSelected: (value) {
                   if (value == 'download') _download(file);
                   if (value == 'delete') _delete(file);
@@ -553,13 +559,13 @@ class _ClassRoomFilesScreenState extends State<ClassRoomFilesScreen> {
               children: [
                 IconButton(
                   tooltip: 'ダウンロード',
-                  icon: const Icon(Icons.download_outlined, color: kMonoGrey),
+                  icon: Icon(Icons.download_outlined, color: p.grey),
                   onPressed: _busy ? null : () => _download(file),
                 ),
                 if (canDelete)
                   IconButton(
                     tooltip: '削除',
-                    icon: const Icon(Icons.delete_outline, color: kMonoGrey),
+                    icon: Icon(Icons.delete_outline, color: p.grey),
                     onPressed: _busy ? null : () => _delete(file),
                   ),
               ],

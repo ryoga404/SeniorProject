@@ -442,19 +442,21 @@ class _ThemeColorSettingsView extends StatelessWidget {
                       width: 52,
                       height: 52,
                       decoration: BoxDecoration(
-                        color: option.color,
+                        color: option.swatchColorFor(theme.brightness),
                         shape: BoxShape.circle,
                         border: Border.all(
                           color: settings.color == option
                               ? theme.colorScheme.onSurface
                               : theme.colorScheme.outlineVariant,
-                          width: settings.color == option ? 2 : 1,
+                          width: settings.color == option ? 2.5 : 1,
                         ),
                       ),
                       child: settings.color == option
                           ? Icon(
                               Icons.check,
-                              color: theme.colorScheme.onSurface,
+                              color: theme.brightness == Brightness.dark
+                                  ? Colors.white
+                                  : theme.colorScheme.onSurface,
                             )
                           : null,
                     ),

@@ -593,7 +593,12 @@ class _AttendanceManagementScreenState
       body: shellEmbedded
           ? Column(
               children: [
-                Material(color: Colors.white, child: tabBar),
+                Material(
+                  color: Theme.of(context).brightness == Brightness.dark
+                      ? Theme.of(context).colorScheme.surfaceContainer
+                      : Colors.white,
+                  child: tabBar,
+                ),
                 Expanded(child: body),
               ],
             )

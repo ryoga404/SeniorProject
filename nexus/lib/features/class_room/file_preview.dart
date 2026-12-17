@@ -109,11 +109,11 @@ class FilePreview extends StatelessWidget {
               scrollDirection: Axis.horizontal,
               child: SelectableText(
                 clipped ? '$text\n…（以降は省略しました）' : text,
-                style: const TextStyle(
+                style: TextStyle(
                   fontFamily: 'monospace',
                   fontSize: 13,
                   height: 1.5,
-                  color: kMonoInk,
+                  color: MonoPalette.of(context).ink,
                 ),
               ),
             ),
@@ -145,7 +145,7 @@ class FilePreview extends StatelessWidget {
             Text(
               text,
               textAlign: TextAlign.center,
-              style: const TextStyle(color: kMonoGrey),
+              style: TextStyle(color: MonoPalette.of(context).grey),
             ),
             if (action != null) ...[const SizedBox(height: 12), action],
           ],

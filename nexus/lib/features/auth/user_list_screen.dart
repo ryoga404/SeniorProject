@@ -277,7 +277,11 @@ class _UserListScreenState extends State<UserListScreen> {
                       padding: const EdgeInsets.all(24),
                       children: [
                         const SizedBox(height: 48),
-                        const Icon(Icons.error_outline, size: 48, color: Colors.red),
+                        Icon(
+                          Icons.error_outline,
+                          size: 48,
+                          color: Theme.of(context).colorScheme.error,
+                        ),
                         const SizedBox(height: 12),
                         Text(
                           'ユーザー情報の取得に失敗しました: ${snapshot.error}',

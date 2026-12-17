@@ -242,8 +242,9 @@ class _ClassroomStatusScreenState extends State<ClassroomStatusScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final p = MonoPalette.of(context);
     if (_loading) {
-      return const Center(child: CircularProgressIndicator(color: kAppInk));
+      return Center(child: CircularProgressIndicator(color: p.ink));
     }
     if (_loadError != null) {
       return Center(child: Text(_loadError!));
@@ -260,7 +261,7 @@ class _ClassroomStatusScreenState extends State<ClassroomStatusScreen> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               _buildToolbar(),
-              const Divider(height: 1, color: kAppLine),
+              Divider(height: 1, color: p.line),
               Expanded(
                 child: _classrooms.isEmpty
                     ? const MonoMessage('利用可能な教室がありません')
@@ -282,6 +283,7 @@ class _ClassroomStatusScreenState extends State<ClassroomStatusScreen> {
   }
 
   Widget _buildToolbar() {
+    final p = MonoPalette.of(context);
     final compact = isCompactViewport(context);
     return Padding(
       padding: EdgeInsets.symmetric(
@@ -304,7 +306,7 @@ class _ClassroomStatusScreenState extends State<ClassroomStatusScreen> {
                 child: Row(
                   mainAxisSize: compact ? MainAxisSize.max : MainAxisSize.min,
                   children: [
-                    const Icon(Icons.meeting_room_outlined, color: kAppInk),
+                    Icon(Icons.meeting_room_outlined, color: p.ink),
                     const SizedBox(width: 6),
                     Flexible(
                       child: ConstrainedBox(
@@ -313,6 +315,7 @@ class _ClassroomStatusScreenState extends State<ClassroomStatusScreen> {
                           child: DropdownButton<String>(
                             value: _selectedClassroomId,
                             isExpanded: true,
+                            dropdownColor: p.isDark ? p.elevated : p.surface,
                             hint: const Text('教室'),
                             borderRadius: BorderRadius.circular(10),
                             items: [
@@ -367,9 +370,9 @@ class _ClassroomStatusScreenState extends State<ClassroomStatusScreen> {
                   ),
                   Text(
                     _weekLabel(_weekStart),
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontWeight: FontWeight.bold,
-                      color: kAppInk,
+                      color: p.ink,
                     ),
                   ),
                   IconButton(
@@ -397,14 +400,14 @@ class _ClassroomStatusScreenState extends State<ClassroomStatusScreen> {
                     width: 14,
                     height: 14,
                     decoration: BoxDecoration(
-                      color: kAppSoft,
-                      border: Border.all(color: kAppLine),
+                      color: p.soft,
+                      border: Border.all(color: p.line),
                     ),
                   ),
                   const SizedBox(width: 4),
-                  const Text(
+                  Text(
                     '承認済み（利用者名非表示）',
-                    style: TextStyle(fontSize: 12, color: kAppGrey),
+                    style: TextStyle(fontSize: 12, color: p.grey),
                   ),
                 ],
               ),
@@ -415,17 +418,17 @@ class _ClassroomStatusScreenState extends State<ClassroomStatusScreen> {
                     width: 14,
                     height: 14,
                     decoration: BoxDecoration(
-                      color: kAppSoft,
-                      border: Border.all(color: kAppInk),
+                      color: p.soft,
+                      border: Border.all(color: p.ink),
                     ),
-                    child: const Icon(Icons.block, size: 10, color: kAppInk),
+                    child: Icon(Icons.block, size: 10, color: p.ink),
                   ),
                   const SizedBox(width: 4),
                   Text(
                     widget.canManageBlockedSlots
                         ? '使用禁止（空きマスタップで切替）'
                         : '使用禁止',
-                    style: const TextStyle(fontSize: 12, color: kAppGrey),
+                    style: TextStyle(fontSize: 12, color: p.grey),
                   ),
                 ],
               ),
@@ -470,17 +473,18 @@ class _ClassroomStatusScreenState extends State<ClassroomStatusScreen> {
   }
 
   Widget _buildDaysHeader(DateTime weekStart) {
+    final p = MonoPalette.of(context);
     return Table(
       defaultColumnWidth: const FixedColumnWidth(_dayColumnWidth),
-      border: const TableBorder(
-        top: BorderSide(color: kAppLine),
-        right: BorderSide(color: kAppLine),
-        bottom: BorderSide(color: kAppLine),
-        verticalInside: BorderSide(color: kAppLine),
+      border: TableBorder(
+        top: BorderSide(color: p.line),
+        right: BorderSide(color: p.line),
+        bottom: BorderSide(color: p.line),
+        verticalInside: BorderSide(color: p.line),
       ),
       children: [
         TableRow(
-          decoration: const BoxDecoration(color: kAppSoft),
+          decoration: BoxDecoration(color: p.soft),
           children: [
             for (var day = 0; day < 7; day++)
               SizedBox(
@@ -489,7 +493,7 @@ class _ClassroomStatusScreenState extends State<ClassroomStatusScreen> {
                   child: Text(
                     _dayLabel(weekStart.add(Duration(days: day))),
                     textAlign: TextAlign.center,
-                    style: const TextStyle(fontSize: 12, height: 1.25),
+                    style: TextStyle(fontSize: 12, height: 1.25, color: p.ink),
                   ),
                 ),
               ),
@@ -500,14 +504,15 @@ class _ClassroomStatusScreenState extends State<ClassroomStatusScreen> {
   }
 
   Widget _buildDaysRows() {
+    final p = MonoPalette.of(context);
     return Stack(
       children: [
         Table(
           defaultColumnWidth: const FixedColumnWidth(_dayColumnWidth),
-          border: const TableBorder(
-            right: BorderSide(color: kAppLine),
-            bottom: BorderSide(color: kAppLine),
-            verticalInside: BorderSide(color: kAppLine),
+          border: TableBorder(
+            right: BorderSide(color: p.line),
+            bottom: BorderSide(color: p.line),
+            verticalInside: BorderSide(color: p.line),
           ),
           children: [
             for (var hour = 0; hour < _lastHour; hour++)
@@ -525,7 +530,7 @@ class _ClassroomStatusScreenState extends State<ClassroomStatusScreen> {
             left: 0,
             right: 0,
             height: 1,
-            child: const ColoredBox(color: kAppLine),
+            child: ColoredBox(color: p.line),
           ),
       ],
     );
@@ -599,6 +604,7 @@ class _ClassroomStatusScreenState extends State<ClassroomStatusScreen> {
         final clippedEnd = lastHour > _lastHour ? _lastHour : lastHour;
         if (clippedStart >= clippedEnd) continue;
 
+        final p = MonoPalette.of(context);
         cells.add(
           Positioned(
             left: day * _dayColumnWidth,
@@ -612,13 +618,13 @@ class _ClassroomStatusScreenState extends State<ClassroomStatusScreen> {
                 margin: const EdgeInsets.all(2),
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
-                  color: kAppSoft,
-                  border: Border.all(color: kAppLine),
+                  color: p.soft,
+                  border: Border.all(color: p.line),
                   borderRadius: BorderRadius.circular(8),
                 ),
-                child: const Text(
+                child: Text(
                   '使用中',
-                  style: TextStyle(fontSize: 11, color: kAppGrey),
+                  style: TextStyle(fontSize: 11, color: p.grey),
                 ),
               ),
             ),
@@ -646,6 +652,7 @@ class _ClassroomStatusScreenState extends State<ClassroomStatusScreen> {
         final clippedStart = firstHour < 0 ? 0 : firstHour;
         final clippedEnd = lastHour > _lastHour ? _lastHour : lastHour;
         if (clippedStart >= clippedEnd) continue;
+        final p = MonoPalette.of(context);
         cells.add(
           Positioned(
             left: day * _dayColumnWidth,
@@ -663,21 +670,21 @@ class _ClassroomStatusScreenState extends State<ClassroomStatusScreen> {
                   margin: const EdgeInsets.all(2),
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
-                    color: kAppSoft,
-                    border: Border.all(color: kAppInk, width: 1.2),
+                    color: p.soft,
+                    border: Border.all(color: p.ink, width: 1.2),
                     borderRadius: BorderRadius.circular(8),
                   ),
-                  child: const Row(
+                  child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(Icons.block, size: 13, color: kAppInk),
-                      SizedBox(width: 3),
+                      Icon(Icons.block, size: 13, color: p.ink),
+                      const SizedBox(width: 3),
                       Text(
                         '禁止',
                         style: TextStyle(
                           fontSize: 11,
                           fontWeight: FontWeight.w600,
-                          color: kAppInk,
+                          color: p.ink,
                         ),
                       ),
                     ],
@@ -775,6 +782,7 @@ class _StickyTimeWeekGridState extends State<_StickyTimeWeekGrid> {
 
   @override
   Widget build(BuildContext context) {
+    final p = MonoPalette.of(context);
     return Column(
       children: [
         Row(
@@ -783,16 +791,16 @@ class _StickyTimeWeekGridState extends State<_StickyTimeWeekGrid> {
               width: widget.timeColumnWidth,
               height: widget.headerHeight,
               alignment: Alignment.center,
-              decoration: const BoxDecoration(
-                color: kAppSoft,
+              decoration: BoxDecoration(
+                color: p.soft,
                 border: Border(
-                  top: BorderSide(color: kAppLine),
-                  left: BorderSide(color: kAppLine),
-                  right: BorderSide(color: kAppLine),
-                  bottom: BorderSide(color: kAppLine),
+                  top: BorderSide(color: p.line),
+                  left: BorderSide(color: p.line),
+                  right: BorderSide(color: p.line),
+                  bottom: BorderSide(color: p.line),
                 ),
               ),
-              child: const Text('時間', style: TextStyle(fontSize: 12)),
+              child: Text('時間', style: TextStyle(fontSize: 12, color: p.ink)),
             ),
             Expanded(
               child: SingleChildScrollView(
@@ -818,11 +826,11 @@ class _StickyTimeWeekGridState extends State<_StickyTimeWeekGrid> {
                 Container(
                   width: widget.timeColumnWidth,
                   height: widget.totalHeight,
-                  decoration: const BoxDecoration(
-                    color: Colors.white,
+                  decoration: BoxDecoration(
+                    color: p.surface,
                     border: Border(
-                      left: BorderSide(color: kAppLine),
-                      right: BorderSide(color: kAppLine),
+                      left: BorderSide(color: p.line),
+                      right: BorderSide(color: p.line),
                     ),
                   ),
                   child: Stack(
@@ -837,7 +845,7 @@ class _StickyTimeWeekGridState extends State<_StickyTimeWeekGrid> {
                           child: Center(
                             child: Text(
                               '$hour:00',
-                              style: const TextStyle(fontSize: 12),
+                              style: TextStyle(fontSize: 12, color: p.grey),
                             ),
                           ),
                         ),

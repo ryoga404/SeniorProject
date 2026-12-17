@@ -126,6 +126,7 @@ class _SidebarHandle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = MonoPalette.of(context);
     return MouseRegion(
       cursor: SystemMouseCursors.resizeLeftRight,
       child: GestureDetector(
@@ -134,11 +135,11 @@ class _SidebarHandle extends StatelessWidget {
         onTap: onTap,
         child: Container(
           width: width,
-          // 開いているときは左メニューと同じ白にして、背景色の帯が隙間に見えないようにする。
-          color: collapsed ? kMonoSoft : kSidebarColor,
+          // 開いているときは左メニューと同じ面色にして、背景色の帯が隙間に見えないようにする。
+          color: collapsed ? p.soft : p.surface,
           alignment: Alignment.center,
           child: collapsed
-              ? const Icon(Icons.drag_indicator, size: 14, color: kMonoGrey)
+              ? Icon(Icons.drag_indicator, size: 14, color: p.grey)
               : null,
         ),
       ),

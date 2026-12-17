@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../application/application_mono.dart';
+import '../auth/mono_form_theme.dart';
 import '../shell/app_shell.dart';
 import '../shell/mono_list_widgets.dart';
 import 'app_notification.dart';
@@ -212,11 +213,12 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final p = MonoPalette.of(context);
     final items = _items;
     final unreadCount = items?.where((n) => !n.isRead).length ?? 0;
     final shellEmbedded = MobileShellHost.isEmbedded(context);
     return Scaffold(
-      backgroundColor: kAppBg,
+      backgroundColor: p.bg,
       body: SafeArea(
         top: !shellEmbedded,
         child: Column(
@@ -231,16 +233,16 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                               child: Column(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  const Icon(
+                                  Icon(
                                     Icons.cloud_off_outlined,
                                     size: 40,
-                                    color: kAppGrey,
+                                    color: p.grey,
                                   ),
                                   const SizedBox(height: 12),
                                   Text(
                                     _error!,
                                     textAlign: TextAlign.center,
-                                    style: const TextStyle(color: kAppInk),
+                                    style: TextStyle(color: p.ink),
                                   ),
                                   const SizedBox(height: 16),
                                   FilledButton.icon(
@@ -253,8 +255,8 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                               ),
                             ),
                           )
-                        : const Center(
-                            child: CircularProgressIndicator(color: kAppInk),
+                        : Center(
+                            child: CircularProgressIndicator(color: p.ink),
                           ))
                   : _buildNotificationList(items, unreadCount),
             ),
@@ -265,13 +267,14 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   }
 
   Widget _buildHeader() {
+    final p = MonoPalette.of(context);
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
       child: Row(
         children: [
-          const Icon(Icons.notifications_none_rounded, color: kAppInk),
+          Icon(Icons.notifications_none_rounded, color: p.ink),
           const SizedBox(width: 8),
-          const Expanded(
+          Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -280,12 +283,12 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                   style: TextStyle(
                     fontSize: 22,
                     fontWeight: FontWeight.bold,
-                    color: kAppInk,
+                    color: p.ink,
                   ),
                 ),
                 Text(
                   '届いたお知らせを確認できます',
-                  style: TextStyle(fontSize: 12, color: kAppGrey),
+                  style: TextStyle(fontSize: 12, color: p.grey),
                 ),
               ],
             ),
@@ -293,7 +296,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
           IconButton(
             tooltip: '再読み込み',
             onPressed: () => _load(refreshFirst: true),
-            icon: const Icon(Icons.refresh, color: kAppInk),
+            icon: Icon(Icons.refresh, color: p.ink),
           ),
         ],
       ),
@@ -301,9 +304,10 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   }
 
   Widget _buildNotificationList(List<AppNotification> items, int unreadCount) {
+    final p = MonoPalette.of(context);
     final compact = isCompactViewport(context);
     return RefreshIndicator(
-      color: kAppInk,
+      color: p.ink,
       onRefresh: () => _load(refreshFirst: true),
       child: ListView(
         padding: compact
@@ -322,13 +326,14 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   }
 
   Widget _buildListPanel(List<AppNotification> items, int unreadCount) {
+    final p = MonoPalette.of(context);
     final compact = isCompactViewport(context);
     final filtered = items.where(_matchesCategory).toList();
     return Container(
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: p.surface,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: kAppLine),
+        border: Border.all(color: p.line),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -346,13 +351,13 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                   runSpacing: 6,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    const Icon(Icons.list_alt, color: kAppInk),
-                    const Text(
+                    Icon(Icons.list_alt, color: p.ink),
+                    Text(
                       '通知一覧',
                       style: TextStyle(
                         fontSize: 18,
                         fontWeight: FontWeight.bold,
-                        color: kAppInk,
+                        color: p.ink,
                       ),
                     ),
                     _CountBadge(label: '${items.length}件'),
@@ -367,7 +372,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                   children: [
                     TextButton(
                       onPressed: unreadCount == 0 ? null : _markAllRead,
-                      style: TextButton.styleFrom(foregroundColor: kAppInk),
+                      style: TextButton.styleFrom(foregroundColor: p.ink),
                       child: const Text('すべて既読'),
                     ),
                     TextButton.icon(
@@ -383,7 +388,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
               ],
             ),
           ),
-          const Divider(height: 1, color: kAppLine),
+          Divider(height: 1, color: p.line),
           Padding(
             padding: EdgeInsets.fromLTRB(compact ? 10 : 16, 12, compact ? 10 : 16, 4),
             child: Wrap(
@@ -394,8 +399,15 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                   ChoiceChip(
                     key: ValueKey('notification_category_${category.name}'),
                     selected: _category == category,
+                    showCheckmark: false,
                     onSelected: (_) => setState(() => _category = category),
-                    avatar: Icon(category.icon, size: 17),
+                    avatar: Icon(
+                      category.icon,
+                      size: 17,
+                      color: _category == category
+                          ? Theme.of(context).colorScheme.onSecondaryContainer
+                          : p.grey,
+                    ),
                     label: Text('${category.label} ${_countFor(items, category)}'),
                     visualDensity: VisualDensity.compact,
                   ),
@@ -403,13 +415,13 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
             ),
           ),
           if (filtered.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 36, horizontal: 16),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 36, horizontal: 16),
               child: Column(
                 children: [
-                  Icon(Icons.notifications_none, size: 32, color: kAppGrey),
-                  SizedBox(height: 8),
-                  Text('この分類の通知はありません', style: TextStyle(color: kAppGrey)),
+                  Icon(Icons.notifications_none, size: 32, color: p.grey),
+                  const SizedBox(height: 8),
+                  Text('この分類の通知はありません', style: TextStyle(color: p.grey)),
                 ],
               ),
             )
@@ -458,42 +470,42 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         widget.center.systemPermissionGranted != false) {
       return const SizedBox.shrink();
     }
-    final scheme = Theme.of(context).colorScheme;
+    final p = MonoPalette.of(context);
     return Container(
       key: const ValueKey('notification_permission_notice'),
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: kAppSoft,
+        color: p.soft,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: kAppLine),
+        border: Border.all(color: p.line),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Icon(
             Icons.notifications_off_outlined,
-            color: scheme.onSurfaceVariant,
+            color: p.grey,
           ),
           const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
+                Text(
                   '端末の通知がオフになっています',
-                  style: TextStyle(color: kAppInk, fontWeight: FontWeight.w600),
+                  style: TextStyle(color: p.ink, fontWeight: FontWeight.w600),
                 ),
                 const SizedBox(height: 4),
-                const Text(
+                Text(
                   '新しい通知はこの一覧で確認できます。端末の設定で通知を許可すると、届いたときにお知らせします。',
-                  style: TextStyle(color: kAppGrey, fontSize: 12),
+                  style: TextStyle(color: p.grey, fontSize: 12),
                 ),
                 Align(
                   alignment: Alignment.centerRight,
                   child: TextButton(
                     onPressed: widget.center.retryPermission,
-                    style: TextButton.styleFrom(foregroundColor: kAppInk),
+                    style: TextButton.styleFrom(foregroundColor: p.ink),
                     child: const Text('許可する'),
                   ),
                 ),
@@ -563,13 +575,14 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   }
 
   Widget _stackEdge(double inset) {
+    final p = MonoPalette.of(context);
     return Container(
       height: 6,
       margin: EdgeInsets.symmetric(horizontal: inset),
       decoration: BoxDecoration(
-        color: kAppSoft,
+        color: p.soft,
         borderRadius: const BorderRadius.vertical(bottom: Radius.circular(12)),
-        border: Border.all(color: kAppLine),
+        border: Border.all(color: p.line),
       ),
     );
   }
@@ -582,6 +595,8 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     bool? unread,
     bool? important,
   }) {
+    final p = MonoPalette.of(context);
+    final imp = ImportantPalette.of(context);
     final showUnread = unread ?? !n.isRead;
     // まとめた状態では、中に1件でも重要通知があれば重要の色にする
     final showImportant = important ?? n.isImportant;
@@ -603,10 +618,14 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
               width: 40,
               height: 40,
               decoration: BoxDecoration(
-                color: showImportant ? kImportantSoft : kAppSoft,
+                color: showImportant ? imp.soft : p.soft,
                 borderRadius: BorderRadius.circular(12),
               ),
-              child: Icon(_iconFor(n.kind), color: kAppInk, size: 20),
+              child: Icon(
+                _iconFor(n.kind),
+                color: showImportant ? imp.ink : p.ink,
+                size: 20,
+              ),
             ),
             const SizedBox(width: 10),
             Expanded(
@@ -622,15 +641,18 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                             vertical: 2,
                           ),
                           decoration: BoxDecoration(
-                            color: kAppInk,
+                            color: p.isDark ? imp.soft : p.ink,
+                            border: p.isDark
+                                ? Border.all(color: imp.line)
+                                : null,
                             borderRadius: BorderRadius.circular(4),
                           ),
-                          child: const Text(
+                          child: Text(
                             '重要',
                             style: TextStyle(
                               fontSize: 10,
                               fontWeight: FontWeight.bold,
-                              color: Colors.white,
+                              color: p.isDark ? imp.ink : p.onInk,
                             ),
                           ),
                         ),
@@ -644,7 +666,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                           style: TextStyle(
                             fontWeight:
                                 showUnread ? FontWeight.bold : FontWeight.w500,
-                            color: kAppInk,
+                            color: p.ink,
                           ),
                         ),
                       ),
@@ -655,14 +677,14 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                     n.body,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 13, color: kAppGrey),
+                    style: TextStyle(fontSize: 13, color: p.grey),
                   ),
                   const SizedBox(height: 5),
                   Text(
                     count > 1
                         ? '${_formatTime(n.createdAt)} ・ $count件'
                         : _formatTime(n.createdAt),
-                    style: const TextStyle(fontSize: 12, color: kAppGrey),
+                    style: TextStyle(fontSize: 12, color: p.grey),
                   ),
                 ],
               ),
@@ -672,8 +694,8 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
               Container(
                 width: 8,
                 height: 8,
-                decoration: const BoxDecoration(
-                  color: kAppInk,
+                decoration: BoxDecoration(
+                  color: p.ink,
                   shape: BoxShape.circle,
                 ),
               ),
@@ -683,10 +705,10 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       ),
     );
     return Material(
-      color: Colors.white,
+      color: p.isDark ? p.soft : p.surface,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
-        side: const BorderSide(color: kAppLine),
+        side: BorderSide(color: p.line),
       ),
       clipBehavior: Clip.antiAlias,
       child: Row(
@@ -707,7 +729,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
               tooltip: 'まとめる',
               constraints: const BoxConstraints(minWidth: 40, minHeight: 44),
               onPressed: onCollapse,
-              icon: const Icon(Icons.unfold_less, size: 20, color: kAppGrey),
+              icon: Icon(Icons.unfold_less, size: 20, color: p.grey),
             ),
           if (canDeleteIndividually)
             Padding(
@@ -715,7 +737,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
               child: PopupMenuButton<String>(
                 key: ValueKey('notification_menu_${n.id}'),
                 tooltip: 'メニュー',
-                icon: const Icon(Icons.more_horiz, size: 20, color: kAppGrey),
+                icon: Icon(Icons.more_horiz, size: 20, color: p.grey),
                 onSelected: (value) {
                   if (value == 'delete') _deleteSingle(n);
                 },
@@ -753,18 +775,19 @@ class _CountBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = MonoPalette.of(context);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
       decoration: BoxDecoration(
-        color: kAppSoft,
+        color: p.soft,
         borderRadius: BorderRadius.circular(999),
       ),
       child: Text(
         label,
-        style: const TextStyle(
+        style: TextStyle(
           fontSize: 12,
           fontWeight: FontWeight.w600,
-          color: kAppInk,
+          color: p.ink,
         ),
       ),
     );

@@ -172,6 +172,7 @@ class _UserCsvImportViewState extends State<UserCsvImportView> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final p = MonoPalette.of(context);
     final parsed = _parsed;
 
     return ListView(
@@ -180,25 +181,25 @@ class _UserCsvImportViewState extends State<UserCsvImportView> {
         Container(
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
-            color: Colors.white,
+            color: p.surface,
             borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: kMonoLine),
+            border: Border.all(color: p.line),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
+              Text(
                 '学生アカウントの一括登録',
                 style: TextStyle(
                   fontSize: 16,
                   fontWeight: FontWeight.bold,
-                  color: kMonoInk,
+                  color: p.ink,
                 ),
               ),
               const SizedBox(height: 8),
               Text(
                 'CSVで登録できるのは学生だけです（教員・管理者は「単一ユーザー」から作成）',
-                style: theme.textTheme.bodySmall?.copyWith(color: kMonoGrey),
+                style: theme.textTheme.bodySmall?.copyWith(color: p.grey),
               ),
               const SizedBox(height: 8),
               for (final line in const [
@@ -216,14 +217,14 @@ class _UserCsvImportViewState extends State<UserCsvImportView> {
                       Text(
                         '・',
                         style: theme.textTheme.bodySmall?.copyWith(
-                          color: kMonoGrey,
+                          color: p.grey,
                         ),
                       ),
                       Expanded(
                         child: Text(
                           line,
                           style: theme.textTheme.bodySmall?.copyWith(
-                            color: kMonoGrey,
+                            color: p.grey,
                           ),
                         ),
                       ),

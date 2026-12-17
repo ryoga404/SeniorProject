@@ -140,34 +140,40 @@ class _ClassListScreenState extends State<ClassListScreen> {
     final compact = isCompactViewport(context);
     return Theme(
       data: monoScreenTheme(Theme.of(context)),
-      child: Scaffold(
-        backgroundColor: kMonoBackground,
-        appBar: shellEmbedded ? null : AppBar(title: const Text('クラス')),
-        body: SafeArea(
-          top: false,
-          child: Padding(
-            padding: compact
-                ? const EdgeInsets.fromLTRB(8, 8, 8, 8)
-                : const EdgeInsets.fromLTRB(16, 8, 16, 16),
-            child: MonoPanel(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  _buildToolbar(),
-                  if (widget.showFilters && _filterCount > 0)
-                    _buildActiveFilters(),
-                  const Divider(height: 1),
-                  Expanded(child: _buildList()),
-                ],
+      child: Builder(
+        builder: (context) {
+          final p = MonoPalette.of(context);
+          return Scaffold(
+            backgroundColor: p.bg,
+            appBar: shellEmbedded ? null : AppBar(title: const Text('クラス')),
+            body: SafeArea(
+              top: false,
+              child: Padding(
+                padding: compact
+                    ? const EdgeInsets.fromLTRB(8, 8, 8, 8)
+                    : const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                child: MonoPanel(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _buildToolbar(),
+                      if (widget.showFilters && _filterCount > 0)
+                        _buildActiveFilters(),
+                      const Divider(height: 1),
+                      Expanded(child: _buildList()),
+                    ],
+                  ),
+                ),
               ),
             ),
-          ),
-        ),
+          );
+        },
       ),
     );
   }
 
   Widget _buildToolbar() {
+    final p = MonoPalette.of(context);
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
       // 狭い画面では、ボタンを次の行に折り返す
@@ -180,19 +186,19 @@ class _ClassListScreenState extends State<ClassListScreen> {
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Text(
+              Text(
                 'クラス一覧',
                 style: TextStyle(
                   fontSize: 16,
                   fontWeight: FontWeight.w700,
-                  color: kMonoInk,
+                  color: p.ink,
                 ),
               ),
               const SizedBox(width: 10),
               if (!_loading)
                 Text(
                   '${_classes.length}件',
-                  style: const TextStyle(fontSize: 13, color: kMonoGrey),
+                  style: TextStyle(fontSize: 13, color: p.grey),
                 ),
             ],
           ),
@@ -227,14 +233,15 @@ class _ClassListScreenState extends State<ClassListScreen> {
 
   /// 抽出中の条件。×で1つずつ外せる
   Widget _buildActiveFilters() {
+    final p = MonoPalette.of(context);
     Widget chip(String label, VoidCallback onDeleted) => InputChip(
           label: Text(label),
           onDeleted: onDeleted,
           visualDensity: VisualDensity.compact,
-          backgroundColor: kMonoSoft,
-          side: const BorderSide(color: kMonoLine),
-          labelStyle: const TextStyle(fontSize: 12, color: kMonoInk),
-          deleteIconColor: kMonoGrey,
+          backgroundColor: p.soft,
+          side: BorderSide(color: p.line),
+          labelStyle: TextStyle(fontSize: 12, color: p.ink),
+          deleteIconColor: p.grey,
         );
 
     final courseNames = {for (final c in _courses) c.id: c.name};
@@ -257,7 +264,7 @@ class _ClassListScreenState extends State<ClassListScreen> {
           TextButton(
             onPressed: () => _updateQuery(const ClassQuery()),
             style: TextButton.styleFrom(
-              foregroundColor: kMonoGrey,
+              foregroundColor: p.grey,
               visualDensity: VisualDensity.compact,
             ),
             child: const Text('解除'),
@@ -278,6 +285,7 @@ class _ClassListScreenState extends State<ClassListScreen> {
       return MonoMessage(filtered ? '該当するクラスがありません' : 'クラスがありません');
     }
 
+    final p = MonoPalette.of(context);
     final courseNames = {for (final c in _courses) c.id: c.name};
     return ListView.separated(
       itemCount: _classes.length,
@@ -292,18 +300,18 @@ class _ClassListScreenState extends State<ClassListScreen> {
           contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
           title: Text(
             schoolClass.name,
-            style: const TextStyle(
+            style: TextStyle(
               fontWeight: FontWeight.w600,
-              color: kMonoInk,
+              color: p.ink,
             ),
           ),
           subtitle: Text(
             '${schoolClass.year}年度 ・ $courseName ・ ${schoolClass.gradesLabel}',
-            style: const TextStyle(fontSize: 12, color: kMonoGrey),
+            style: TextStyle(fontSize: 12, color: p.grey),
           ),
           trailing: roomBuilder == null
               ? null
-              : const Icon(Icons.chevron_right, color: kMonoGrey),
+              : Icon(Icons.chevron_right, color: p.grey),
           onTap: roomBuilder == null
               ? null
               : () => Navigator.of(context).push<void>(
@@ -344,22 +352,24 @@ class _ClassFilterDialogState extends State<_ClassFilterDialog> {
     required bool selected,
     required VoidCallback onTap,
   }) {
+    final p = MonoPalette.of(context);
     return ChoiceChip(
       label: Text(label),
       selected: selected,
       showCheckmark: false,
       onSelected: (_) => onTap(),
-      backgroundColor: Colors.white,
-      selectedColor: kMonoInk,
-      side: BorderSide(color: selected ? kMonoInk : kMonoLine),
+      backgroundColor: p.soft,
+      selectedColor: p.ink,
+      side: BorderSide(color: selected ? p.ink : p.line),
       labelStyle: TextStyle(
         fontSize: 13,
-        color: selected ? Colors.white : kMonoInk,
+        color: selected ? p.onInk : p.ink,
       ),
     );
   }
 
   Widget _section(String title, List<Widget> chips) {
+    final p = MonoPalette.of(context);
     return Padding(
       padding: const EdgeInsets.only(bottom: 18),
       child: Column(
@@ -367,10 +377,10 @@ class _ClassFilterDialogState extends State<_ClassFilterDialog> {
         children: [
           Text(
             title,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 13,
               fontWeight: FontWeight.w600,
-              color: kMonoGrey,
+              color: p.grey,
             ),
           ),
           const SizedBox(height: 8),
@@ -424,20 +434,23 @@ class _ClassFilterDialogState extends State<_ClassFilterDialog> {
               if (courses.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 4),
-                  child: DropdownButtonFormField<String?>(
-                    // 「リセット」で表示も「すべて」に戻るよう、値ごとに作り直す
-                    key: ValueKey('class_filter_course_$_courseId'),
-                    initialValue: _courseId,
-                    isExpanded: true,
-                    dropdownColor: Colors.white,
-                    borderRadius: BorderRadius.circular(10),
-                    focusColor: Colors.transparent,
-                    icon: const Icon(Icons.expand_more, color: kMonoGrey),
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w400,
-                      color: kMonoInk,
-                    ),
+                  child: Builder(
+                    builder: (context) {
+                      final p = MonoPalette.of(context);
+                      return DropdownButtonFormField<String?>(
+                        // 「リセット」で表示も「すべて」に戻るよう、値ごとに作り直す
+                        key: ValueKey('class_filter_course_$_courseId'),
+                        initialValue: _courseId,
+                        isExpanded: true,
+                        dropdownColor: p.isDark ? p.elevated : p.surface,
+                        borderRadius: BorderRadius.circular(10),
+                        focusColor: Colors.transparent,
+                        icon: Icon(Icons.expand_more, color: p.grey),
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w400,
+                          color: p.ink,
+                        ),
                     decoration: const InputDecoration(
                       labelText: '学科',
                       isDense: true,
@@ -454,6 +467,8 @@ class _ClassFilterDialogState extends State<_ClassFilterDialog> {
                         ),
                     ],
                     onChanged: (value) => setState(() => _courseId = value),
+                  );
+                    },
                   ),
                 ),
             ],

@@ -304,20 +304,25 @@ class _SubjectFormScreenState extends State<SubjectFormScreen> {
                 runSpacing: 8,
                 children: [
                   for (final term in _termChoices())
-                    ChoiceChip(
-                      label: Text(term.label),
-                      selected: _term == term,
-                      showCheckmark: false,
-                      selectedColor: kMonoInk,
-                      backgroundColor: Colors.white,
-                      side: BorderSide(
-                        color: _term == term ? kMonoInk : kMonoLine,
-                      ),
-                      labelStyle: TextStyle(
-                        color: _term == term ? Colors.white : kMonoInk,
-                        fontWeight: _term == term ? FontWeight.w600 : null,
-                      ),
-                      onSelected: (_) => setState(() => _term = term),
+                    Builder(
+                      builder: (context) {
+                        final p = MonoPalette.of(context);
+                        return ChoiceChip(
+                          label: Text(term.label),
+                          selected: _term == term,
+                          showCheckmark: false,
+                          selectedColor: p.ink,
+                          backgroundColor: p.soft,
+                          side: BorderSide(
+                            color: _term == term ? p.ink : p.line,
+                          ),
+                          labelStyle: TextStyle(
+                            color: _term == term ? p.onInk : p.ink,
+                            fontWeight: _term == term ? FontWeight.w600 : null,
+                          ),
+                          onSelected: (_) => setState(() => _term = term),
+                        );
+                      },
                     ),
                 ],
               ),
@@ -332,20 +337,25 @@ class _SubjectFormScreenState extends State<SubjectFormScreen> {
                     kCommonGrade,
                     for (var i = 1; i <= _maxGradeChoice(); i++) i,
                   ])
-                    ChoiceChip(
-                      label: Text(subjectGradeLabel(g)),
-                      selected: _grade == g,
-                      showCheckmark: false,
-                      selectedColor: kMonoInk,
-                      backgroundColor: Colors.white,
-                      side: BorderSide(
-                        color: _grade == g ? kMonoInk : kMonoLine,
-                      ),
-                      labelStyle: TextStyle(
-                        color: _grade == g ? Colors.white : kMonoInk,
-                        fontWeight: _grade == g ? FontWeight.w600 : null,
-                      ),
-                      onSelected: (_) => setState(() => _grade = g),
+                    Builder(
+                      builder: (context) {
+                        final p = MonoPalette.of(context);
+                        return ChoiceChip(
+                          label: Text(subjectGradeLabel(g)),
+                          selected: _grade == g,
+                          showCheckmark: false,
+                          selectedColor: p.ink,
+                          backgroundColor: p.soft,
+                          side: BorderSide(
+                            color: _grade == g ? p.ink : p.line,
+                          ),
+                          labelStyle: TextStyle(
+                            color: _grade == g ? p.onInk : p.ink,
+                            fontWeight: _grade == g ? FontWeight.w600 : null,
+                          ),
+                          onSelected: (_) => setState(() => _grade = g),
+                        );
+                      },
                     ),
                 ],
               ),

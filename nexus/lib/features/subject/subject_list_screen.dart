@@ -234,7 +234,10 @@ class _SubjectListScreenState extends State<SubjectListScreen> {
           ),
           IconButton(
             tooltip: 'CSV出力（クリップボードにコピー）',
-            icon: const Icon(Icons.file_download_outlined, color: kMonoInk),
+            icon: Icon(
+              Icons.file_download_outlined,
+              color: MonoPalette.of(context).ink,
+            ),
             onPressed: _exportCsv,
           ),
           if (widget.canManage)
@@ -251,14 +254,15 @@ class _SubjectListScreenState extends State<SubjectListScreen> {
 
   /// 抽出中の条件。×で1つずつ外せる
   Widget _buildActiveFilters() {
+    final p = MonoPalette.of(context);
     Widget chip(String label, VoidCallback onDeleted) => InputChip(
           label: Text(label),
           onDeleted: onDeleted,
           visualDensity: VisualDensity.compact,
-          backgroundColor: kMonoSoft,
-          side: const BorderSide(color: kMonoLine),
-          labelStyle: const TextStyle(fontSize: 12, color: kMonoInk),
-          deleteIconColor: kMonoGrey,
+          backgroundColor: p.soft,
+          side: BorderSide(color: p.line),
+          labelStyle: TextStyle(fontSize: 12, color: p.ink),
+          deleteIconColor: p.grey,
         );
 
     return Padding(
@@ -280,7 +284,7 @@ class _SubjectListScreenState extends State<SubjectListScreen> {
           TextButton(
             onPressed: () => _updateQuery(SubjectQuery(keyword: _query.keyword)),
             style: TextButton.styleFrom(
-              foregroundColor: kMonoGrey,
+              foregroundColor: p.grey,
               visualDensity: VisualDensity.compact,
             ),
             child: const Text('解除'),
@@ -291,15 +295,16 @@ class _SubjectListScreenState extends State<SubjectListScreen> {
   }
 
   Widget _buildColumnHeader() {
+    final colStyle = monoColumnStyleOf(context);
     return MonoColumnHeader(
       children: [
-        Expanded(flex: 3, child: Text('科目名', style: kMonoColumnStyle)),
+        Expanded(flex: 3, child: Text('科目名', style: colStyle)),
         if (widget.showId)
-          const SizedBox(width: 96, child: Text('科目ID', style: kMonoColumnStyle)),
-        Expanded(flex: 2, child: Text('学科', style: kMonoColumnStyle)),
-        SizedBox(width: 64, child: Text('学年', style: kMonoColumnStyle)),
-        SizedBox(width: 72, child: Text('学期', style: kMonoColumnStyle)),
-        SizedBox(width: 48, child: Text('単位', style: kMonoColumnStyle)),
+          SizedBox(width: 96, child: Text('科目ID', style: colStyle)),
+        Expanded(flex: 2, child: Text('学科', style: colStyle)),
+        SizedBox(width: 64, child: Text('学年', style: colStyle)),
+        SizedBox(width: 72, child: Text('学期', style: colStyle)),
+        SizedBox(width: 48, child: Text('単位', style: colStyle)),
       ],
     );
   }
@@ -320,6 +325,7 @@ class _SubjectListScreenState extends State<SubjectListScreen> {
   }
 
   Widget _buildRow(Subject subject) {
+    final p = MonoPalette.of(context);
     final credits = subject.credits == null ? '—' : '${subject.credits}';
     return InkWell(
       onTap: () => _openDetail(subject),
@@ -336,9 +342,9 @@ class _SubjectListScreenState extends State<SubjectListScreen> {
                         child: Text(
                           subject.name,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontWeight: FontWeight.w600,
-                            color: kMonoInk,
+                            color: p.ink,
                           ),
                         ),
                       ),
@@ -347,7 +353,7 @@ class _SubjectListScreenState extends State<SubjectListScreen> {
                         child: Text(
                           subject.id,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(color: kMonoGrey),
+                          style: TextStyle(color: p.grey),
                         ),
                       ),
                       Expanded(
@@ -373,18 +379,18 @@ class _SubjectListScreenState extends State<SubjectListScreen> {
                           children: [
                             Text(
                               subject.name,
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontWeight: FontWeight.w600,
-                                color: kMonoInk,
+                                color: p.ink,
                               ),
                             ),
                             const SizedBox(height: 2),
                             Text(
                               '${subject.department} ・ ${subjectGradeLabel(subject.grade)} ・ ${subject.term.label}'
                               '${subject.credits == null ? '' : ' ・ ${subject.credits}単位'}',
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 12,
-                                color: kMonoGrey,
+                                color: p.grey,
                               ),
                             ),
                           ],
@@ -397,7 +403,7 @@ class _SubjectListScreenState extends State<SubjectListScreen> {
                           subject.id,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 12, color: kMonoGrey),
+                          style: TextStyle(fontSize: 12, color: p.grey),
                         ),
                       ),
                     ],
@@ -433,22 +439,24 @@ class _SubjectFilterDialogState extends State<_SubjectFilterDialog> {
     required bool selected,
     required VoidCallback onTap,
   }) {
+    final p = MonoPalette.of(context);
     return ChoiceChip(
       label: Text(label),
       selected: selected,
       showCheckmark: false,
       onSelected: (_) => onTap(),
-      backgroundColor: Colors.white,
-      selectedColor: kMonoInk,
-      side: BorderSide(color: selected ? kMonoInk : kMonoLine),
+      backgroundColor: p.soft,
+      selectedColor: p.ink,
+      side: BorderSide(color: selected ? p.ink : p.line),
       labelStyle: TextStyle(
         fontSize: 13,
-        color: selected ? Colors.white : kMonoInk,
+        color: selected ? p.onInk : p.ink,
       ),
     );
   }
 
   Widget _section(String title, List<Widget> chips) {
+    final p = MonoPalette.of(context);
     return Padding(
       padding: const EdgeInsets.only(bottom: 18),
       child: Column(
@@ -456,10 +464,10 @@ class _SubjectFilterDialogState extends State<_SubjectFilterDialog> {
         children: [
           Text(
             title,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 13,
               fontWeight: FontWeight.w600,
-              color: kMonoGrey,
+              color: p.grey,
             ),
           ),
           const SizedBox(height: 8),
@@ -510,19 +518,22 @@ class _SubjectFilterDialogState extends State<_SubjectFilterDialog> {
               if (departments.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 4),
-                  child: DropdownButtonFormField<String?>(
-                    key: ValueKey('subject_filter_dept_$_department'),
-                    initialValue: _department,
-                    isExpanded: true,
-                    dropdownColor: Colors.white,
-                    borderRadius: BorderRadius.circular(10),
-                    focusColor: Colors.transparent,
-                    icon: const Icon(Icons.expand_more, color: kMonoGrey),
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w400,
-                      color: kMonoInk,
-                    ),
+                  child: Builder(
+                    builder: (context) {
+                      final p = MonoPalette.of(context);
+                      return DropdownButtonFormField<String?>(
+                        key: ValueKey('subject_filter_dept_$_department'),
+                        initialValue: _department,
+                        isExpanded: true,
+                        dropdownColor: p.isDark ? p.elevated : p.surface,
+                        borderRadius: BorderRadius.circular(10),
+                        focusColor: Colors.transparent,
+                        icon: Icon(Icons.expand_more, color: p.grey),
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w400,
+                          color: p.ink,
+                        ),
                     decoration: const InputDecoration(
                       labelText: '学科',
                       isDense: true,
@@ -539,6 +550,8 @@ class _SubjectFilterDialogState extends State<_SubjectFilterDialog> {
                         ),
                     ],
                     onChanged: (value) => setState(() => _department = value),
+                  );
+                    },
                   ),
                 ),
             ],

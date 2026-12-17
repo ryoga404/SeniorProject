@@ -339,7 +339,9 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
     if (!mounted) return;
     await showMonoDialog<void>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) {
+        final p = MonoPalette.of(context);
+        return AlertDialog(
         title: const Text('既読者'),
         content: SizedBox(
           width: 420,
@@ -349,16 +351,16 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
             children: [
               Text(
                 '${summary.readers.length} / ${summary.memberCount}人が既読',
-                style: const TextStyle(color: kMonoGrey),
+                style: TextStyle(color: p.grey),
               ),
               const SizedBox(height: 8),
               const Divider(),
               if (summary.readers.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.only(top: 8),
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
                   child: Text(
                     'まだ既読者はいません',
-                    style: TextStyle(color: kMonoGrey),
+                    style: TextStyle(color: p.grey),
                   ),
                 )
               else
@@ -379,11 +381,11 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
                         ),
                         title: Text(
                           reader.displayName,
-                          style: const TextStyle(color: kMonoInk),
+                          style: TextStyle(color: p.ink),
                         ),
                         subtitle: Text(
                           formatClassRoomDateTime(reader.readAt),
-                          style: const TextStyle(color: kMonoGrey),
+                          style: TextStyle(color: p.grey),
                         ),
                       );
                     },
@@ -398,7 +400,8 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
             child: const Text('閉じる'),
           ),
         ],
-      ),
+      );
+      },
     );
   }
 
@@ -427,11 +430,11 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
                         controlAffinity: ListTileControlAffinity.leading,
                         title: Text(
                           student.displayName,
-                          style: const TextStyle(color: kMonoInk),
+                          style: TextStyle(color: MonoPalette.of(context).ink),
                         ),
                         subtitle: Text(
                           student.number ?? student.email,
-                          style: const TextStyle(color: kMonoGrey),
+                          style: TextStyle(color: MonoPalette.of(context).grey),
                         ),
                         onChanged: (value) async {
                           if (value == true) {
@@ -495,6 +498,7 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
   }
 
   Widget _memberTile(ClassMember member) {
+    final p = MonoPalette.of(context);
     final openChat = widget.onOpenChat;
     return ListTile(
       dense: true,
@@ -506,11 +510,11 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
       ),
       title: Text(
         member.displayName,
-        style: const TextStyle(color: kMonoInk),
+        style: TextStyle(color: p.ink),
       ),
       subtitle: Text(
         member.role.label,
-        style: const TextStyle(color: kMonoGrey),
+        style: TextStyle(color: p.grey),
       ),
       onTap: () => showUserProfileDialog(
         context,
@@ -558,9 +562,9 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
                     ),
                     IconButton(
                       tooltip: '招待',
-                      icon: const Icon(
+                      icon: Icon(
                         Icons.person_add_outlined,
-                        color: kMonoInk,
+                        color: MonoPalette.of(context).ink,
                       ),
                       onPressed: () async {
                         try {
@@ -639,7 +643,10 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
     return [
       Padding(
         padding: const EdgeInsets.fromLTRB(4, 12, 4, 4),
-        child: Text('$title（${people.length}人）', style: kMonoColumnStyle),
+        child: Text(
+          '$title（${people.length}人）',
+          style: monoColumnStyleOf(context),
+        ),
       ),
       for (final member in people) _memberTile(member),
     ];
@@ -697,6 +704,7 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
 
   /// クラス名と、年度・学科・学年
   Widget _buildHeader() {
+    final p = MonoPalette.of(context);
     final c = widget.schoolClass;
     final detail = [
       '${c.year}年度',
@@ -715,16 +723,16 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
             children: [
               Text(
                 c.name,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 22,
                   fontWeight: FontWeight.bold,
-                  color: kMonoInk,
+                  color: p.ink,
                 ),
               ),
               const SizedBox(height: 4),
               Text(
                 detail,
-                style: const TextStyle(fontSize: 13, color: kMonoGrey),
+                style: TextStyle(fontSize: 13, color: p.grey),
               ),
             ],
           ),
@@ -735,23 +743,24 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
 
   /// 「掲示板」の見出しと投稿ボタン
   Widget _buildBoardHeader() {
+    final p = MonoPalette.of(context);
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
       child: Row(
         children: [
-          const Text(
+          Text(
             '掲示板',
             style: TextStyle(
               fontSize: 16,
               fontWeight: FontWeight.w700,
-              color: kMonoInk,
+              color: p.ink,
             ),
           ),
           const SizedBox(width: 10),
           if (!_loading && _loadError == null)
             Text(
               '${_posts.length}件',
-              style: const TextStyle(fontSize: 13, color: kMonoGrey),
+              style: TextStyle(fontSize: 13, color: p.grey),
             ),
           const Spacer(),
           FilledButton.icon(
@@ -814,6 +823,7 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
 
   /// 下部の「ファイル｜メンバー｜時間割」
   Widget _buildBottomBar() {
+    final p = MonoPalette.of(context);
     Widget item(Key key, IconData icon, String label, VoidCallback onTap) {
       return Expanded(
         child: InkWell(
@@ -822,13 +832,13 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(icon, size: 22, color: kMonoInk),
+              Icon(icon, size: 22, color: p.ink),
               const SizedBox(height: 3),
               Text(
                 label,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 12, color: kMonoInk),
+                style: TextStyle(fontSize: 12, color: p.ink),
               ),
             ],
           ),
@@ -836,18 +846,18 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
       );
     }
 
-    const divider = VerticalDivider(
+    final divider = VerticalDivider(
       width: 1,
       indent: 14,
       endIndent: 14,
-      color: kMonoLine,
+      color: p.line,
     );
 
     return Material(
-      color: Colors.white,
+      color: p.surface,
       child: DecoratedBox(
-        decoration: const BoxDecoration(
-          border: Border(top: BorderSide(color: kMonoLine)),
+        decoration: BoxDecoration(
+          border: Border(top: BorderSide(color: p.line)),
         ),
         child: SafeArea(
           top: false,
@@ -1061,8 +1071,9 @@ class _PostComposeDialogState extends State<_PostComposeDialog> {
     );
   }
 
-  /// タグの選択肢。選んでいるものは黒地に白文字
+  /// タグの選択肢。選んでいるものは強調表示
   Widget _tagChip(ClassPostTag tag) {
+    final p = MonoPalette.of(context);
     final selected = _tags.contains(tag);
     return FilterChip(
       key: kPostTagKey(tag),
@@ -1070,12 +1081,12 @@ class _PostComposeDialogState extends State<_PostComposeDialog> {
       selected: selected,
       showCheckmark: false,
       visualDensity: VisualDensity.compact,
-      backgroundColor: Colors.white,
-      selectedColor: kMonoInk,
-      side: BorderSide(color: selected ? kMonoInk : kMonoLine),
+      backgroundColor: p.surface,
+      selectedColor: p.ink,
+      side: BorderSide(color: selected ? p.ink : p.line),
       labelStyle: TextStyle(
         fontSize: 13,
-        color: selected ? Colors.white : kMonoInk,
+        color: selected ? p.onInk : p.ink,
       ),
       onSelected: (value) => setState(() {
         if (value) {
@@ -1090,18 +1101,19 @@ class _PostComposeDialogState extends State<_PostComposeDialog> {
   /// 「特定の学生だけに公開」の設定（教員だけに出す）。オフならクラスの全員に公開
   List<Widget> _buildRestrictSection(ThemeData theme) {
     if (!widget.canRestrict) return const [];
+    final p = MonoPalette.of(context);
     final candidates = widget.recipientCandidates;
     return [
       SwitchListTile(
         key: kPostRestrictKey,
         contentPadding: EdgeInsets.zero,
-        title: const Text(
+        title: Text(
           '特定の学生だけに公開',
-          style: TextStyle(fontSize: 14, color: kMonoInk),
+          style: TextStyle(fontSize: 14, color: p.ink),
         ),
         subtitle: Text(
           _restricted ? '選んだ学生・自分・管理者だけが見られます' : 'オフならクラスの全員に公開します',
-          style: const TextStyle(fontSize: 12, color: kMonoGrey),
+          style: TextStyle(fontSize: 12, color: p.grey),
         ),
         value: _restricted,
         onChanged: (value) => setState(() {
@@ -1111,11 +1123,11 @@ class _PostComposeDialogState extends State<_PostComposeDialog> {
       ),
       if (_restricted) ...[
         if (candidates.isEmpty)
-          const Padding(
-            padding: EdgeInsets.only(bottom: 8),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
             child: Text(
               'このクラスに所属する学生がいません。先に「クラス所属」で学生を追加してください',
-              style: TextStyle(fontSize: 12, color: kMonoGrey),
+              style: TextStyle(fontSize: 12, color: p.grey),
             ),
           )
         else ...[
@@ -1126,7 +1138,7 @@ class _PostComposeDialogState extends State<_PostComposeDialog> {
                   '公開する学生（${_recipients.length}/${candidates.length}人）',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: kMonoColumnStyle,
+                  style: monoColumnStyleOf(context),
                 ),
               ),
               TextButton(
@@ -1150,7 +1162,7 @@ class _PostComposeDialogState extends State<_PostComposeDialog> {
                   controlAffinity: ListTileControlAffinity.leading,
                   title: Text(
                     member.displayName,
-                    style: const TextStyle(color: kMonoInk),
+                    style: TextStyle(color: p.ink),
                   ),
                   value: _recipients.contains(member.userId),
                   onChanged: (checked) => setState(() {
@@ -1233,7 +1245,7 @@ class _PostComposeDialogState extends State<_PostComposeDialog> {
               spacing: 8,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                const Text('タグ', style: kMonoColumnStyle),
+                Text('タグ', style: monoColumnStyleOf(context)),
                 for (final tag in ClassPostTag.values) _tagChip(tag),
               ],
             ),

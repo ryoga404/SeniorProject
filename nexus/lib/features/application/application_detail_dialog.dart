@@ -74,13 +74,14 @@ class ApplicationDetailDialog extends StatelessWidget {
         ('確認者', reviewerName ?? '（不明）'),
     ];
 
+    final p = MonoPalette.of(context);
     return Dialog(
-      backgroundColor: Colors.white,
+      backgroundColor: p.surface,
       surfaceTintColor: Colors.transparent,
       insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),
-        side: const BorderSide(color: kAppLine),
+        side: BorderSide(color: p.line),
       ),
       clipBehavior: Clip.antiAlias,
       child: ConstrainedBox(
@@ -90,20 +91,20 @@ class ApplicationDetailDialog extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _header(context),
-            const Divider(height: 1, color: kAppLine),
+            Divider(height: 1, color: p.line),
             Flexible(
               child: SingleChildScrollView(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    _section('申請者', applicant),
-                    _section('申請内容', content),
-                    _section('承認', approval),
+                    _section(context, '申請者', applicant),
+                    _section(context, '申請内容', content),
+                    _section(context, '承認', approval),
                   ],
                 ),
               ),
             ),
-            const Divider(height: 1, color: kAppLine),
+            Divider(height: 1, color: p.line),
             Padding(
               padding: const EdgeInsets.all(12),
               child: Align(
@@ -111,8 +112,8 @@ class ApplicationDetailDialog extends StatelessWidget {
                 child: OutlinedButton(
                   onPressed: () => Navigator.of(context).pop(),
                   style: OutlinedButton.styleFrom(
-                    foregroundColor: kAppInk,
-                    side: const BorderSide(color: kAppLine),
+                    foregroundColor: p.ink,
+                    side: BorderSide(color: p.line),
                   ),
                   child: const Text('閉じる'),
                 ),
@@ -125,6 +126,7 @@ class ApplicationDetailDialog extends StatelessWidget {
   }
 
   Widget _header(BuildContext context) {
+    final p = MonoPalette.of(context);
     final submitted = application.submittedAt;
     final date =
         '${submitted.year}/${_two(submitted.month)}/${_two(submitted.day)}';
@@ -137,10 +139,10 @@ class ApplicationDetailDialog extends StatelessWidget {
             width: 40,
             height: 40,
             decoration: BoxDecoration(
-              color: kAppSoft,
+              color: p.soft,
               borderRadius: BorderRadius.circular(10),
             ),
-            child: const Icon(Icons.description_outlined, color: kAppInk),
+            child: Icon(Icons.description_outlined, color: p.ink),
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -151,10 +153,10 @@ class ApplicationDetailDialog extends StatelessWidget {
                   application.typeLabel,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 17,
                     fontWeight: FontWeight.bold,
-                    color: kAppInk,
+                    color: p.ink,
                   ),
                 ),
                 const SizedBox(height: 6),
@@ -166,7 +168,7 @@ class ApplicationDetailDialog extends StatelessWidget {
                     ApplicationStatusBadge(status: application.status),
                     Text(
                       '申請日 $date',
-                      style: const TextStyle(fontSize: 12, color: kAppGrey),
+                      style: TextStyle(fontSize: 12, color: p.grey),
                     ),
                   ],
                 ),
@@ -176,7 +178,7 @@ class ApplicationDetailDialog extends StatelessWidget {
           IconButton(
             tooltip: '閉じる',
             onPressed: () => Navigator.of(context).pop(),
-            icon: const Icon(Icons.close, color: kAppInk),
+            icon: Icon(Icons.close, color: p.ink),
           ),
         ],
       ),
@@ -184,7 +186,8 @@ class ApplicationDetailDialog extends StatelessWidget {
   }
 
   /// 見出し（薄いグレーの帯）と、「項目名 | 内容」の行。内容が空の行は出さず、行が1つも無ければ見出しごと出さない
-  Widget _section(String title, List<(String, String)> rows) {
+  Widget _section(BuildContext context, String title, List<(String, String)> rows) {
+    final p = MonoPalette.of(context);
     final shown = [
       for (final row in rows)
         if (row.$2.isNotEmpty) row,
@@ -194,19 +197,19 @@ class ApplicationDetailDialog extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Container(
-          color: kAppSoft,
+          color: p.soft,
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
           child: Text(
             title,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 12,
               fontWeight: FontWeight.w600,
-              color: kAppGrey,
+              color: p.grey,
             ),
           ),
         ),
         for (var i = 0; i < shown.length; i++) ...[
-          if (i > 0) const Divider(height: 1, color: kAppLine, indent: 16),
+          if (i > 0) Divider(height: 1, color: p.line, indent: 16),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
             child: Row(
@@ -216,14 +219,14 @@ class ApplicationDetailDialog extends StatelessWidget {
                   width: 96,
                   child: Text(
                     shown[i].$1,
-                    style: const TextStyle(fontSize: 13, color: kAppGrey),
+                    style: TextStyle(fontSize: 13, color: p.grey),
                   ),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Text(
                     shown[i].$2,
-                    style: const TextStyle(fontSize: 14, color: kAppInk),
+                    style: TextStyle(fontSize: 14, color: p.ink),
                   ),
                 ),
               ],

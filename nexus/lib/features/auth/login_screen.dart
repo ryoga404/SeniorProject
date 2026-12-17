@@ -345,21 +345,27 @@ class _LoginScreenState extends State<LoginScreen> {
                                 Container(
                                   padding: const EdgeInsets.all(12),
                                   decoration: BoxDecoration(
-                                    color: const Color(0xFFFFEEEE),
+                                    color: dark
+                                        ? theme.colorScheme.errorContainer
+                                        : const Color(0xFFFFEEEE),
                                     borderRadius: BorderRadius.circular(12),
                                   ),
                                   child: Row(
                                     children: [
                                       Icon(
                                         Icons.error_outline,
-                                        color: theme.colorScheme.error,
+                                        color: dark
+                                            ? theme.colorScheme.onErrorContainer
+                                            : theme.colorScheme.error,
                                       ),
                                       const SizedBox(width: 8),
                                       Expanded(
                                         child: Text(
                                           _error!,
                                           style: TextStyle(
-                                            color: theme.colorScheme.error,
+                                            color: dark
+                                                ? theme.colorScheme.onErrorContainer
+                                                : theme.colorScheme.error,
                                           ),
                                         ),
                                       ),

@@ -228,25 +228,26 @@ class _ClassFormScreenState extends State<ClassFormScreen> {
     );
   }
 
-  /// 白い枠の中に項目をまとめる区切り（ユーザー作成画面と同じ見た目）
+  /// 枠の中に項目をまとめる区切り（ユーザー作成画面と同じ見た目）
   Widget _section(String title, List<Widget> children) {
+    final p = MonoPalette.of(context);
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: p.surface,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: kMonoLine),
+        border: Border.all(color: p.line),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
             title,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 16,
               fontWeight: FontWeight.bold,
-              color: kMonoInk,
+              color: p.ink,
             ),
           ),
           const SizedBox(height: 12),
@@ -260,7 +261,8 @@ class _ClassFormScreenState extends State<ClassFormScreen> {
   }
 
   Widget _buildForm() {
-    const muted = TextStyle(fontSize: 12, color: kMonoGrey);
+    final p = MonoPalette.of(context);
+    final muted = TextStyle(fontSize: 12, color: p.grey);
     final stackIdYear = MediaQuery.sizeOf(context).width < 440;
     final idField = TextFormField(
       key: const ValueKey('class_id'),
@@ -321,7 +323,7 @@ class _ClassFormScreenState extends State<ClassFormScreen> {
                 validator: (v) => _nameError ?? _required(v, 'クラス名'),
               ),
               if (_isEdit)
-                const Text('クラスID・年度・学科は作成後に変更できません', style: muted),
+                Text('クラスID・年度・学科は作成後に変更できません', style: muted),
             ]),
             _section('学科・学年', [
               _buildCourseField(muted),
@@ -339,6 +341,7 @@ class _ClassFormScreenState extends State<ClassFormScreen> {
   }
 
   Widget _buildCourseField(TextStyle muted) {
+    final p = MonoPalette.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -346,14 +349,14 @@ class _ClassFormScreenState extends State<ClassFormScreen> {
           key: ValueKey('class_course_$_courseFieldVersion'),
           initialValue: _courseId,
           isExpanded: true,
-          dropdownColor: Colors.white,
+          dropdownColor: p.isDark ? p.elevated : p.surface,
           borderRadius: BorderRadius.circular(10),
           focusColor: Colors.transparent,
-          icon: const Icon(Icons.expand_more, color: kMonoGrey),
-          style: const TextStyle(
+          icon: Icon(Icons.expand_more, color: p.grey),
+          style: TextStyle(
             fontSize: 14,
             fontWeight: FontWeight.w400,
-            color: kMonoInk,
+            color: p.ink,
           ),
           decoration: const InputDecoration(labelText: '学科'),
           items: [
@@ -387,11 +390,12 @@ class _ClassFormScreenState extends State<ClassFormScreen> {
   }
 
   Widget _buildGradeField(TextStyle muted) {
+    final p = MonoPalette.of(context);
     final course = _course;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text('学年', style: TextStyle(fontSize: 12, color: kMonoGrey)),
+        Text('学年', style: TextStyle(fontSize: 12, color: p.grey)),
         const SizedBox(height: 6),
         if (course == null)
           Text('学科を選ぶと学年を選べます', style: muted)
@@ -409,11 +413,11 @@ class _ClassFormScreenState extends State<ClassFormScreen> {
                       label: Text('$g年'),
                       selected: selected,
                       showCheckmark: false,
-                      selectedColor: kMonoInk,
-                      backgroundColor: Colors.white,
-                      side: BorderSide(color: selected ? kMonoInk : kMonoLine),
+                      selectedColor: p.ink,
+                      backgroundColor: p.soft,
+                      side: BorderSide(color: selected ? p.ink : p.line),
                       labelStyle: TextStyle(
-                        color: selected ? Colors.white : kMonoInk,
+                        color: selected ? p.onInk : p.ink,
                         fontWeight: selected ? FontWeight.w600 : null,
                       ),
                       onSelected: (value) {
@@ -445,11 +449,11 @@ class _ClassFormScreenState extends State<ClassFormScreen> {
                   label: Text('$g年'),
                   selected: _grade == g,
                   showCheckmark: false,
-                  selectedColor: kMonoInk,
-                  backgroundColor: Colors.white,
-                  side: BorderSide(color: _grade == g ? kMonoInk : kMonoLine),
+                  selectedColor: p.ink,
+                  backgroundColor: p.soft,
+                  side: BorderSide(color: _grade == g ? p.ink : p.line),
                   labelStyle: TextStyle(
-                    color: _grade == g ? Colors.white : kMonoInk,
+                    color: _grade == g ? p.onInk : p.ink,
                     fontWeight: _grade == g ? FontWeight.w600 : null,
                   ),
                   onSelected: (_) => setState(() => _grade = g),

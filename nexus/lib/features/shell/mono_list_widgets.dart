@@ -32,18 +32,16 @@ final ButtonStyle kMonoCompactOutlined = OutlinedButton.styleFrom(
 ThemeData monoScreenTheme(ThemeData base) {
   final mono = monoFormTheme(base);
   final dialogs = monoDialogTheme(base);
-  final dark = base.brightness == Brightness.dark;
-  final surface = base.colorScheme.surface;
-  final onSurface = base.colorScheme.onSurface;
+  final p = MonoPalette.fromBrightness(base.brightness);
   return mono.copyWith(
     appBarTheme: AppBarTheme(
-      backgroundColor: dark ? surface : kMonoBackground,
-      foregroundColor: dark ? onSurface : kMonoInk,
+      backgroundColor: p.bg,
+      foregroundColor: p.ink,
       surfaceTintColor: Colors.transparent,
       elevation: 0,
       scrolledUnderElevation: 0,
       titleTextStyle: mono.textTheme.titleLarge?.copyWith(
-        color: dark ? onSurface : kMonoInk,
+        color: p.ink,
         fontWeight: FontWeight.w700,
       ),
     ),
@@ -54,51 +52,47 @@ ThemeData monoScreenTheme(ThemeData base) {
   );
 }
 
-/// ダイアログ用のモノトーンテーマ。フォーム用のテーマに、白い角丸のダイアログと
+/// ダイアログ用のモノトーンテーマ。フォーム用のテーマに、角丸のダイアログと
 /// 幅いっぱいにならないボタンを足す
 ThemeData monoDialogTheme(ThemeData base) {
   final mono = monoFormTheme(base);
   final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(10));
-  final dark = base.brightness == Brightness.dark;
-  final surface = dark ? base.colorScheme.surfaceContainerHigh : Colors.white;
-  final foreground = dark ? base.colorScheme.onSurface : kMonoInk;
-  final outline = dark ? base.colorScheme.outlineVariant : kMonoLine;
-  final hover = dark ? base.colorScheme.surfaceContainerHighest : kMonoSoft;
+  final p = MonoPalette.fromBrightness(base.brightness);
   return mono.copyWith(
-    canvasColor: surface,
-    hoverColor: hover,
-    highlightColor: hover,
+    canvasColor: p.surface,
+    hoverColor: p.elevated,
+    highlightColor: p.elevated,
     dialogTheme: DialogThemeData(
-      backgroundColor: surface,
+      backgroundColor: p.surface,
       surfaceTintColor: Colors.transparent,
       insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(14),
-        side: BorderSide(color: outline),
+        side: BorderSide(color: p.line),
       ),
       titleTextStyle: TextStyle(
         fontSize: 18,
         fontWeight: FontWeight.w700,
-        color: foreground,
+        color: p.ink,
       ),
       contentTextStyle: TextStyle(
         fontSize: 14,
         height: 1.5,
-        color: foreground,
+        color: p.ink,
       ),
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
-        backgroundColor: dark ? base.colorScheme.primary : kMonoInk,
-        foregroundColor: dark ? base.colorScheme.onPrimary : Colors.white,
+        backgroundColor: p.ink,
+        foregroundColor: p.onInk,
         minimumSize: const Size(96, 44),
         shape: shape,
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
-        foregroundColor: foreground,
-        side: BorderSide(color: outline),
+        foregroundColor: p.ink,
+        side: BorderSide(color: p.line),
         minimumSize: const Size(96, 44),
         shape: shape,
       ),
@@ -147,11 +141,11 @@ class ResponsiveMonoDialog extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final compact = isCompactViewport(context);
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    final surface = dark ? Theme.of(context).colorScheme.surface : Colors.white;
-    final background = dark ? Theme.of(context).colorScheme.surface : kMonoBackground;
-    final foreground = dark ? Theme.of(context).colorScheme.onSurface : kMonoInk;
-    final outline = dark ? Theme.of(context).colorScheme.outlineVariant : kMonoLine;
+    final p = MonoPalette.of(context);
+    final surface = p.surface;
+    final background = p.bg;
+    final foreground = p.ink;
+    final outline = p.line;
     if (compact) {
       return Dialog.fullscreen(
         backgroundColor: background,
@@ -239,26 +233,31 @@ class MonoPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
+    final p = MonoPalette.of(context);
     return Material(
-      color: dark ? Theme.of(context).colorScheme.surfaceContainerHigh : Colors.white,
+      color: p.surface,
       clipBehavior: Clip.antiAlias,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
-        side: BorderSide(
-          color: dark ? Theme.of(context).colorScheme.outlineVariant : kMonoLine,
-        ),
+        side: BorderSide(color: p.line),
       ),
       child: child,
     );
   }
 }
 
-/// 表の見出し行の文字
+/// 表の見出し行の文字（ライト用定数。ダークモード対応には [monoColumnStyleOf] を使う）
 const TextStyle kMonoColumnStyle = TextStyle(
   fontSize: 12,
   fontWeight: FontWeight.w600,
   color: kMonoGrey,
+);
+
+/// 表の見出し行の文字（テーマの明るさに追従）
+TextStyle monoColumnStyleOf(BuildContext context) => TextStyle(
+  fontSize: 12,
+  fontWeight: FontWeight.w600,
+  color: MonoPalette.of(context).grey,
 );
 
 /// 表の見出し行。幅が狭いときは何も出さない
@@ -269,15 +268,23 @@ class MonoColumnHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = MonoPalette.of(context);
     return LayoutBuilder(
       builder: (context, constraints) {
         if (constraints.maxWidth < kMonoWideBreakpoint) {
           return const SizedBox.shrink();
         }
         return Container(
-          color: kMonoSoft,
+          color: p.soft,
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-          child: Row(children: children),
+          child: DefaultTextStyle.merge(
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: p.grey,
+            ),
+            child: Row(children: children),
+          ),
         );
       },
     );
@@ -292,13 +299,14 @@ class MonoMessage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = MonoPalette.of(context);
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(32),
         child: Text(
           text,
           textAlign: TextAlign.center,
-          style: const TextStyle(color: kMonoGrey, height: 1.6),
+          style: TextStyle(color: p.grey, height: 1.6),
         ),
       ),
     );
@@ -314,6 +322,7 @@ class MonoInfoRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = MonoPalette.of(context);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: Row(
@@ -323,7 +332,7 @@ class MonoInfoRow extends StatelessWidget {
             width: 88,
             child: Text(
               label,
-              style: const TextStyle(fontSize: 13, color: kMonoGrey),
+              style: TextStyle(fontSize: 13, color: p.grey),
             ),
           ),
           Expanded(child: Text(value)),

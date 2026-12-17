@@ -66,7 +66,9 @@ class AppSidebar extends StatelessWidget {
             : Offset(constraints.maxWidth + 4, 0),
         padding: EdgeInsets.zero,
         elevation: 4,
-        color: colors.surface,
+        color: MonoPalette.of(context).isDark
+            ? MonoPalette.of(context).elevated
+            : colors.surface,
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(10),
@@ -100,11 +102,12 @@ class AppSidebar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = MonoPalette.of(context);
     final colors = Theme.of(context).colorScheme;
     return Container(
       decoration: BoxDecoration(
-        color: colors.surface,
-        border: Border(right: BorderSide(color: colors.outlineVariant)),
+        color: p.surface,
+        border: Border(right: BorderSide(color: p.line)),
       ),
       child: SafeArea(
         child: Column(
@@ -243,7 +246,8 @@ class SidebarItem extends StatelessWidget {
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onTap,
-          hoverColor: Theme.of(context).colorScheme.secondaryContainer,
+          hoverColor: Theme.of(context).colorScheme.secondaryContainer
+              .withValues(alpha: MonoPalette.of(context).isDark ? 0.55 : 0.7),
           child: ConstrainedBox(
             constraints: const BoxConstraints(minHeight: 44),
             child: Padding(
@@ -264,9 +268,11 @@ class SidebarItem extends StatelessWidget {
                         fontWeight: selected
                             ? FontWeight.w700
                             : FontWeight.w500,
-                        color: selected || !compact
-                            ? colors.onSurface
-                            : colors.onSurfaceVariant,
+                        color: selected
+                            ? colors.onSecondaryContainer
+                            : !compact
+                                ? colors.onSurface
+                                : colors.onSurfaceVariant,
                       ),
                     ),
                   ),

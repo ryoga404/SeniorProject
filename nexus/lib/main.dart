@@ -26,6 +26,7 @@ import 'features/auth/emailjs_otp_sender.dart';
 import 'features/auth/image_picker_service.dart';
 import 'features/auth/institution_code_screen.dart';
 import 'features/auth/login_screen.dart';
+import 'features/auth/mono_form_theme.dart';
 import 'features/auth/native_otp_sender_factory.dart';
 import 'features/auth/otp.dart';
 import 'features/auth/session_store.dart';
@@ -357,33 +358,57 @@ const List<String> _kJapaneseFontFallback = [
 ];
 
 /// アプリ全体の見た目。選択状態のアクセントカラーと、読みやすい日本語表示を設定する。
-ThemeData _buildTheme(Color selectionColor, {required Brightness brightness}) {
-  final base = ThemeData(
-    colorSchemeSeed: Colors.indigo,
-    brightness: brightness,
-    useMaterial3: true,
-  );
-  final darkSelectionColor = HSLColor.fromColor(selectionColor)
-      .withSaturation(0.62)
-      .withLightness(0.34)
-      .toColor();
-  final effectiveSelectionColor = brightness == Brightness.dark
-      ? darkSelectionColor
-      : selectionColor;
-  final colorScheme = base.colorScheme.copyWith(
-    primaryContainer: effectiveSelectionColor,
-    onPrimaryContainer: brightness == Brightness.dark
-        ? Colors.white
-        : base.colorScheme.onPrimaryContainer,
-    secondaryContainer: effectiveSelectionColor,
-    onSecondaryContainer: brightness == Brightness.dark
-        ? Colors.white
-        : base.colorScheme.onSecondaryContainer,
-    tertiaryContainer: effectiveSelectionColor,
-    onTertiaryContainer: brightness == Brightness.dark
-        ? Colors.white
-        : base.colorScheme.onTertiaryContainer,
-  );
+ThemeData _buildTheme(
+  ThemeColorOption option, {
+  required Brightness brightness,
+}) {
+  final isDark = brightness == Brightness.dark;
+  final base = isDark
+      ? ThemeData(
+          brightness: Brightness.dark,
+          useMaterial3: true,
+          colorScheme: ColorScheme.dark(
+            primary: option.darkAccentColor,
+            onPrimary: kDarkMonoBackground,
+            primaryContainer: option.darkColor,
+            onPrimaryContainer: option.darkOnColor,
+            secondary: kDarkMonoGrey,
+            onSecondary: kDarkMonoBackground,
+            secondaryContainer: option.darkColor,
+            onSecondaryContainer: option.darkOnColor,
+            tertiary: option.darkAccentColor,
+            onTertiary: kDarkMonoBackground,
+            tertiaryContainer: option.darkColor,
+            onTertiaryContainer: option.darkOnColor,
+            surface: kDarkMonoBackground,
+            surfaceContainerLowest: const Color(0xFF0C0D0F),
+            surfaceContainerLow: const Color(0xFF15171B),
+            surfaceContainer: kDarkMonoSurface,
+            surfaceContainerHigh: kDarkMonoSurface,
+            surfaceContainerHighest: kDarkMonoSoft,
+            onSurface: kDarkMonoInk,
+            onSurfaceVariant: kDarkMonoGrey,
+            outline: const Color(0xFF4B5260),
+            outlineVariant: kDarkMonoLine,
+            error: const Color(0xFFF87171),
+            onError: const Color(0xFF2B0B0E),
+            errorContainer: const Color(0xFF3A1D21),
+            onErrorContainer: const Color(0xFFFFD6D9),
+            surfaceTint: Colors.transparent,
+          ),
+        )
+      : ThemeData(
+          colorSchemeSeed: Colors.indigo,
+          brightness: Brightness.light,
+          useMaterial3: true,
+        );
+  final colorScheme = isDark
+      ? base.colorScheme
+      : base.colorScheme.copyWith(
+          primaryContainer: option.color,
+          secondaryContainer: option.color,
+          tertiaryContainer: option.color,
+        );
   final text = base.textTheme
       .copyWith(
         // 日本語は行間を少し広めに取ると読みやすい
@@ -404,20 +429,69 @@ ThemeData _buildTheme(Color selectionColor, {required Brightness brightness}) {
       )
       .apply(fontFamilyFallback: _kJapaneseFontFallback);
   return base.copyWith(
+    scaffoldBackgroundColor: isDark ? kDarkMonoBackground : null,
     colorScheme: colorScheme,
     textTheme: text,
     primaryTextTheme: base.primaryTextTheme.apply(
       fontFamilyFallback: _kJapaneseFontFallback,
     ),
     appBarTheme: AppBarTheme(
+      backgroundColor: isDark ? kDarkMonoBackground : null,
+      foregroundColor: colorScheme.onSurface,
+      surfaceTintColor: Colors.transparent,
       titleTextStyle: text.titleLarge?.copyWith(
-        color: base.colorScheme.onSurface,
+        color: colorScheme.onSurface,
         fontWeight: FontWeight.w600,
       ),
-      scrolledUnderElevation: 1,
+      scrolledUnderElevation: isDark ? 0 : 1,
     ),
+    cardTheme: isDark
+        ? CardThemeData(
+            color: kDarkMonoSurface,
+            surfaceTintColor: Colors.transparent,
+            elevation: 0,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+              side: const BorderSide(color: kDarkMonoLine),
+            ),
+          )
+        : null,
+    dialogTheme: isDark
+        ? DialogThemeData(
+            backgroundColor: kDarkMonoSurface,
+            surfaceTintColor: Colors.transparent,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+              side: const BorderSide(color: kDarkMonoLine),
+            ),
+          )
+        : null,
+    popupMenuTheme: isDark
+        ? PopupMenuThemeData(
+            color: kDarkMonoElevated,
+            surfaceTintColor: Colors.transparent,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+              side: const BorderSide(color: kDarkMonoLine),
+            ),
+          )
+        : null,
+    snackBarTheme: isDark
+        ? SnackBarThemeData(
+            behavior: SnackBarBehavior.floating,
+            backgroundColor: kDarkMonoElevated,
+            contentTextStyle: const TextStyle(color: kDarkMonoInk),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+              side: const BorderSide(color: kDarkMonoLine),
+            ),
+          )
+        : null,
     listTileTheme: const ListTileThemeData(minVerticalPadding: 8),
-    dividerTheme: const DividerThemeData(thickness: 0.8),
+    dividerTheme: DividerThemeData(
+      thickness: 0.8,
+      color: isDark ? kDarkMonoLine : null,
+    ),
   );
 }
 
@@ -699,11 +773,11 @@ class NexusApp extends StatelessWidget {
           ],
           debugShowCheckedModeBanner: false,
           theme: _buildTheme(
-            themeColorSettings.color.color,
+            themeColorSettings.color,
             brightness: Brightness.light,
           ),
           darkTheme: _buildTheme(
-            themeColorSettings.color.color,
+            themeColorSettings.color,
             brightness: Brightness.dark,
           ),
           themeMode: themeColorSettings.isDarkMode

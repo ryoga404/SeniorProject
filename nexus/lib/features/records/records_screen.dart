@@ -309,15 +309,16 @@ class _AcademicRecordsScreenState extends State<AcademicRecordsScreen>
                 controller: _tabs,
                 children: [_attendanceView(), _gradesView()],
               );
+    final p = MonoPalette.of(context);
     return Scaffold(
-      backgroundColor: kAppBg,
+      backgroundColor: p.bg,
       appBar: shellEmbedded
           ? null
           : AppBar(title: const Text('出席・成績'), bottom: tabBar),
       body: shellEmbedded
           ? Column(
               children: [
-                Material(color: Colors.white, child: tabBar),
+                Material(color: p.surface, child: tabBar),
                 Expanded(child: body),
               ],
             )
@@ -354,7 +355,7 @@ class _AcademicRecordsScreenState extends State<AcademicRecordsScreen>
     return Stack(
       children: [
         RefreshIndicator(
-          color: kAppInk,
+          color: MonoPalette.of(context).ink,
           onRefresh: _load,
           child: ListView(
             padding: EdgeInsets.fromLTRB(
@@ -411,51 +412,54 @@ class _AcademicRecordsScreenState extends State<AcademicRecordsScreen>
       });
     await showDialog<void>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text('$subjectName の出欠履歴'),
-        content: SizedBox(
-          width: 420,
-          child: ListView.separated(
-            shrinkWrap: true,
-            itemCount: sorted.length,
-            separatorBuilder: (_, _) => const Divider(height: 1, color: kAppLine),
-            itemBuilder: (context, index) {
-              final r = sorted[index];
-              final dateText =
-                  '${r.date.year}/${r.date.month}/${r.date.day} ・ ${r.period == 0 ? 'HR' : '${r.period}限'}';
-              return ListTile(
-                dense: true,
-                contentPadding: EdgeInsets.zero,
-                title: Text(
-                  dateText,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: kAppInk,
+      builder: (context) {
+        final p = MonoPalette.of(context);
+        return AlertDialog(
+          title: Text('$subjectName の出欠履歴'),
+          content: SizedBox(
+            width: 420,
+            child: ListView.separated(
+              shrinkWrap: true,
+              itemCount: sorted.length,
+              separatorBuilder: (_, _) => Divider(height: 1, color: p.line),
+              itemBuilder: (context, index) {
+                final r = sorted[index];
+                final dateText =
+                    '${r.date.year}/${r.date.month}/${r.date.day} ・ ${r.period == 0 ? 'HR' : '${r.period}限'}';
+                return ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(
+                    dateText,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: p.ink,
+                    ),
                   ),
-                ),
-                subtitle: r.note.isEmpty
-                    ? null
-                    : Text(
-                        r.note,
-                        style: const TextStyle(fontSize: 12, color: kAppGrey),
-                      ),
-                trailing: _StatusPill(
-                  label: r.status.label,
-                  emphasized: r.status == AttendanceStatus.absent ||
-                      r.status == AttendanceStatus.shortage,
-                ),
-              );
-            },
+                  subtitle: r.note.isEmpty
+                      ? null
+                      : Text(
+                          r.note,
+                          style: TextStyle(fontSize: 12, color: p.grey),
+                        ),
+                  trailing: _StatusPill(
+                    label: r.status.label,
+                    emphasized: r.status == AttendanceStatus.absent ||
+                        r.status == AttendanceStatus.shortage,
+                  ),
+                );
+              },
+            ),
           ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('閉じる'),
-          ),
-        ],
-      ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('閉じる'),
+            ),
+          ],
+        );
+      },
     );
   }
 
@@ -625,7 +629,7 @@ class _AcademicRecordsScreenState extends State<AcademicRecordsScreen>
     return Stack(
       children: [
         RefreshIndicator(
-          color: kAppInk,
+          color: MonoPalette.of(context).ink,
           onRefresh: _load,
           child: ListView(
             padding: EdgeInsets.fromLTRB(
@@ -735,18 +739,19 @@ class _EmptyRecordsCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = MonoPalette.of(context);
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 40, horizontal: 16),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: p.surface,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: kAppLine),
+        border: Border.all(color: p.line),
       ),
       child: Column(
         children: [
-          Icon(icon, size: 32, color: kAppGrey),
+          Icon(icon, size: 32, color: p.grey),
           const SizedBox(height: 8),
-          Text(message, style: const TextStyle(color: kAppGrey)),
+          Text(message, style: TextStyle(color: p.grey)),
         ],
       ),
     );
@@ -770,13 +775,18 @@ class _AttendanceSummaryCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final errorColor = Theme.of(context).colorScheme.error;
+    final p = MonoPalette.of(context);
+    final colors = Theme.of(context).colorScheme;
+    final errorBg = p.isDark ? colors.errorContainer : colors.error;
+    final errorFg = p.isDark ? colors.onErrorContainer : Colors.white;
+    final warnBg = p.isDark ? const Color(0xFF432B12) : Colors.orange.shade800;
+    final warnFg = p.isDark ? const Color(0xFFFCD34D) : Colors.white;
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: p.surface,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: kAppLine),
+        border: Border.all(color: p.line),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -786,34 +796,34 @@ class _AttendanceSummaryCard extends StatelessWidget {
             runSpacing: 6,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              const Icon(Icons.event_available_outlined, size: 18, color: kAppInk),
-              const Text(
+              Icon(Icons.event_available_outlined, size: 18, color: p.ink),
+              Text(
                 '出席状況',
                 style: TextStyle(
                   fontSize: 15,
                   fontWeight: FontWeight.bold,
-                  color: kAppInk,
+                  color: p.ink,
                 ),
               ),
               _StatusPill(label: '$subjectCount科目 ・ $recordCount回'),
               if (blockedCount > 0)
                 _StatusPill(
                   label: '評価不可 $blockedCount科目',
-                  color: errorColor,
-                  textColor: Colors.white,
+                  color: errorBg,
+                  textColor: errorFg,
                 ),
               if (warningCount > 0)
                 _StatusPill(
                   label: '上限接近 $warningCount科目',
-                  color: Colors.orange.shade800,
-                  textColor: Colors.white,
+                  color: warnBg,
+                  textColor: warnFg,
                 ),
             ],
           ),
           const SizedBox(height: 6),
           Text(
             '遅刻・早退${rules.lateEarlyPerShortage}回で1欠課 / 欠課${rules.shortagePerAbsence}回で1欠席（タップで履歴を確認）',
-            style: const TextStyle(fontSize: 12, color: kAppGrey),
+            style: TextStyle(fontSize: 12, color: p.grey),
           ),
         ],
       ),
@@ -836,7 +846,14 @@ class _AttendanceSubjectCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final errorColor = Theme.of(context).colorScheme.error;
+    final p = MonoPalette.of(context);
+    final colors = Theme.of(context).colorScheme;
+    final errorColor = colors.error;
+    final errorBg = p.isDark ? colors.errorContainer : colors.error;
+    final errorFg = p.isDark ? colors.onErrorContainer : Colors.white;
+    final warnBg = p.isDark ? const Color(0xFF432B12) : Colors.orange.shade800;
+    final warnFg = p.isDark ? const Color(0xFFFCD34D) : Colors.white;
+    final warnBar = p.isDark ? const Color(0xFFF59E0B) : Colors.orange.shade800;
     final limit = subject?.absenceLimit;
     final hasLimit = limit != null && limit >= 1;
     final blocked = isEvaluationBlocked(subject, tally);
@@ -851,14 +868,14 @@ class _AttendanceSubjectCard extends StatelessWidget {
     final statusPill = blocked
         ? _StatusPill(
             label: '評価不可',
-            color: errorColor,
-            textColor: Colors.white,
+            color: errorBg,
+            textColor: errorFg,
           )
         : warning
             ? _StatusPill(
                 label: '残り ${formatAbsenceDays(remaining)}日',
-                color: Colors.orange.shade800,
-                textColor: Colors.white,
+                color: warnBg,
+                textColor: warnFg,
               )
             : hasLimit
                 ? _StatusPill(label: '残り ${formatAbsenceDays(remaining)}日')
@@ -867,10 +884,10 @@ class _AttendanceSubjectCard extends StatelessWidget {
                   );
 
     return Material(
-      color: Colors.white,
+      color: p.surface,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(14),
-        side: BorderSide(color: blocked ? errorColor : kAppLine),
+        side: BorderSide(color: blocked ? errorColor : p.line),
       ),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -885,10 +902,10 @@ class _AttendanceSubjectCard extends StatelessWidget {
                   Expanded(
                     child: Text(
                       subjectName,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.bold,
-                        color: kAppInk,
+                        color: p.ink,
                       ),
                     ),
                   ),
@@ -905,13 +922,13 @@ class _AttendanceSubjectCard extends StatelessWidget {
                       '換算欠席 ${formatAbsenceDays(tally.convertedAbsences)}日 / 上限 $limit日',
                       style: TextStyle(
                         fontSize: 12,
-                        color: blocked ? errorColor : kAppGrey,
+                        color: blocked ? errorColor : p.grey,
                         fontWeight: blocked ? FontWeight.w600 : FontWeight.normal,
                       ),
                     ),
                     Text(
                       '${(ratio * 100).round()}%',
-                      style: const TextStyle(fontSize: 12, color: kAppGrey),
+                      style: TextStyle(fontSize: 12, color: p.grey),
                     ),
                   ],
                 ),
@@ -921,13 +938,13 @@ class _AttendanceSubjectCard extends StatelessWidget {
                   child: LinearProgressIndicator(
                     value: ratio,
                     minHeight: 6,
-                    backgroundColor: kAppSoft,
+                    backgroundColor: p.soft,
                     valueColor: AlwaysStoppedAnimation<Color>(
                       blocked
                           ? errorColor
                           : warning
-                              ? Colors.orange.shade800
-                              : kAppInk,
+                              ? warnBar
+                              : p.ink,
                     ),
                   ),
                 ),
@@ -979,12 +996,13 @@ class _GradeSummaryCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = MonoPalette.of(context);
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: p.surface,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: kAppLine),
+        border: Border.all(color: p.line),
       ),
       child: Row(
         children: [
@@ -1013,17 +1031,18 @@ class _MetricTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = MonoPalette.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label, style: const TextStyle(fontSize: 12, color: kAppGrey)),
+        Text(label, style: TextStyle(fontSize: 12, color: p.grey)),
         const SizedBox(height: 2),
         Text(
           value,
-          style: const TextStyle(
+          style: TextStyle(
             fontSize: 17,
             fontWeight: FontWeight.bold,
-            color: kAppInk,
+            color: p.ink,
           ),
         ),
       ],
@@ -1050,13 +1069,16 @@ class _GradeTermPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = MonoPalette.of(context);
+    final colors = Theme.of(context).colorScheme;
     final lowestLabel = scale.bands.last.label;
-    final errorColor = Theme.of(context).colorScheme.error;
+    final errorBg = p.isDark ? colors.errorContainer : colors.error;
+    final errorFg = p.isDark ? colors.onErrorContainer : Colors.white;
     return Container(
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: p.surface,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: kAppLine),
+        border: Border.all(color: p.line),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1067,10 +1089,10 @@ class _GradeTermPanel extends StatelessWidget {
               children: [
                 Text(
                   termLabel,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 15,
                     fontWeight: FontWeight.bold,
-                    color: kAppInk,
+                    color: p.ink,
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -1078,9 +1100,9 @@ class _GradeTermPanel extends StatelessWidget {
               ],
             ),
           ),
-          const Divider(height: 1, color: kAppLine),
+          Divider(height: 1, color: p.line),
           for (var i = 0; i < records.length; i++) ...[
-            if (i > 0) const Divider(height: 1, color: kAppLine),
+            if (i > 0) Divider(height: 1, color: p.line),
             Builder(
               builder: (context) {
                 final record = records[i];
@@ -1105,10 +1127,10 @@ class _GradeTermPanel extends StatelessWidget {
                           children: [
                             Text(
                               subjectLabelOf(record.subjectId),
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 15,
                                 fontWeight: FontWeight.w600,
-                                color: kAppInk,
+                                color: p.ink,
                               ),
                             ),
                             if (meta.isNotEmpty) ...[
@@ -1117,9 +1139,9 @@ class _GradeTermPanel extends StatelessWidget {
                                 meta.join(' ・ '),
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontSize: 12,
-                                  color: kAppGrey,
+                                  color: p.grey,
                                 ),
                               ),
                             ],
@@ -1129,17 +1151,17 @@ class _GradeTermPanel extends StatelessWidget {
                       const SizedBox(width: 12),
                       Text(
                         '${record.score}点',
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 14,
                           fontWeight: FontWeight.w600,
-                          color: kAppInk,
+                          color: p.ink,
                         ),
                       ),
                       const SizedBox(width: 8),
                       _StatusPill(
                         label: evaluation,
-                        color: isLowest ? errorColor : kAppInk,
-                        textColor: Colors.white,
+                        color: isLowest ? errorBg : p.ink,
+                        textColor: isLowest ? errorFg : p.onInk,
                       ),
                     ],
                   ),
@@ -1168,10 +1190,14 @@ class _StatusPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = MonoPalette.of(context);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
       decoration: BoxDecoration(
-        color: color ?? (emphasized ? kAppInk.withValues(alpha: 0.08) : kAppSoft),
+        color: color ??
+            (emphasized
+                ? (p.isDark ? p.elevated : kAppInk.withValues(alpha: 0.08))
+                : p.soft),
         borderRadius: BorderRadius.circular(999),
       ),
       child: Text(
@@ -1179,7 +1205,7 @@ class _StatusPill extends StatelessWidget {
         style: TextStyle(
           fontSize: 12,
           fontWeight: color != null || emphasized ? FontWeight.w600 : FontWeight.w500,
-          color: textColor ?? kAppInk,
+          color: textColor ?? p.ink,
         ),
       ),
     );

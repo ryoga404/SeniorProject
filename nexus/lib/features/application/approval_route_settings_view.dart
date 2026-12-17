@@ -252,15 +252,18 @@ class _ApprovalRouteSettingsViewState extends State<ApprovalRouteSettingsView> {
                 for (final UserRole role in kApprovalRouteRoles)
                   Builder(
                     builder: (context) {
+                      final p = MonoPalette.of(context);
                       final isSelected = steps[index].contains(role.dbValue);
                       return FilterChip(
                         key: approvalRouteChipKey(step, role.dbValue),
                         label: Text(role.label),
                         selected: isSelected,
-                        selectedColor: kMonoInk,
-                        checkmarkColor: Colors.white,
+                        backgroundColor: p.soft,
+                        selectedColor: p.ink,
+                        checkmarkColor: p.onInk,
+                        side: BorderSide(color: isSelected ? p.ink : p.line),
                         labelStyle: TextStyle(
-                          color: isSelected ? Colors.white : kMonoInk,
+                          color: isSelected ? p.onInk : p.ink,
                         ),
                         onSelected: _saving
                             ? null

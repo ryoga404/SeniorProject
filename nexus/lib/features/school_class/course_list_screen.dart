@@ -221,19 +221,22 @@ class _CourseListScreenState extends State<CourseListScreen> {
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Text(
+              Text(
                 '学科一覧',
                 style: TextStyle(
                   fontSize: 16,
                   fontWeight: FontWeight.w700,
-                  color: kMonoInk,
+                  color: MonoPalette.of(context).ink,
                 ),
               ),
               const SizedBox(width: 10),
               if (!_loading && _error == null)
                 Text(
                   '${_courses.length}件',
-                  style: const TextStyle(fontSize: 13, color: kMonoGrey),
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: MonoPalette.of(context).grey,
+                  ),
                 ),
             ],
           ),
@@ -251,13 +254,14 @@ class _CourseListScreenState extends State<CourseListScreen> {
   }
 
   Widget _buildColumnHeader() {
+    final colStyle = monoColumnStyleOf(context);
     return MonoColumnHeader(
       children: [
-        const Expanded(child: Text('学科名', style: kMonoColumnStyle)),
+        Expanded(child: Text('学科名', style: colStyle)),
         if (widget.showId)
-          const SizedBox(width: 120, child: Text('学科ID', style: kMonoColumnStyle)),
-        const SizedBox(width: 88, child: Text('修業年限', style: kMonoColumnStyle)),
-        const SizedBox(width: 72, child: Text('クラス数', style: kMonoColumnStyle)),
+          SizedBox(width: 120, child: Text('学科ID', style: colStyle)),
+        SizedBox(width: 88, child: Text('修業年限', style: colStyle)),
+        SizedBox(width: 72, child: Text('クラス数', style: colStyle)),
         SizedBox(width: widget.canManage ? 48 : 0),
       ],
     );
@@ -281,12 +285,13 @@ class _CourseListScreenState extends State<CourseListScreen> {
   }
 
   Widget _buildRow(Course course) {
+    final p = MonoPalette.of(context);
     final count = _classCounts[course.id] ?? 0;
     final delete = widget.canManage
         ? IconButton(
             key: courseDeleteKey(course.id),
             tooltip: '削除',
-            icon: const Icon(Icons.delete_outline, color: kMonoGrey),
+            icon: Icon(Icons.delete_outline, color: p.grey),
             onPressed: () => _delete(course),
           )
         : null;
@@ -306,9 +311,9 @@ class _CourseListScreenState extends State<CourseListScreen> {
                         child: Text(
                           course.name,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontWeight: FontWeight.w600,
-                            color: kMonoInk,
+                            color: p.ink,
                           ),
                         ),
                       ),
@@ -316,7 +321,7 @@ class _CourseListScreenState extends State<CourseListScreen> {
                         SizedBox(
                           width: 120,
                           child: Text(course.id, overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(color: kMonoGrey)),
+                              style: TextStyle(color: p.grey)),
                         ),
                       SizedBox(width: 88, child: Text('${course.years}年制')),
                       SizedBox(width: 72, child: Text('$count件')),
@@ -334,17 +339,17 @@ class _CourseListScreenState extends State<CourseListScreen> {
                           children: [
                             Text(
                               course.name,
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontWeight: FontWeight.w600,
-                                color: kMonoInk,
+                                color: p.ink,
                               ),
                             ),
                             const SizedBox(height: 2),
                             Text(
                               '${widget.showId ? '学科ID: ${course.id} ・ ' : ''}${course.years}年制 ・ クラス$count件',
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 12,
-                                color: kMonoGrey,
+                                color: p.grey,
                               ),
                             ),
                           ],

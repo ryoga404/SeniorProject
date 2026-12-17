@@ -17,14 +17,14 @@ import 'timetable_period_config.dart';
 import 'timetable_repository.dart';
 import 'timetable_viewer.dart';
 
-/// 格子線の色
-const Color _kLine = kMonoLine;
-
 /// 今日の列を囲む枠の太さ（目立つが、太すぎない程度）
 const double _kTodayBorderWidth = 2;
 
 const Color _kExamBackground = Color(0xFFDCEBFF);
 const Color _kExamForeground = Color(0xFF174EA6);
+const Color _kDarkExamBackground = Color(0xFF132D4F);
+const Color _kDarkExamForeground = Color(0xFF93C5FD);
+const Color _kDarkExamBorder = Color(0xFF60A5FA);
 
 /// この幅以上ならサイドバーを常時表示し、未満ならドロワーにする
 const double _kWideBreakpoint = 700;
@@ -456,12 +456,13 @@ class _TimetableScreenState extends State<TimetableScreen>
 
   @override
   Widget build(BuildContext context) {
+    final p = MonoPalette.of(context);
     final wide = MediaQuery.sizeOf(context).width >= _kWideBreakpoint;
     final shellEmbedded = MobileShellHost.isEmbedded(context);
     if (widget.embedded) {
       // 外側の単一シェル（AppBar / Drawer）内なら重複する AppBar を出さない
       return Scaffold(
-        backgroundColor: kMonoBackground,
+        backgroundColor: p.bg,
         appBar: (wide || shellEmbedded)
             ? null
             : AppBar(title: const Text('時間割')),
@@ -488,7 +489,7 @@ class _TimetableScreenState extends State<TimetableScreen>
     );
 
     return Scaffold(
-      backgroundColor: kMonoBackground,
+      backgroundColor: p.bg,
       appBar: wide ? null : AppBar(title: const Text('時間割')),
       drawer: wide ? null : Drawer(child: sidebar),
       body: Row(
@@ -531,14 +532,17 @@ class _TimetableScreenState extends State<TimetableScreen>
                   vertical: 5,
                 ),
                 decoration: BoxDecoration(
-                  color: kMonoSoft,
+                  color: MonoPalette.of(context).soft,
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Text(
                   widget.personalEditing
                       ? '編集モード：空きのマスをタップして自分の授業を登録'
                       : '編集モード：マスをタップして授業・行事を登録・編集',
-                  style: const TextStyle(fontSize: 11.5, color: kMonoInk),
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: MonoPalette.of(context).ink,
+                  ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -564,7 +568,10 @@ class _TimetableScreenState extends State<TimetableScreen>
               padding: EdgeInsets.symmetric(vertical: compact ? 6 : 12),
               child: Text(
                 compact ? '※ 赤:休講・教室変更 / 青:科目試験（横スクロール・セルタップで詳細）' : '※ 休講は赤いマス・赤文字、教室変更は赤文字、科目試験は青いマス・青文字です。セルをタップすると詳細を表示します。',
-                style: const TextStyle(fontSize: 11.5, color: Colors.black54),
+                style: TextStyle(
+                  fontSize: 11.5,
+                  color: MonoPalette.of(context).grey,
+                ),
               ),
             ),
           ),
@@ -576,6 +583,7 @@ class _TimetableScreenState extends State<TimetableScreen>
   /// スマホ向けの1行コンパクトツールバー。
   /// 日付移動（< 日付 >）・週間／日別切替・編集切替・その他メニュー（再読み込み・自分に関連のみ）を1段に収める。
   Widget _buildCompactToolbar() {
+    final p = MonoPalette.of(context);
     final reference = _weekReference(_weekPage);
     final monday = timetableDateOf(reference, TimetableDay.monday);
     final sunday = timetableDateOf(reference, TimetableDay.sunday);
@@ -599,7 +607,7 @@ class _TimetableScreenState extends State<TimetableScreen>
         child: SizedBox(
           width: 34,
           height: 40,
-          child: Icon(icon, size: 20, color: kMonoInk),
+          child: Icon(icon, size: 20, color: p.ink),
         ),
       ),
     );
@@ -619,10 +627,10 @@ class _TimetableScreenState extends State<TimetableScreen>
               textAlign: TextAlign.center,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.w600,
-                color: kMonoInk,
+                color: p.ink,
               ),
             ),
           ),
@@ -635,10 +643,10 @@ class _TimetableScreenState extends State<TimetableScreen>
           Tooltip(
             message: '${_modeLabel(_nextMode)}表示に切替',
             child: Material(
-              color: Colors.white,
+              color: p.surface,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(8),
-                side: const BorderSide(color: _kLine),
+                side: BorderSide(color: p.line),
               ),
               clipBehavior: Clip.antiAlias,
               child: InkWell(
@@ -650,10 +658,10 @@ class _TimetableScreenState extends State<TimetableScreen>
                   ),
                   child: Text(
                     _modeLabel(_mode),
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
-                      color: kMonoInk,
+                      color: p.ink,
                     ),
                   ),
                 ),
@@ -663,10 +671,10 @@ class _TimetableScreenState extends State<TimetableScreen>
           if (widget.canEdit) ...[
             const SizedBox(width: 4),
             Material(
-              color: _editMode ? kMonoInk : Colors.white,
+              color: _editMode ? p.ink : p.surface,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(8),
-                side: BorderSide(color: _editMode ? kMonoInk : _kLine),
+                side: BorderSide(color: _editMode ? p.ink : p.line),
               ),
               clipBehavior: Clip.antiAlias,
               child: InkWell(
@@ -681,7 +689,7 @@ class _TimetableScreenState extends State<TimetableScreen>
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
-                      color: _editMode ? Colors.white : kMonoInk,
+                      color: _editMode ? p.onInk : p.ink,
                     ),
                   ),
                 ),
@@ -703,13 +711,13 @@ class _TimetableScreenState extends State<TimetableScreen>
               }
             },
             itemBuilder: (_) => [
-              const PopupMenuItem<String>(
+              PopupMenuItem<String>(
                 value: 'refresh',
                 child: Row(
                   children: [
-                    Icon(Icons.refresh, size: 18, color: kMonoInk),
-                    SizedBox(width: 10),
-                    Text('再読み込み'),
+                    Icon(Icons.refresh, size: 18, color: p.ink),
+                    const SizedBox(width: 10),
+                    const Text('再読み込み'),
                   ],
                 ),
               ),
@@ -723,7 +731,7 @@ class _TimetableScreenState extends State<TimetableScreen>
                             ? Icons.check_box
                             : Icons.check_box_outline_blank,
                         size: 18,
-                        color: kMonoInk,
+                        color: p.ink,
                       ),
                       const SizedBox(width: 10),
                       const Text('自分に関連のみ'),
@@ -741,7 +749,7 @@ class _TimetableScreenState extends State<TimetableScreen>
                         height: 16,
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
-                    : const Icon(Icons.more_vert, size: 20, color: kMonoInk),
+                    : Icon(Icons.more_vert, size: 20, color: p.ink),
               ),
             ),
           ),
@@ -1016,13 +1024,17 @@ class _TimetableScreenState extends State<TimetableScreen>
     bool first = false,
     bool last = false,
   }) {
-    const side = BorderSide(color: _kLine, width: 1);
+    final p = MonoPalette.of(context);
+    final side = BorderSide(color: p.line, width: 1);
     final base = DecoratedBox(
-      decoration: const BoxDecoration(border: Border(right: side, bottom: side)),
+      decoration: BoxDecoration(border: Border(right: side, bottom: side)),
       child: child,
     );
     if (!highlight) return base;
-    const mark = BorderSide(color: kMonoInk, width: _kTodayBorderWidth);
+    final mark = BorderSide(
+      color: p.isDark ? Theme.of(context).colorScheme.primary : p.ink,
+      width: _kTodayBorderWidth,
+    );
     return DecoratedBox(
       position: DecorationPosition.foreground,
       decoration: BoxDecoration(
@@ -1105,10 +1117,10 @@ class _TimetableScreenState extends State<TimetableScreen>
         final rowHeight = math.max(compact ? 84.0 : 104.0, fitted);
         return SingleChildScrollView(
           child: DecoratedBox(
-            decoration: const BoxDecoration(
+            decoration: BoxDecoration(
               border: Border(
-                top: BorderSide(color: _kLine, width: 1),
-                left: BorderSide(color: _kLine, width: 1),
+                top: BorderSide(color: MonoPalette.of(context).line, width: 1),
+                left: BorderSide(color: MonoPalette.of(context).line, width: 1),
               ),
             ),
             position: DecorationPosition.foreground,
@@ -1309,10 +1321,10 @@ class _TimetableScreenState extends State<TimetableScreen>
 
           return SingleChildScrollView(
             child: DecoratedBox(
-              decoration: const BoxDecoration(
+              decoration: BoxDecoration(
                 border: Border(
-                  top: BorderSide(color: _kLine, width: 1),
-                  left: BorderSide(color: _kLine, width: 1),
+                  top: BorderSide(color: MonoPalette.of(context).line, width: 1),
+                  left: BorderSide(color: MonoPalette.of(context).line, width: 1),
                 ),
               ),
               position: DecorationPosition.foreground,
@@ -1334,10 +1346,10 @@ class _TimetableScreenState extends State<TimetableScreen>
 
         return SingleChildScrollView(
           child: DecoratedBox(
-            decoration: const BoxDecoration(
+            decoration: BoxDecoration(
               border: Border(
-                top: BorderSide(color: _kLine, width: 1),
-                left: BorderSide(color: _kLine, width: 1),
+                top: BorderSide(color: MonoPalette.of(context).line, width: 1),
+                left: BorderSide(color: MonoPalette.of(context).line, width: 1),
               ),
             ),
             position: DecorationPosition.foreground,
@@ -1448,13 +1460,14 @@ class _SquareButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = MonoPalette.of(context);
     return Tooltip(
       message: tooltip,
       child: Material(
-        color: Colors.white,
+        color: p.surface,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(8),
-          side: const BorderSide(color: _kLine),
+          side: BorderSide(color: p.line),
         ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
@@ -1467,7 +1480,7 @@ class _SquareButton extends StatelessWidget {
                     padding: EdgeInsets.all(12),
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
-                : Icon(icon, size: 22),
+                : Icon(icon, size: 22, color: p.ink),
           ),
         ),
       ),
@@ -1520,13 +1533,13 @@ class _ViewToggle extends StatelessWidget {
     required bool selected,
     required VoidCallback onTap,
   }) {
+    final p = MonoPalette.of(context);
+    final colors = Theme.of(context).colorScheme;
     return Material(
-      color: selected
-          ? Theme.of(context).colorScheme.secondaryContainer
-          : Colors.white,
+      color: selected ? colors.secondaryContainer : p.surface,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(8),
-        side: const BorderSide(color: _kLine),
+        side: BorderSide(color: p.line),
       ),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -1535,7 +1548,13 @@ class _ViewToggle extends StatelessWidget {
           width: compact ? 72 : 88,
           height: 44,
           child: Center(
-            child: Text(label, style: Theme.of(context).textTheme.bodyMedium),
+            child: Text(
+              label,
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                color: selected ? colors.onSecondaryContainer : p.ink,
+                fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
+              ),
+            ),
           ),
         ),
       ),
@@ -1567,15 +1586,19 @@ class _TimetableCell extends StatelessWidget {
     final isCancelled = notice?.isCancelled ?? false;
     final isClassroomChanged = notice?.isClassroomChanged ?? false;
     final isExam = entry?.isExam ?? false;
+    final dark = theme.brightness == Brightness.dark;
+    final examBg = dark ? _kDarkExamBackground : _kExamBackground;
+    final examFg = dark ? _kDarkExamForeground : _kExamForeground;
+    final examBorder = dark ? _kDarkExamBorder : _kExamForeground;
     final background = isCancelled
         ? scheme.errorContainer
         : isExam
-        ? _kExamBackground
+        ? examBg
         : scheme.primaryContainer;
     final foreground = isCancelled || isClassroomChanged
         ? scheme.error
         : isExam
-        ? _kExamForeground
+        ? examFg
         : scheme.onPrimaryContainer;
 
     return Padding(
@@ -1588,7 +1611,7 @@ class _TimetableCell extends StatelessWidget {
           side: isCancelled
               ? BorderSide(color: scheme.error)
               : isExam
-              ? const BorderSide(color: _kExamForeground)
+              ? BorderSide(color: examBorder)
               : BorderSide.none,
         ),
         clipBehavior: Clip.antiAlias,
@@ -1759,17 +1782,22 @@ class _TimetableMonthCell extends StatelessWidget {
                             );
                             final cancelled = notice.isCancelled;
                             final exam = entry.isExam;
+                            final dark = theme.brightness == Brightness.dark;
                             return line(
                               text: '${entry.period} ${entry.subjectName}',
                               background: cancelled
                                   ? scheme.errorContainer
                                   : exam
-                                  ? _kExamBackground
+                                  ? (dark
+                                      ? _kDarkExamBackground
+                                      : _kExamBackground)
                                   : scheme.primaryContainer,
                               foreground: cancelled || notice.isClassroomChanged
                                   ? scheme.error
                                   : exam
-                                  ? _kExamForeground
+                                  ? (dark
+                                      ? _kDarkExamForeground
+                                      : _kExamForeground)
                                   : scheme.onPrimaryContainer,
                             );
                           }(),

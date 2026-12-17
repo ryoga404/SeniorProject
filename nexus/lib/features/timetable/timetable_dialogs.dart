@@ -175,6 +175,9 @@ class _ExamBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final bg = dark ? const Color(0xFF132D4F) : const Color(0xFFDCEBFF);
+    final fg = dark ? const Color(0xFF93C5FD) : const Color(0xFF174EA6);
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Align(
@@ -182,22 +185,23 @@ class _ExamBadge extends StatelessWidget {
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
           decoration: BoxDecoration(
-            color: const Color(0xFFDCEBFF),
+            color: bg,
             borderRadius: BorderRadius.circular(12),
+            border: dark ? Border.all(color: const Color(0xFF3B82F6)) : null,
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(
+              Icon(
                 Icons.assignment_outlined,
                 size: 16,
-                color: Color(0xFF174EA6),
+                color: fg,
               ),
               const SizedBox(width: 4),
               Text(
                 '科目試験',
                 style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                      color: const Color(0xFF174EA6),
+                      color: fg,
                       fontWeight: FontWeight.bold,
                     ),
               ),
@@ -606,14 +610,18 @@ class _TimetableEditDialogState extends State<_TimetableEditDialog> {
               contentPadding: EdgeInsets.zero,
               tileColor: Colors.transparent,
               selected: _isExam,
-              selectedTileColor: const Color(0xFFDCEBFF),
+              selectedTileColor: theme.brightness == Brightness.dark
+                  ? const Color(0xFF132D4F)
+                  : const Color(0xFFDCEBFF),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(12),
               ),
               title: const Text('科目試験'),
               subtitle: const Text('青文字・青いマスで表示されます'),
               value: _isExam,
-              activeThumbColor: const Color(0xFF174EA6),
+              activeThumbColor: theme.brightness == Brightness.dark
+                  ? const Color(0xFF93C5FD)
+                  : const Color(0xFF174EA6),
               onChanged: _busy ? null : (v) => setState(() => _isExam = v),
             ),
             if (_error != null) ...[

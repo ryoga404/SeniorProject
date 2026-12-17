@@ -173,14 +173,16 @@ class _DashboardCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final foreground = emphasized ? kImportantInk : kMonoInk;
+    final p = MonoPalette.of(context);
+    final imp = ImportantPalette.of(context);
+    final foreground = emphasized ? imp.ink : p.ink;
     return Material(
-      color: Colors.white,
+      color: p.surface,
       clipBehavior: Clip.antiAlias,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
         side: BorderSide(
-          color: emphasized ? kImportantLine : kMonoLine,
+          color: emphasized ? imp.line : p.line,
           width: emphasized ? 1.5 : 1,
         ),
       ),
@@ -188,7 +190,7 @@ class _DashboardCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Container(
-            color: emphasized ? kImportantSoft : null,
+            color: emphasized ? imp.soft : null,
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
             child: Row(
               children: [
@@ -212,7 +214,7 @@ class _DashboardCard extends StatelessWidget {
                     countLabel!,
                     style: TextStyle(
                       fontSize: 13,
-                      color: emphasized ? kImportantInk : kMonoGrey,
+                      color: emphasized ? imp.ink : p.grey,
                     ),
                   ),
                 ],
@@ -220,7 +222,7 @@ class _DashboardCard extends StatelessWidget {
             ),
           ),
           for (var i = 0; i < children.length; i++) ...[
-            if (i > 0 || !emphasized) const Divider(height: 1, color: kMonoLine),
+            if (i > 0 || !emphasized) Divider(height: 1, color: p.line),
             children[i],
           ],
         ],
@@ -369,7 +371,10 @@ class _BoardDigestCardState extends State<_BoardDigestCard> {
               child: Text(
                 _isUnread ? 'ほかにも未読の投稿があります' : 'ほかにもタグ付きの投稿があります',
                 textAlign: TextAlign.right,
-                style: const TextStyle(fontSize: 12, color: kMonoGrey),
+                style: TextStyle(
+                  fontSize: 12,
+                  color: MonoPalette.of(context).grey,
+                ),
               ),
             ),
         ],
@@ -378,6 +383,7 @@ class _BoardDigestCardState extends State<_BoardDigestCard> {
   }
 
   Widget _buildRow(ClassPostDigest item) {
+    final p = MonoPalette.of(context);
     final post = item.post;
     final onOpen = widget.onOpenClassRoom;
     final created = post.createdAt;
@@ -401,10 +407,10 @@ class _BoardDigestCardState extends State<_BoardDigestCard> {
                     title,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.w600,
-                      color: kMonoInk,
+                      color: p.ink,
                     ),
                   ),
                   const SizedBox(height: 2),
@@ -412,13 +418,13 @@ class _BoardDigestCardState extends State<_BoardDigestCard> {
                     '${created.month}/${created.day} ・ ${item.className}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 12, color: kMonoGrey),
+                    style: TextStyle(fontSize: 12, color: p.grey),
                   ),
                 ],
               ),
             ),
             if (onOpen != null)
-              const Icon(Icons.chevron_right, color: kMonoGrey),
+              Icon(Icons.chevron_right, color: p.grey),
           ],
         ),
       ),
@@ -441,6 +447,7 @@ class _TodayTimetableCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = MonoPalette.of(context);
     final weekday = TimetableDay.values[DateTime.now().weekday - 1].label;
     final entries = this.entries;
 
@@ -455,18 +462,18 @@ class _TodayTimetableCard extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
               child: Row(
                 children: [
-                  const SizedBox(
+                  SizedBox(
                     width: 56,
                     child: Text(
                       '行事',
-                      style: TextStyle(fontSize: 13, color: kMonoGrey),
+                      style: TextStyle(fontSize: 13, color: p.grey),
                     ),
                   ),
                   Expanded(
                     child: Text(
                       event.title,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 14, color: kMonoInk),
+                      style: TextStyle(fontSize: 14, color: p.ink),
                     ),
                   ),
                 ],
@@ -492,10 +499,10 @@ class _TodayTimetableCard extends StatelessWidget {
                       width: 56,
                       child: Text(
                         '${entry.period}限',
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.w700,
-                          color: kMonoInk,
+                          color: p.ink,
                         ),
                       ),
                     ),
@@ -503,7 +510,7 @@ class _TodayTimetableCard extends StatelessWidget {
                       child: Text(
                         entry.subjectName,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 14, color: kMonoInk),
+                        style: TextStyle(fontSize: 14, color: p.ink),
                       ),
                     ),
                     if (entry.room.isNotEmpty) ...[
@@ -514,7 +521,7 @@ class _TodayTimetableCard extends StatelessWidget {
                           entry.room,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 12, color: kMonoGrey),
+                          style: TextStyle(fontSize: 12, color: p.grey),
                         ),
                       ),
                     ],
@@ -642,6 +649,7 @@ class _UnreadChatCardState extends State<_UnreadChatCard> {
 
   @override
   Widget build(BuildContext context) {
+    final p = MonoPalette.of(context);
     return _DashboardCard(
       title: '未読チャット',
       icon: Icons.chat_bubble_outline,
@@ -655,12 +663,12 @@ class _UnreadChatCardState extends State<_UnreadChatCard> {
         else ...[
           for (final room in _unread!.take(5)) _buildRow(room),
           if (_unread!.length > 5)
-            const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
               child: Text(
                 'ほかにも未読のチャットがあります',
                 textAlign: TextAlign.right,
-                style: TextStyle(fontSize: 12, color: kMonoGrey),
+                style: TextStyle(fontSize: 12, color: p.grey),
               ),
             ),
         ],
@@ -672,14 +680,17 @@ class _UnreadChatCardState extends State<_UnreadChatCard> {
               onTap: () => widget.onOpenChat!(roomId: null),
               child: ConstrainedBox(
                 constraints: const BoxConstraints(minHeight: 44),
-                child: const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 12,
+                  ),
                   child: Text(
                     'チャットを開く ＞',
                     style: TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w600,
-                      color: kMonoInk,
+                      color: p.ink,
                     ),
                   ),
                 ),
@@ -691,6 +702,7 @@ class _UnreadChatCardState extends State<_UnreadChatCard> {
   }
 
   Widget _buildRow(ChatRoomSummary room) {
+    final p = MonoPalette.of(context);
     final name = _users[room.partnerId]?.displayName ?? 'ユーザー';
     final preview = chatMessagePreview(room.lastMessage);
     final onOpen = widget.onOpenChat;
@@ -712,10 +724,10 @@ class _UnreadChatCardState extends State<_UnreadChatCard> {
                       name,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
-                        color: kMonoInk,
+                        color: p.ink,
                       ),
                     ),
                     const SizedBox(height: 2),
@@ -723,7 +735,7 @@ class _UnreadChatCardState extends State<_UnreadChatCard> {
                       preview,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 13, color: kMonoGrey),
+                      style: TextStyle(fontSize: 13, color: p.grey),
                     ),
                   ],
                 ),
@@ -734,12 +746,12 @@ class _UnreadChatCardState extends State<_UnreadChatCard> {
                 padding: const EdgeInsets.symmetric(horizontal: 6),
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
-                  color: kMonoInk,
+                  color: p.ink,
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: Text(
                   '${room.unreadCount}',
-                  style: const TextStyle(fontSize: 12, color: Colors.white),
+                  style: TextStyle(fontSize: 12, color: p.onInk),
                 ),
               ),
             ],
@@ -763,7 +775,7 @@ class _EmptyNote extends StatelessWidget {
       child: Text(
         text,
         textAlign: TextAlign.center,
-        style: const TextStyle(fontSize: 13, color: kMonoGrey),
+        style: TextStyle(fontSize: 13, color: MonoPalette.of(context).grey),
       ),
     );
   }

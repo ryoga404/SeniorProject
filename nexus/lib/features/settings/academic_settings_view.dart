@@ -371,7 +371,9 @@ class _AcademicSettingsViewState extends State<AcademicSettingsView> {
           ),
         ),
         Material(
-          color: Colors.white,
+          color: theme.brightness == Brightness.dark
+              ? theme.colorScheme.surfaceContainer
+              : Colors.white,
           child: SafeArea(
             top: false,
             child: Container(

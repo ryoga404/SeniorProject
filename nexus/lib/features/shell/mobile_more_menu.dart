@@ -139,7 +139,7 @@ class _MobileMoreMenuState extends State<MobileMoreMenu>
                       snap: true,
                       builder: (context, scrollController) => Material(
                         key: kMobileMoreMenuKey,
-                        color: Colors.white,
+                        color: MonoPalette.of(context).surface,
                         elevation: 8,
                         shadowColor: Colors.black,
                         surfaceTintColor: Colors.transparent,
@@ -182,10 +182,10 @@ class _MobileMoreMenuState extends State<MobileMoreMenu>
             padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
             child: Text(
               section.title,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.w700,
-                color: kMonoGrey,
+                color: MonoPalette.of(context).grey,
               ),
             ),
           ),
@@ -231,7 +231,7 @@ class _Handle extends StatelessWidget {
         height: 4,
         margin: const EdgeInsets.symmetric(vertical: 12),
         decoration: BoxDecoration(
-          color: kMonoLine,
+          color: MonoPalette.of(context).line,
           borderRadius: BorderRadius.circular(2),
         ),
       ),
@@ -247,7 +247,10 @@ class _MoreTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final selected = item.selected;
-    final selectionColor = Theme.of(context).colorScheme.secondaryContainer;
+    final p = MonoPalette.of(context);
+    final colors = Theme.of(context).colorScheme;
+    final selectionColor = colors.secondaryContainer;
+    final iconColor = p.isDark ? colors.onSecondaryContainer : p.ink;
     return KeyedSubtree(
       key: item.itemKey,
       child: Semantics(
@@ -271,10 +274,10 @@ class _MoreTile extends StatelessWidget {
                     color: selectionColor,
                     borderRadius: BorderRadius.circular(16),
                     border: selected
-                        ? Border.all(color: kMonoInk, width: 1.5)
+                        ? Border.all(color: iconColor, width: 1.5)
                         : null,
                   ),
-                  child: Icon(item.icon, size: 26, color: kMonoInk),
+                  child: Icon(item.icon, size: 26, color: iconColor),
                 ),
                 const SizedBox(height: 8),
                 Text(
@@ -286,7 +289,7 @@ class _MoreTile extends StatelessWidget {
                     fontSize: 11,
                     height: 1.25,
                     fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                    color: kMonoInk,
+                    color: p.ink,
                   ),
                 ),
               ],

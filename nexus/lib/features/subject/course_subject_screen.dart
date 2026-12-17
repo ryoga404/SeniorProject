@@ -93,6 +93,7 @@ class _CourseSubjectScreenState extends State<CourseSubjectScreen> {
   }
 
   Widget _buildHeader(BuildContext context, {bool shellEmbedded = false}) {
+    final p = MonoPalette.of(context);
     final canPop = Navigator.of(context).canPop();
     return Padding(
       padding: EdgeInsets.fromLTRB(16, shellEmbedded ? 4 : 12, 16, 0),
@@ -105,17 +106,17 @@ class _CourseSubjectScreenState extends State<CourseSubjectScreen> {
                 if (canPop)
                   IconButton(
                     tooltip: '戻る',
-                    icon: const Icon(Icons.arrow_back, color: kMonoInk),
+                    icon: Icon(Icons.arrow_back, color: p.ink),
                     onPressed: () => Navigator.of(context).maybePop(),
                   ),
-                const Expanded(
+                Expanded(
                   child: Text(
                     '学科・科目',
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontSize: 22,
                       fontWeight: FontWeight.w700,
-                      color: kMonoInk,
+                      color: p.ink,
                     ),
                   ),
                 ),
@@ -162,6 +163,7 @@ class _TabLabel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = MonoPalette.of(context);
     return InkWell(
       onTap: onTap,
       borderRadius: const BorderRadius.vertical(top: Radius.circular(8)),
@@ -173,7 +175,7 @@ class _TabLabel extends StatelessWidget {
           decoration: BoxDecoration(
             border: Border(
               bottom: BorderSide(
-                color: selected ? kMonoInk : Colors.transparent,
+                color: selected ? p.ink : Colors.transparent,
                 width: 2,
               ),
             ),
@@ -183,7 +185,7 @@ class _TabLabel extends StatelessWidget {
             style: TextStyle(
               fontSize: 14,
               fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-              color: selected ? kMonoInk : kMonoGrey,
+              color: selected ? p.ink : p.grey,
             ),
           ),
         ),
