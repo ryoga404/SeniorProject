@@ -208,6 +208,7 @@ def main() -> int:
         run_sql_file(conn, db_dir / "007_chat_calls.sql", transactional=True)
         run_sql_file(conn, db_dir / "008_chat_presence.sql", transactional=True)
         run_sql_file(conn, db_dir / "009_institutions.sql", transactional=True)
+        run_sql_file(conn, db_dir / "010_student_status_applications.sql", transactional=True)
     finally:
         conn.close()
 

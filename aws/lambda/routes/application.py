@@ -14,6 +14,8 @@ from routes import settings as settings_routes
 from routes.common import ROLE_LEVEL, is_admin, is_student
 
 _ATTENDANCE_NOTICE_TYPES = frozenset({"absence", "late", "early_leave"})
+_STUDENT_STATUS_APP_TYPES = frozenset({"leave_of_absence", "return_to_school", "withdrawal"})
+_AUTO_FINAL_COMMENT = "教員（上位）による最終承認（他に上位教員不在のため自動確定）"
 _MAX_ABSENCE_SYNC_DAYS = 30
 _MAX_RECORD_NOTE_LENGTH = 500
 _TIME_RE = re.compile(r"^(\d{1,2}):(\d{2})(?::\d{2})?$")
@@ -521,6 +523,190 @@ def _sync_attendance_for_approved_notice(
     return {"updatedCount": updated_count}
 
 
+def _today_jst() -> str:
+    return (auth_jwt.now_utc() + dt.timedelta(hours=9)).strftime("%Y-%m-%d")
+
+
+def _get_student_enrollment_status(user_id: str, tx_id: str | None = None) -> tuple[str, bool]:
+    """Returns (current_status, has_future_on_leave) for a student."""
+    today_jst = _today_jst()
+    reg = db.query_one(
+        "SELECT ended_on, end_reason FROM student_registrations WHERE user_id = :uid LIMIT 1",
+        {"uid": user_id},
+        tx_id=tx_id,
+    )
+    if reg and reg.get("ended_on"):
+        ended_on = str(reg["ended_on"]).strip()
+        if ended_on and ended_on <= today_jst:
+            return str(reg.get("end_reason") or "withdrawn"), False
+
+    active = db.query_one(
+        """
+        SELECT status
+        FROM student_status_history
+        WHERE user_id = :uid
+          AND start_date <= :today
+          AND (end_date IS NULL OR end_date > :today)
+        ORDER BY start_date DESC
+        LIMIT 1
+        """,
+        {"uid": user_id, "today": today_jst},
+        tx_id=tx_id,
+    )
+    current = str(active["status"]) if active and active.get("status") else "enrolled"
+
+    future_leave = db.query_one(
+        """
+        SELECT 1 FROM student_status_history
+        WHERE user_id = :uid AND status = 'on_leave' AND start_date > :today AND end_date IS NULL
+        LIMIT 1
+        """,
+        {"uid": user_id, "today": today_jst},
+        tx_id=tx_id,
+    )
+    return current, future_leave is not None
+
+
+def _validate_student_status_application(
+    tx_id: str,
+    applicant_id: str,
+    type_id: str,
+    payload: dict[str, str],
+) -> None:
+    if type_id not in _STUDENT_STATUS_APP_TYPES:
+        return
+    reason = str(payload.get("reason") or "").strip()
+    if not reason:
+        raise ApiError(400, "APPLICATION_PERMISSION", "理由を入力してください")
+
+    current_status, has_future_leave = _get_student_enrollment_status(applicant_id, tx_id=tx_id)
+    if current_status in ("withdrawn", "graduated", "expelled", "transferred_out"):
+        raise ApiError(409, "APPLICATION_PERMISSION", "在籍終了済みのアカウントは申請できません")
+
+    if type_id == "leave_of_absence":
+        start = str(payload.get("periodStart") or "").strip()
+        end = str(payload.get("periodEnd") or "").strip()
+        if not _is_real_date(start) or not _is_real_date(end) or end < start:
+            raise ApiError(400, "APPLICATION_PERMISSION", "休学開始日と終了予定日を正しく入力してください")
+        if current_status == "on_leave" or has_future_leave:
+            raise ApiError(409, "APPLICATION_PERMISSION", "すでに休学中または休学予定のため休学届を提出できません")
+    elif type_id == "return_to_school":
+        ret_date = str(payload.get("returnDate") or "").strip()
+        if not _is_real_date(ret_date):
+            raise ApiError(400, "APPLICATION_PERMISSION", "復学希望日を正しく入力してください")
+        if current_status != "on_leave" and not has_future_leave:
+            raise ApiError(409, "APPLICATION_PERMISSION", "休学中の学生のみ復学届を提出できます")
+    elif type_id == "withdrawal":
+        w_date = str(payload.get("withdrawalDate") or "").strip()
+        if not _is_real_date(w_date):
+            raise ApiError(400, "APPLICATION_PERMISSION", "退学希望日を正しく入力してください")
+
+
+def _sync_student_status_for_approved_application(
+    tx_id: str,
+    app_row: dict[str, Any],
+    payload: dict[str, str],
+    now_ts: str,
+) -> None:
+    type_id = str(app_row.get("type_id") or "")
+    if type_id not in _STUDENT_STATUS_APP_TYPES:
+        return
+    uid = str(app_row["applicant_user_id"])
+    reason = str(payload.get("reason") or "").strip()
+
+    if type_id == "leave_of_absence":
+        eff = str(payload.get("periodStart") or "").strip() or _today_jst()
+        db.execute(
+            """
+            UPDATE student_status_history
+            SET end_date = :eff
+            WHERE user_id = :uid AND end_date IS NULL AND start_date <> :eff
+            """,
+            {"uid": uid, "eff": eff},
+            tx_id=tx_id,
+        )
+        db.execute(
+            """
+            INSERT INTO student_status_history (user_id, status, start_date, end_date, event_id)
+            VALUES (:uid, 'on_leave', :eff, NULL, 'leave')
+            ON CONFLICT (user_id, start_date) DO UPDATE
+              SET status = EXCLUDED.status, end_date = NULL, event_id = EXCLUDED.event_id
+            """,
+            {"uid": uid, "eff": eff},
+            tx_id=tx_id,
+        )
+        db.execute(
+            """
+            INSERT INTO student_registration_history (recorded_at, effective_on, event_id, user_id, note)
+            VALUES (CAST(:now AS TIMESTAMPTZ), :eff, 'leave', :uid, :note)
+            """,
+            {"now": now_ts, "eff": eff, "uid": uid, "note": reason},
+            tx_id=tx_id,
+        )
+        return
+
+    if type_id == "return_to_school":
+        eff = str(payload.get("returnDate") or "").strip() or _today_jst()
+        db.execute(
+            """
+            UPDATE student_status_history
+            SET end_date = :eff
+            WHERE user_id = :uid AND end_date IS NULL AND start_date <> :eff
+            """,
+            {"uid": uid, "eff": eff},
+            tx_id=tx_id,
+        )
+        db.execute(
+            """
+            INSERT INTO student_status_history (user_id, status, start_date, end_date, event_id)
+            VALUES (:uid, 'enrolled', :eff, NULL, 'return')
+            ON CONFLICT (user_id, start_date) DO UPDATE
+              SET status = EXCLUDED.status, end_date = NULL, event_id = EXCLUDED.event_id
+            """,
+            {"uid": uid, "eff": eff},
+            tx_id=tx_id,
+        )
+        db.execute(
+            """
+            INSERT INTO student_registration_history (recorded_at, effective_on, event_id, user_id, note)
+            VALUES (CAST(:now AS TIMESTAMPTZ), :eff, 'return', :uid, :note)
+            """,
+            {"now": now_ts, "eff": eff, "uid": uid, "note": reason},
+            tx_id=tx_id,
+        )
+        return
+
+    if type_id == "withdrawal":
+        eff = str(payload.get("withdrawalDate") or "").strip() or _today_jst()
+        db.execute(
+            """
+            INSERT INTO student_registrations (user_id, entered_on, ended_on, end_reason)
+            VALUES (:uid, :eff, :eff, 'withdrawn')
+            ON CONFLICT (user_id) DO UPDATE
+              SET ended_on = EXCLUDED.ended_on, end_reason = EXCLUDED.end_reason
+            """,
+            {"uid": uid, "eff": eff},
+            tx_id=tx_id,
+        )
+        db.execute(
+            """
+            UPDATE student_status_history
+            SET end_date = :eff
+            WHERE user_id = :uid AND end_date IS NULL
+            """,
+            {"uid": uid, "eff": eff},
+            tx_id=tx_id,
+        )
+        db.execute(
+            """
+            INSERT INTO student_registration_history (recorded_at, effective_on, event_id, user_id, note)
+            VALUES (CAST(:now AS TIMESTAMPTZ), :eff, 'withdrawn', :uid, :note)
+            """,
+            {"now": now_ts, "eff": eff, "uid": uid, "note": reason},
+            tx_id=tx_id,
+        )
+
+
 def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], caller: dict[str, Any] | None) -> tuple[int, Any] | None:
     if not path.startswith("/applications"):
         return None
@@ -811,6 +997,7 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
 
                 if not existing:
                     _ensure_classroom_slot(tx, payload, app_id)
+                    _validate_student_status_application(tx, applicant_id, type_id, payload)
                     cls_row = db.query_one(
                         "SELECT class_id FROM class_members WHERE user_id = :uid ORDER BY added_at ASC LIMIT 1",
                         {"uid": applicant_id},
@@ -855,6 +1042,7 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
                     if not _can_edit(existing["status"]):
                         raise ApiError(409, "APPLICATION_PERMISSION", "承認済みの申請は編集できません")
                     _ensure_classroom_slot(tx, payload, app_id)
+                    _validate_student_status_application(tx, applicant_id, type_id, payload)
                     revision = int(existing["revision"]) + 1
                     db.execute("DELETE FROM application_approvals WHERE application_id = :id", {"id": app_id}, tx_id=tx)
                     db.execute(
@@ -954,6 +1142,8 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
                         "この申請はすでにあなたが承認しています。次の次数は別の人が審査してください",
                     )
                 attendance_sync: dict[str, Any] | None = None
+                auto_completed = False
+                final_step = step
                 if is_approve:
                     if row["type_id"] == "classroom":
                         _ensure_classroom_slot(tx, _read_details(app_id, "classroom", tx_id=tx), app_id)
@@ -967,17 +1157,62 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
                         tx_id=tx,
                     )
                     done = step >= int(row["required_steps"])
+
+                    # 教員（上位）が1次承認した場合、同一機関内に他の教員（上位）がいなければ
+                    # デッドロック防止のため次ステップ（教員（上位）が設定されている場合）も自動確定する。
+                    if not done and caller["role"] == "teacher_senior":
+                        next_step = step + 1
+                        next_allowed = db.query_one(
+                            """
+                            SELECT role_id FROM approval_route_steps
+                            WHERE type_id = :t AND route_version = :v AND step = :s AND role_id = 'teacher_senior'
+                            LIMIT 1
+                            """,
+                            {"t": row["type_id"], "v": int(row["route_version"]), "s": next_step},
+                            tx_id=tx,
+                        )
+                        if next_allowed:
+                            caller_inst = str(caller.get("institution_code") or "").strip().upper()
+                            if caller_inst:
+                                other_seniors = db.query_one(
+                                    """
+                                    SELECT COUNT(*) AS cnt FROM users
+                                    WHERE role = 'teacher_senior'
+                                      AND user_id <> :uid
+                                      AND institution_code = :inst
+                                    """,
+                                    {"uid": caller["user_id"], "inst": caller_inst},
+                                    tx_id=tx,
+                                )
+                            else:
+                                other_seniors = db.query_one(
+                                    """
+                                    SELECT COUNT(*) AS cnt FROM users
+                                    WHERE role = 'teacher_senior' AND user_id <> :uid
+                                    """,
+                                    {"uid": caller["user_id"]},
+                                    tx_id=tx,
+                                )
+                            if other_seniors is not None and int(other_seniors["cnt"]) == 0:
+                                final_step = next_step
+                                auto_completed = True
+                                done = final_step >= int(row["required_steps"])
+
                     db.execute(
                         """
                         UPDATE applications
                         SET approved_steps = :step, status = :st, updated_at = CAST(:now AS TIMESTAMPTZ)
                         WHERE application_id = :id
                         """,
-                        {"step": step, "st": "approved" if done else "pending", "now": now_ts, "id": app_id},
+                        {"step": final_step, "st": "approved" if done else "pending", "now": now_ts, "id": app_id},
                         tx_id=tx,
                     )
-                    if done and row["type_id"] in _ATTENDANCE_NOTICE_TYPES:
-                        attendance_sync = _sync_attendance_for_approved_notice(tx, row, caller["user_id"])
+                    if done:
+                        if row["type_id"] in _ATTENDANCE_NOTICE_TYPES:
+                            attendance_sync = _sync_attendance_for_approved_notice(tx, row, caller["user_id"])
+                        elif row["type_id"] in _STUDENT_STATUS_APP_TYPES:
+                            details = _read_details(app_id, row["type_id"], tx_id=tx)
+                            _sync_student_status_for_approved_application(tx, row, details, now_ts)
                 else:
                     db.execute(
                         "UPDATE applications SET status = 'rejected', updated_at = CAST(:now AS TIMESTAMPTZ) WHERE application_id = :id",
@@ -1001,8 +1236,44 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
                     },
                     tx_id=tx,
                 )
+                if auto_completed:
+                    db.execute(
+                        """
+                        INSERT INTO application_approvals (
+                          application_id, step, approver_user_id, approved_revision, approved_at, comment
+                        ) VALUES (:id, :step, :uid, :rev, CAST(:now AS TIMESTAMPTZ), :cmt)
+                        """,
+                        {
+                            "id": app_id,
+                            "step": final_step,
+                            "uid": caller["user_id"],
+                            "rev": revision,
+                            "now": now_ts,
+                            "cmt": _AUTO_FINAL_COMMENT,
+                        },
+                        tx_id=tx,
+                    )
+                    db.execute(
+                        """
+                        INSERT INTO application_history (
+                          application_id, action, actor_user_id, step, revision, comment, recorded_at
+                        ) VALUES (:id, 'approve', :uid, :step, :rev, :cmt, CAST(:now AS TIMESTAMPTZ))
+                        """,
+                        {
+                            "id": app_id,
+                            "uid": caller["user_id"],
+                            "step": final_step,
+                            "rev": revision,
+                            "cmt": _AUTO_FINAL_COMMENT,
+                            "now": now_ts,
+                        },
+                        tx_id=tx,
+                    )
+            resp: dict[str, Any] = {"ok": True}
             if attendance_sync is not None:
-                return 200, {"ok": True, "attendanceSync": attendance_sync}
-            return 200, {"ok": True}
+                resp["attendanceSync"] = attendance_sync
+            if auto_completed:
+                resp["autoCompleted"] = True
+            return 200, resp
 
     return None

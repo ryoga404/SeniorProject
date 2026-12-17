@@ -54,6 +54,7 @@ class ApiClient {
     'SESSION_REPLACED',
     'TOKEN_EXPIRED',
     'UNAUTHORIZED',
+    'ACCOUNT_INACTIVE',
   };
 
   String? get token => _token;

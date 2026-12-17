@@ -2504,6 +2504,262 @@ class ApplicationAndRecordsRoutesTest(unittest.TestCase):
             ],
         )
 
+    def test_student_status_application_validation(self) -> None:
+        student = {"user_id": "u-stu-1", "role": "student", "institution_code": "EDCKCS01"}
+
+        def run_submit(type_id: str, payload: dict[str, str], current_status: str):
+            def fake_query_one(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
+                if "SELECT t.current_route_version" in sql:
+                    return {"ver": 1, "req": 2}
+                if "FROM application_types" in sql:
+                    return {"type_id": type_id}
+                if tx_id is None and "FROM applications WHERE application_id = :id" in sql:
+                    return {
+                        "application_id": (params or {}).get("id", "app-new"),
+                        "applicant_user_id": "u-stu-1",
+                        "type_id": type_id,
+                        "status": "pending",
+                        "created_at": "2026-12-17T00:00:00+00:00",
+                        "submitted_at": "2026-12-17T00:00:00+00:00",
+                        "updated_at": "2026-12-17T00:00:00+00:00",
+                        "approved_steps": 0,
+                        "required_steps": 2,
+                        "route_version": 1,
+                        "revision": 1,
+                    }
+                if "FROM applications" in sql:
+                    return None
+                if "FROM student_registrations" in sql:
+                    if current_status == "withdrawn":
+                        return {"ended_on": "2026-12-01", "end_reason": "withdrawn"}
+                    return {"ended_on": None, "end_reason": None}
+                if "FROM student_status_history" in sql and "start_date <=" in sql:
+                    return {"status": current_status}
+                if "FROM student_status_history" in sql and "start_date >" in sql:
+                    return None
+                if "FROM class_members" in sql:
+                    return {"class_id": "C1"}
+                return None
+
+            with mock.patch.object(db, "transaction", _fake_tx), \
+                 mock.patch.object(db, "query_one", side_effect=fake_query_one), \
+                 mock.patch.object(db, "query", return_value=[]), \
+                 mock.patch.object(db, "execute", return_value=1):
+                return application_routes.handle(
+                    "POST",
+                    "/applications",
+                    {"type": type_id, "payload": payload},
+                    {},
+                    student,
+                )
+
+        # 1. leave_of_absence rejects end < start (400) and already on_leave (409)
+        with self.assertRaises(ApiError) as ctx_date:
+            run_submit(
+                "leave_of_absence",
+                {"periodStart": "2026-12-20", "periodEnd": "2026-12-10", "reason": "体調不良"},
+                "enrolled",
+            )
+        self.assertEqual(ctx_date.exception.status_code, 400)
+
+        with self.assertRaises(ApiError) as ctx_dup_leave:
+            run_submit(
+                "leave_of_absence",
+                {"periodStart": "2026-12-20", "periodEnd": "2027-03-31", "reason": "体調不良"},
+                "on_leave",
+            )
+        self.assertEqual(ctx_dup_leave.exception.status_code, 409)
+
+        # 2. return_to_school rejects enrolled student (409) and allows on_leave student (200)
+        with self.assertRaises(ApiError) as ctx_not_leave:
+            run_submit(
+                "return_to_school",
+                {"returnDate": "2027-04-01", "reason": "回復のため"},
+                "enrolled",
+            )
+        self.assertEqual(ctx_not_leave.exception.status_code, 409)
+
+        status_ok, body_ok = run_submit(
+            "return_to_school",
+            {"returnDate": "2027-04-01", "reason": "回復のため"},
+            "on_leave",
+        )  # type: ignore[misc]
+        self.assertEqual(status_ok, 200)
+        self.assertEqual(body_ok["application"]["requiredSteps"], 2)
+
+        # 3. withdrawn student cannot submit withdrawal again (409)
+        with self.assertRaises(ApiError) as ctx_withdrawn:
+            run_submit(
+                "withdrawal",
+                {"withdrawalDate": "2026-12-31", "reason": "家庭の事情"},
+                "withdrawn",
+            )
+        self.assertEqual(ctx_withdrawn.exception.status_code, 409)
+
+    def test_student_status_two_step_approval_and_status_sync(self) -> None:
+        teacher = {"user_id": "u-teacher", "role": "teacher", "institution_code": "EDCKCS01"}
+        senior1 = {"user_id": "u-senior-1", "role": "teacher_senior", "institution_code": "EDCKCS01"}
+
+        def run_approve(
+            type_id: str,
+            caller: dict[str, Any],
+            approved_steps: int,
+            extra_fields: list[dict[str, str]],
+            other_seniors_cnt: int | None = None,
+        ):
+            exec_calls: list[tuple[str, dict[str, Any]]] = []
+            row = {
+                "application_id": "app-st-1",
+                "type_id": type_id,
+                "applicant_user_id": "u-stu-1",
+                "status": "pending",
+                "approved_steps": approved_steps,
+                "required_steps": 2,
+                "route_version": 1,
+                "revision": 1,
+            }
+
+            def fake_query_one(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
+                if "FROM applications WHERE" in sql:
+                    return row
+                if "FROM approval_route_steps" in sql:
+                    step_num = (params or {}).get("s")
+                    if step_num == 1:
+                        return {"role_id": caller["role"]}
+                    if step_num == 2 and caller["role"] in ("teacher_senior", "admin"):
+                        return {"role_id": caller["role"]}
+                    return None
+                if "FROM application_approvals" in sql:
+                    return None
+                if "FROM users" in sql and "COUNT(*)" in sql:
+                    if other_seniors_cnt is None:
+                        return None
+                    return {"cnt": other_seniors_cnt}
+                return None
+
+            def fake_query(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
+                if "FROM application_extra_fields" in sql:
+                    return extra_fields
+                return []
+
+            def fake_exec(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None) -> int:
+                exec_calls.append((sql, params or {}))
+                return 1
+
+            with mock.patch.object(db, "transaction", _fake_tx), \
+                 mock.patch.object(db, "query_one", side_effect=fake_query_one), \
+                 mock.patch.object(db, "query", side_effect=fake_query), \
+                 mock.patch.object(db, "execute", side_effect=fake_exec):
+                _, payload = application_routes.handle(
+                    "POST", "/applications/app-st-1/approve", {}, {}, caller
+                )  # type: ignore[misc]
+            return payload, exec_calls
+
+        leave_fields = [
+            {"field_key": "periodStart", "field_value": "2026-12-20"},
+            {"field_key": "periodEnd", "field_value": "2027-03-31"},
+            {"field_key": "reason", "field_value": "体調療養"},
+        ]
+
+        # 1. Step 1 by regular teacher does NOT update student_status_history yet
+        res1, calls1 = run_approve("leave_of_absence", teacher, 0, leave_fields)
+        self.assertEqual(res1, {"ok": True})
+        self.assertFalse(any("student_status_history" in s for s, _ in calls1))
+
+        # 2. Step 2 by teacher_senior updates student_status_history -> on_leave and registration history
+        res2, calls2 = run_approve("leave_of_absence", senior1, 1, leave_fields)
+        self.assertEqual(res2, {"ok": True})
+        self.assertTrue(any("INSERT INTO student_status_history" in s and "'on_leave'" in s for s, _ in calls2))
+        self.assertTrue(any("INSERT INTO student_registration_history" in s and "'leave'" in s for s, _ in calls2))
+
+        # 3. teacher_senior as step 1 when ANOTHER teacher_senior exists (cnt=1) -> stays pending (1/2)
+        res_s1_with_other, calls_s1_other = run_approve(
+            "withdrawal",
+            senior1,
+            0,
+            [{"field_key": "withdrawalDate", "field_value": "2026-12-31"}, {"field_key": "reason", "field_value": "就職"}],
+            other_seniors_cnt=1,
+        )
+        self.assertEqual(res_s1_with_other, {"ok": True})
+        self.assertFalse(any("student_registrations" in s for s, _ in calls_s1_other))
+        app_upd = next(p for s, p in calls_s1_other if "UPDATE applications" in s)
+        self.assertEqual(app_upd["st"], "pending")
+        self.assertEqual(app_upd["step"], 1)
+
+        # 4. teacher_senior as step 1 when NO other teacher_senior exists (cnt=0) -> auto-completes step 1+2 & syncs withdrawal
+        res_auto, calls_auto = run_approve(
+            "withdrawal",
+            senior1,
+            0,
+            [{"field_key": "withdrawalDate", "field_value": "2026-12-31"}, {"field_key": "reason", "field_value": "就職"}],
+            other_seniors_cnt=0,
+        )
+        self.assertEqual(res_auto, {"ok": True, "autoCompleted": True})
+        app_upd_auto = next(p for s, p in calls_auto if "UPDATE applications" in s)
+        self.assertEqual(app_upd_auto["st"], "approved")
+        self.assertEqual(app_upd_auto["step"], 2)
+        approval_steps = [p["step"] for s, p in calls_auto if "INSERT INTO application_approvals" in s]
+        self.assertEqual(approval_steps, [1, 2])
+        self.assertTrue(any("INSERT INTO student_registrations" in s and "'withdrawn'" in s for s, _ in calls_auto))
+        self.assertTrue(any("INSERT INTO student_registration_history" in s and "'withdrawn'" in s for s, _ in calls_auto))
+
+        # 5. return_to_school step 2 sets status back to enrolled
+        res_ret, calls_ret = run_approve(
+            "return_to_school",
+            senior1,
+            1,
+            [{"field_key": "returnDate", "field_value": "2027-04-01"}, {"field_key": "reason", "field_value": "復学"}],
+        )
+        self.assertEqual(res_ret, {"ok": True})
+        self.assertTrue(any("INSERT INTO student_status_history" in s and "'enrolled'" in s for s, _ in calls_ret))
+        self.assertTrue(any("INSERT INTO student_registration_history" in s and "'return'" in s for s, _ in calls_ret))
+
+    def test_withdrawn_account_rejected_and_on_leave_allowed(self) -> None:
+        # 1. Withdrawn student's existing JWT is rejected with 401 ACCOUNT_INACTIVE
+        stu_token = auth_jwt.encode_jwt("u-stu-w", "student")
+        with mock.patch.object(
+            db,
+            "query_one",
+            return_value={
+                "user_id": "u-stu-w",
+                "role": "student",
+                "active_session_id": None,
+                "institution_code": "EDCKCS01",
+                "institution_enabled": True,
+                "student_ended_on": "2026-12-01",
+            },
+        ):
+            res_w = handler.lambda_handler(_make_event("GET", "/courses", token=stu_token), None)
+        self.assertEqual(res_w["statusCode"], 401)
+        self.assertEqual(json.loads(res_w["body"])["code"], "ACCOUNT_INACTIVE")
+
+        # 2. On-leave student is allowed to authenticate and login returns enrollmentStatus='on_leave'
+        with mock.patch.object(
+            db,
+            "query_one",
+            side_effect=[
+                {
+                    "user_id": "u-stu-l",
+                    "email": "leave@example.com",
+                    "password_hash": "",
+                    "role": "student",
+                    "institution_code": "EDCKCS01",
+                    "institution_name": "KCS北九州情報専門学校",
+                    "enrollment_status": "on_leave",
+                },
+                {"last_name": "休学", "first_name": "太郎", "student_number": "S010"},
+            ],
+        ):
+            status, body = auth_routes.handle(
+                "POST",
+                "/auth/dev-login",
+                {"email": "leave@example.com", "institutionCode": "EDCKCS01"},
+                {},
+                None,
+            )  # type: ignore[misc]
+        self.assertEqual(status, 200)
+        self.assertEqual(body["user"]["enrollmentStatus"], "on_leave")
+
 
 class SettingsRoutesTest(unittest.TestCase):
     def test_get_and_put_academic_settings_and_permissions(self) -> None:

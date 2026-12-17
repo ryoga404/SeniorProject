@@ -46,5 +46,47 @@ void main() {
         ApplicationStatus.approved,
       );
     });
+
+    test('休学届・復学届・退学届の既定ルートが2段階承認になる', () async {
+      final repository = InMemoryApplicationRepository();
+      for (final type in const [
+        'leave_of_absence',
+        'return_to_school',
+        'withdrawal',
+      ]) {
+        final created = await repository.submit(
+          applicantUserId: 'student-1',
+          type: type,
+          payload: {'reason': 'テスト理由'},
+        );
+        expect(created.requiredSteps, 2, reason: type);
+        expect(
+          created.nextStepRoleIds,
+          {'admin', 'teacher_senior', 'teacher'},
+          reason: type,
+        );
+
+        await repository.approve(
+          applicationId: created.id,
+          reviewerUserId: 'teacher-1',
+        );
+        final afterFirst = (await repository.findById(created.id))!;
+        expect(afterFirst.status, ApplicationStatus.pending, reason: type);
+        expect(afterFirst.approvedSteps, 1, reason: type);
+        expect(
+          afterFirst.nextStepRoleIds,
+          {'admin', 'teacher_senior'},
+          reason: type,
+        );
+
+        await repository.approve(
+          applicationId: created.id,
+          reviewerUserId: 'senior-1',
+        );
+        final afterSecond = (await repository.findById(created.id))!;
+        expect(afterSecond.status, ApplicationStatus.approved, reason: type);
+        expect(afterSecond.approvedSteps, 2, reason: type);
+      }
+    });
   });
 }

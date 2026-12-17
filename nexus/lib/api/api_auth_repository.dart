@@ -49,6 +49,8 @@ class ApiAuthRepository implements AuthRepository {
         throw const InitialSetupAlreadyDoneException();
       case 'INSTITUTION_NOT_FOUND':
         throw const InstitutionNotFoundException();
+      case 'ACCOUNT_INACTIVE':
+        throw AuthException(e.message);
       case 'INVALID_USER_INPUT':
         throw InvalidUserInputException(e.message);
       default:
@@ -479,5 +481,6 @@ class ApiAuthRepository implements AuthRepository {
     number: map['number'] as String?,
     institutionCode: map['institutionCode'] as String?,
     institutionName: map['institutionName'] as String?,
+    enrollmentStatus: map['enrollmentStatus'] as String?,
   );
 }

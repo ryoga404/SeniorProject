@@ -217,7 +217,7 @@ Future<void> main() async {
       ..showSnackBar(
         SnackBar(
           content: Text(
-            code == 'SESSION_REPLACED'
+            code == 'SESSION_REPLACED' || code == 'ACCOUNT_INACTIVE'
                 ? message
                 : 'ログインの有効期限が切れました。もう一度ログインしてください',
           ),

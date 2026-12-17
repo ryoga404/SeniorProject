@@ -124,6 +124,72 @@ void main() {
       );
       expect(events, ['SESSION_REPLACED:別の端末でログインされたため、ログアウトしました']);
     });
+
+    test('triggers onSessionInvalid on 401 ACCOUNT_INACTIVE and maps login error and enrollmentStatus', () async {
+      final events = <String>[];
+      final mock = MockClient((request) async {
+        if (request.url.path == '/auth/otp/verify') {
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          if (body['email'] == 'withdrawn@example.com') {
+            return _jsonResponse({
+              'code': 'ACCOUNT_INACTIVE',
+              'message': 'このアカウントは利用できません',
+            }, 401);
+          }
+          return _jsonResponse({
+            'token': 'on-leave-jwt',
+            'user': {
+              'id': 'stu-leave',
+              'email': 'leave@example.com',
+              'role': 'student',
+              'displayName': '休学 花子',
+              'number': 'S002',
+              'enrollmentStatus': 'on_leave',
+            },
+          });
+        }
+        return _jsonResponse({
+          'code': 'ACCOUNT_INACTIVE',
+          'message': 'このアカウントは利用できません',
+        }, 401);
+      });
+
+      final client = ApiClient(
+        baseUrl: 'https://example.test',
+        httpClient: mock,
+      )..onSessionInvalid = (code, msg) => events.add('$code:$msg');
+
+      final auth = ApiAuthRepository(client);
+      await expectLater(
+        () => auth.verifyLoginCode(
+          email: 'withdrawn@example.com',
+          code: '123456',
+        ),
+        throwsA(
+          isA<AuthException>().having(
+            (e) => e.message,
+            'message',
+            'このアカウントは利用できません',
+          ),
+        ),
+      );
+      expect(events, isEmpty);
+
+      final onLeaveUser = await auth.verifyLoginCode(
+        email: 'leave@example.com',
+        code: '123456',
+      );
+      expect(onLeaveUser.enrollmentStatus, 'on_leave');
+      expect(onLeaveUser.isOnLeave, isTrue);
+      expect(onLeaveUser.enrollmentStatusLabel, '休学中');
+
+      client.setToken('withdrawn-jwt');
+      await expectLater(
+        () => auth.profile('stu-withdrawn'),
+        throwsA(isA<AuthException>()),
+      );
+      expect(events, ['ACCOUNT_INACTIVE:このアカウントは利用できません']);
+    });
   });
 
   group('ApiAuthRepository', () {

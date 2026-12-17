@@ -61,6 +61,9 @@ INSERT INTO application_types (type_id, name, current_route_version, has_issuanc
   ('bicycle', '自転車登録届', 1, FALSE, TRUE),
   ('resume', '履歴書購入申込書', 1, FALSE, TRUE),
   ('name_tag', '在校生名札再発行申込書', 1, TRUE, TRUE),
+  ('leave_of_absence', '休学届', 1, FALSE, TRUE),
+  ('return_to_school', '復学届', 1, FALSE, TRUE),
+  ('withdrawal', '退学届', 1, FALSE, TRUE),
   ('other', 'その他の申請', 1, FALSE, TRUE)
 ON CONFLICT (type_id) DO NOTHING;
 
@@ -75,15 +78,25 @@ INSERT INTO approval_route_versions (type_id, route_version, required_steps, eff
   ('bicycle', 1, 1, '2000-01-01'),
   ('resume', 1, 1, '2000-01-01'),
   ('name_tag', 1, 1, '2000-01-01'),
+  ('leave_of_absence', 1, 2, '2000-01-01'),
+  ('return_to_school', 1, 2, '2000-01-01'),
+  ('withdrawal', 1, 2, '2000-01-01'),
   ('other', 1, 1, '2000-01-01')
 ON CONFLICT (type_id, route_version) DO NOTHING;
 
 -- Approval route steps (step 1)
--- All types: admin, teacher_senior, teacher
+-- Single-step types: admin, teacher_senior, teacher
 INSERT INTO approval_route_steps (type_id, route_version, step, role_id, scope)
 SELECT t.type_id, 1, 1, r.role_id, 'ALL'
 FROM application_types t
 CROSS JOIN (VALUES ('admin'), ('teacher_senior'), ('teacher')) AS r(role_id)
+ON CONFLICT (type_id, route_version, step, role_id) DO NOTHING;
+
+-- Two-step student status applications: step 2 (final) is admin, teacher_senior
+INSERT INTO approval_route_steps (type_id, route_version, step, role_id, scope)
+SELECT t.type_id, 1, 2, r.role_id, 'ALL'
+FROM (VALUES ('leave_of_absence'), ('return_to_school'), ('withdrawal')) AS t(type_id)
+CROSS JOIN (VALUES ('admin'), ('teacher_senior')) AS r(role_id)
 ON CONFLICT (type_id, route_version, step, role_id) DO NOTHING;
 
 -- Type-specific roles (matches kApplicationReviewScope)

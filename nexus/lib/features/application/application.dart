@@ -42,6 +42,9 @@ class ApplicationType {
     ApplicationType('bicycle', '自転車登録届'),
     ApplicationType('resume', '履歴書購入申込書'),
     ApplicationType('name_tag', '在校生名札再発行申込書'),
+    ApplicationType('leave_of_absence', '休学届'),
+    ApplicationType('return_to_school', '復学届'),
+    ApplicationType('withdrawal', '退学届'),
   ];
 
   static ApplicationType fromValue(String value) => all.firstWhere(

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import datetime as dt
 import json
 import traceback
 from typing import Any
@@ -89,13 +90,15 @@ def _authenticate(event: dict[str, Any]) -> dict[str, Any]:
     token = auth_header[7:].strip()
     claims = auth_jwt.decode_jwt(token)
     uid = claims["sub"]
-    # Verify latest role, institution status, and active session from DB (never trust stale claim alone)
+    # Verify latest role, institution status, enrollment status, and active session from DB
     row = db.query_one(
         """
         SELECT u.user_id, u.role, u.active_session_id, u.institution_code,
-               i.enabled AS institution_enabled
+               i.enabled AS institution_enabled,
+               sr.ended_on AS student_ended_on
         FROM users u
         LEFT JOIN institutions i ON i.institution_code = u.institution_code
+        LEFT JOIN student_registrations sr ON sr.user_id = u.user_id
         WHERE u.user_id = :uid
         LIMIT 1
         """,
@@ -105,6 +108,10 @@ def _authenticate(event: dict[str, Any]) -> dict[str, Any]:
         raise ApiError(401, "INVALID_CREDENTIALS", "ユーザーが存在しません")
     if row.get("institution_enabled") is False:
         raise ApiError(401, "INVALID_CREDENTIALS", "所属する教育機関が利用できません")
+    today_jst = (auth_jwt.now_utc() + dt.timedelta(hours=9)).strftime("%Y-%m-%d")
+    ended_on = str(row.get("student_ended_on") or "").strip()
+    if ended_on and ended_on <= today_jst:
+        raise ApiError(401, "ACCOUNT_INACTIVE", "このアカウントは利用できません")
     if row["role"] != "student":
         active_sid = row.get("active_session_id")
         if active_sid and claims.get("sid") != active_sid:

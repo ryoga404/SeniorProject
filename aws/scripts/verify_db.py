@@ -37,9 +37,9 @@ def main() -> int:
             "student_events": 8,
             "notification_events": 9,
             "certificate_types": 4,
-            "application_types": 11,
-            "approval_route_versions": 11,
-            "approval_route_steps": 38,
+            "application_types": 14,
+            "approval_route_versions": 14,
+            "approval_route_steps": 53,
         }
         for tbl, expected in expected_seeds.items():
             cnt = scalar(f"SELECT COUNT(*) FROM {tbl}")

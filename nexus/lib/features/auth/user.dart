@@ -154,6 +154,7 @@ class AppUser {
     this.number,
     this.institutionCode,
     this.institutionName,
+    this.enrollmentStatus,
   });
 
   /// 固有識別子（users.user_id）
@@ -175,6 +176,23 @@ class AppUser {
   /// 所属する教育機関名（DB の institutions.name）
   final String? institutionName;
 
+  /// 学生の在籍状態（enrolled / on_leave / graduated / withdrawn）。学生以外は null
+  final String? enrollmentStatus;
+
+  /// 休学中かどうか
+  bool get isOnLeave => enrollmentStatus == 'on_leave';
+
+  /// 退学済みかどうか
+  bool get isWithdrawn => enrollmentStatus == 'withdrawn';
+
+  /// 休学・退学などの補助表示ラベル（在籍中または不明時は null）
+  String? get enrollmentStatusLabel => switch (enrollmentStatus) {
+    'on_leave' => '休学中',
+    'withdrawn' => '退学',
+    'graduated' => '卒業',
+    _ => null,
+  };
+
   @override
   bool operator ==(Object other) {
     return identical(this, other) ||
@@ -185,7 +203,8 @@ class AppUser {
             other.displayName == displayName &&
             other.number == number &&
             other.institutionCode == institutionCode &&
-            other.institutionName == institutionName;
+            other.institutionName == institutionName &&
+            other.enrollmentStatus == enrollmentStatus;
   }
 
   @override
@@ -197,6 +216,7 @@ class AppUser {
     number,
     institutionCode,
     institutionName,
+    enrollmentStatus,
   );
 
   @override

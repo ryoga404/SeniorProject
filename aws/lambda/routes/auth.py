@@ -32,6 +32,29 @@ OTP_RESEND_INTERVAL = dt.timedelta(seconds=30)
 OTP_MAX_ATTEMPTS = 5
 _INSTITUTION_CODE_RE = re.compile(r"^[A-Z0-9]+$")
 
+_ENROLLMENT_STATUS_EXPR = """
+CASE
+  WHEN u.role <> 'student' THEN NULL
+  WHEN sr.ended_on IS NOT NULL AND sr.ended_on <= :today_jst THEN COALESCE(sr.end_reason, 'withdrawn')
+  ELSE COALESCE(
+    (
+      SELECT ssh.status
+      FROM student_status_history ssh
+      WHERE ssh.user_id = u.user_id
+        AND ssh.start_date <= :today_jst
+        AND (ssh.end_date IS NULL OR ssh.end_date > :today_jst)
+      ORDER BY ssh.start_date DESC
+      LIMIT 1
+    ),
+    'enrolled'
+  )
+END
+"""
+
+
+def _today_jst() -> str:
+    return (auth_jwt.now_utc() + dt.timedelta(hours=9)).strftime("%Y-%m-%d")
+
 
 def _normalize_institution_code(raw: Any) -> str:
     code = str(raw or "").strip().upper()
@@ -73,6 +96,7 @@ def _load_app_user(user_row: dict[str, Any], tx_id: str | None = None) -> dict[s
             "number": None,
             "institutionCode": inst_code,
             "institutionName": inst_name,
+            "enrollmentStatus": None,
         }
 
     if is_student(role):
@@ -91,6 +115,7 @@ def _load_app_user(user_row: dict[str, Any], tx_id: str | None = None) -> dict[s
             "number": row["student_number"],
             "institutionCode": inst_code,
             "institutionName": inst_name,
+            "enrollmentStatus": user_row.get("enrollment_status") or "enrolled",
         }
 
     row = db.query_one(
@@ -108,6 +133,7 @@ def _load_app_user(user_row: dict[str, Any], tx_id: str | None = None) -> dict[s
         "number": row["teacher_number"],
         "institutionCode": inst_code,
         "institutionName": inst_name,
+        "enrollmentStatus": None,
     }
 
 
@@ -116,7 +142,7 @@ def _user_by_email(
     institution_code: str | None = None,
     tx_id: str | None = None,
 ) -> dict[str, Any] | None:
-    params: dict[str, Any] = {"email": email.strip()}
+    params: dict[str, Any] = {"email": email.strip(), "today_jst": _today_jst()}
     inst_filter = ""
     if institution_code is not None:
         inst_filter = "AND u.institution_code = :inst"
@@ -124,12 +150,15 @@ def _user_by_email(
     return db.query_one(
         f"""
         SELECT u.user_id, u.email, u.password_hash, u.role, u.created_at, u.display_name,
-               u.institution_code, i.name AS institution_name
+               u.institution_code, i.name AS institution_name,
+               ({_ENROLLMENT_STATUS_EXPR}) AS enrollment_status
         FROM user_emails e
         JOIN users u ON u.user_id = e.user_id
         JOIN institutions i ON i.institution_code = u.institution_code
+        LEFT JOIN student_registrations sr ON sr.user_id = u.user_id
         WHERE e.email = :email
           AND i.enabled = TRUE
+          AND (sr.ended_on IS NULL OR sr.ended_on > :today_jst)
           {inst_filter}
         LIMIT 1
         """,
@@ -425,6 +454,7 @@ def _create_user_internal(data: dict[str, Any], initial_setup: bool = False) -> 
         "number": None if is_admin(role) else number,
         "institutionCode": inst_code,
         "institutionName": inst_name,
+        "enrollmentStatus": "enrolled" if is_student(role) else None,
     }
 
 
@@ -647,17 +677,21 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
 
     if path == "/users" and method == "GET":
         assert caller is not None
+        today_jst = _today_jst()
         role_filter = query.get("role")
         if role_filter == "student":
             rows = db.query(
-                """
-                SELECT u.user_id, u.email, u.institution_code, i.name AS institution_name,
-                       s.last_name, s.first_name, s.student_number
+                f"""
+                SELECT u.user_id, u.email, u.role, u.institution_code, i.name AS institution_name,
+                       s.last_name, s.first_name, s.student_number,
+                       ({_ENROLLMENT_STATUS_EXPR}) AS enrollment_status
                 FROM students s
                 JOIN users u ON u.user_id = s.user_id
                 LEFT JOIN institutions i ON i.institution_code = u.institution_code
+                LEFT JOIN student_registrations sr ON sr.user_id = u.user_id
                 ORDER BY s.student_number ASC
-                """
+                """,
+                {"today_jst": today_jst},
             )
             return 200, {
                 "users": [
@@ -669,23 +703,27 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
                         "number": r["student_number"],
                         "institutionCode": r.get("institution_code"),
                         "institutionName": r.get("institution_name"),
+                        "enrollmentStatus": r.get("enrollment_status") or "enrolled",
                     }
                     for r in rows
                 ]
             }
 
         rows = db.query(
-            """
+            f"""
             SELECT u.user_id, u.email, u.role, u.display_name,
                    u.institution_code, i.name AS institution_name,
                    s.last_name AS s_last, s.first_name AS s_first, s.student_number,
-                   t.last_name AS t_last, t.first_name AS t_first, t.teacher_number
+                   t.last_name AS t_last, t.first_name AS t_first, t.teacher_number,
+                   ({_ENROLLMENT_STATUS_EXPR}) AS enrollment_status
             FROM users u
             LEFT JOIN institutions i ON i.institution_code = u.institution_code
             LEFT JOIN students s ON s.user_id = u.user_id
             LEFT JOIN teachers t ON t.user_id = u.user_id
+            LEFT JOIN student_registrations sr ON sr.user_id = u.user_id
             ORDER BY u.created_at ASC
-            """
+            """,
+            {"today_jst": today_jst},
         )
         users: list[dict[str, Any]] = []
         for r in rows:
@@ -699,6 +737,7 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
                     "number": None,
                     "institutionCode": r.get("institution_code"),
                     "institutionName": r.get("institution_name"),
+                    "enrollmentStatus": None,
                 })
             elif is_student(role):
                 users.append({
@@ -709,6 +748,7 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
                     "number": r.get("student_number"),
                     "institutionCode": r.get("institution_code"),
                     "institutionName": r.get("institution_name"),
+                    "enrollmentStatus": r.get("enrollment_status") or "enrolled",
                 })
             else:
                 users.append({
@@ -719,6 +759,7 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
                     "number": r.get("teacher_number"),
                     "institutionCode": r.get("institution_code"),
                     "institutionName": r.get("institution_name"),
+                    "enrollmentStatus": None,
                 })
         users.sort(key=lambda u: (-ROLE_LEVEL.get(u["role"], 0), u["number"] or u["displayName"]))
         return 200, {"users": users}
@@ -969,21 +1010,24 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
                     "number": None if is_admin(new_role) else number,
                     "institutionCode": inst_code,
                     "institutionName": inst_name,
+                    "enrollmentStatus": "enrolled" if is_student(new_role) else None,
                 }
             }
 
         # GET /users/{id}/profile
         if len(parts) == 3 and parts[2] == "profile" and method == "GET":
             user_row = db.query_one(
-                """
+                f"""
                 SELECT u.user_id, u.email, u.role, u.display_name,
-                       u.institution_code, i.name AS institution_name
+                       u.institution_code, i.name AS institution_name,
+                       ({_ENROLLMENT_STATUS_EXPR}) AS enrollment_status
                 FROM users u
                 LEFT JOIN institutions i ON i.institution_code = u.institution_code
+                LEFT JOIN student_registrations sr ON sr.user_id = u.user_id
                 WHERE u.user_id = :uid
                 LIMIT 1
                 """,
-                {"uid": target_uid},
+                {"uid": target_uid, "today_jst": _today_jst()},
             )
             if not user_row:
                 raise ApiError(404, "INVALID_CREDENTIALS", "ユーザーが見つかりません")

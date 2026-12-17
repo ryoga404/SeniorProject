@@ -30,13 +30,27 @@ class InMemoryApplicationRepository implements ApplicationRepository {
   final Map<String, List<List<String>>> _submittedRoutes = {};
   var _nextId = 1;
 
-  /// 既定の承認ルート: 1段階で、その種類を審査できるすべてのロール
-  List<List<String>> _defaultSteps(String type) => [
-    [
-      for (final role in kApprovalRouteRoles)
-        if (canReviewApplication(role, type)) role.dbValue,
-    ],
-  ];
+  static const Set<String> _twoStepStudentStatusTypes = {
+    'leave_of_absence',
+    'return_to_school',
+    'withdrawal',
+  };
+
+  /// 既定の承認ルート: 休学・復学・退学は 2 段階、その他は 1 段階
+  List<List<String>> _defaultSteps(String type) {
+    if (_twoStepStudentStatusTypes.contains(type)) {
+      return const [
+        ['admin', 'teacher_senior', 'teacher'],
+        ['admin', 'teacher_senior'],
+      ];
+    }
+    return [
+      [
+        for (final role in kApprovalRouteRoles)
+          if (canReviewApplication(role, type)) role.dbValue,
+      ],
+    ];
+  }
 
   List<List<String>> _stepsFor(String type) =>
       _routes[type] ?? _defaultSteps(type);

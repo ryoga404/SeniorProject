@@ -29,6 +29,9 @@ IconData _typeIcon(String type) => switch (type) {
   'bicycle' => Icons.pedal_bike_outlined,
   'resume' => Icons.assignment_ind_outlined,
   'name_tag' => Icons.badge_outlined,
+  'leave_of_absence' => Icons.pause_circle_outline,
+  'return_to_school' => Icons.assignment_return_outlined,
+  'withdrawal' => Icons.person_off_outlined,
   _ => Icons.description_outlined,
 };
 
@@ -105,10 +108,20 @@ class _ApplicationScreenState extends State<ApplicationScreen> {
 
   /// 申請フォームで選べる種類。教室使用状況タブからは教室使用届だけ、
   /// 申請一覧からは教室使用届以外（編集のときは、その申請の種類の側）
-  List<ApplicationType> _typesFor({required bool classroom}) => [
-        for (final type in ApplicationType.all)
-          if ((type.value == 'classroom') == classroom) type,
-      ];
+  List<ApplicationType> _typesFor({
+    required bool classroom,
+    StudentApplication? editing,
+  }) {
+    final onLeave = widget.session.currentUser?.isOnLeave ?? false;
+    return [
+      for (final type in ApplicationType.all)
+        if ((type.value == 'classroom') == classroom &&
+            (editing != null ||
+                (type.value != 'return_to_school' || onLeave) &&
+                    (type.value != 'leave_of_absence' || !onLeave)))
+          type,
+    ];
+  }
 
   Future<void> _openForm({
     StudentApplication? application,
@@ -128,7 +141,7 @@ class _ApplicationScreenState extends State<ApplicationScreen> {
           applicantName: user.displayName,
           applicantNumber: user.number,
           application: application,
-          allowedTypes: _typesFor(classroom: classroom),
+          allowedTypes: _typesFor(classroom: classroom, editing: application),
         ),
       ),
     );
@@ -1033,6 +1046,8 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
         'route',
         'periodStart',
         'periodEnd',
+        'returnDate',
+        'withdrawalDate',
         'ticketCount',
         'desiredJob',
         'implementationDate',
@@ -1241,6 +1256,34 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
             _fields['attendanceNumber']!,
             '番号',
           );
+        case 'leave_of_absence':
+          final start = requiredValue(_fields['periodStart']!, '休学開始日');
+          final end = requiredValue(_fields['periodEnd']!, '休学終了日');
+          final startDate = DateTime.tryParse(start);
+          final endDate = DateTime.tryParse(end);
+          if (startDate == null ||
+              endDate == null ||
+              endDate.isBefore(startDate)) {
+            throw const FormatException('休学終了日は休学開始日以降の日付にしてください');
+          }
+          payload['periodStart'] = start;
+          payload['periodEnd'] = end;
+          payload['reason'] = requiredValue(_reason, '理由');
+          final leaveNotes = _fields['notes']!.text.trim();
+          if (leaveNotes.isNotEmpty) payload['notes'] = leaveNotes;
+        case 'return_to_school':
+          payload['returnDate'] = requiredValue(_fields['returnDate']!, '復学日');
+          payload['reason'] = requiredValue(_reason, '理由');
+          final returnNotes = _fields['notes']!.text.trim();
+          if (returnNotes.isNotEmpty) payload['notes'] = returnNotes;
+        case 'withdrawal':
+          payload['withdrawalDate'] = requiredValue(
+            _fields['withdrawalDate']!,
+            '退学希望日',
+          );
+          payload['reason'] = requiredValue(_reason, '理由');
+          final withdrawNotes = _fields['notes']!.text.trim();
+          if (withdrawNotes.isNotEmpty) payload['notes'] = withdrawNotes;
         default:
           payload['details'] = requiredValue(_reason, '申請内容');
       }
@@ -1522,6 +1565,38 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
           ('className', 'クラス'),
           ('attendanceNumber', '番号'),
         ]);
+      case 'leave_of_absence':
+        return Column(
+          children: [
+            _dateField(_fields['periodStart']!, '休学開始日'),
+            const SizedBox(height: 16),
+            _dateField(_fields['periodEnd']!, '休学終了日'),
+            const SizedBox(height: 16),
+            _field(_reason, '理由'),
+            const SizedBox(height: 16),
+            _field(_fields['notes']!, '備考（任意）'),
+          ],
+        );
+      case 'return_to_school':
+        return Column(
+          children: [
+            _dateField(_fields['returnDate']!, '復学日'),
+            const SizedBox(height: 16),
+            _field(_reason, '理由'),
+            const SizedBox(height: 16),
+            _field(_fields['notes']!, '備考（任意）'),
+          ],
+        );
+      case 'withdrawal':
+        return Column(
+          children: [
+            _dateField(_fields['withdrawalDate']!, '退学希望日'),
+            const SizedBox(height: 16),
+            _field(_reason, '理由'),
+            const SizedBox(height: 16),
+            _field(_fields['notes']!, '備考（任意）'),
+          ],
+        );
       default:
         return _field(_reason, '申請内容', hint: '申請内容を入力してください');
     }
@@ -1541,6 +1616,8 @@ class _ApplicationFormScreenState extends State<ApplicationFormScreen> {
             'periodStart',
             'periodEnd',
             'implementationDate',
+            'returnDate',
+            'withdrawalDate',
           }.contains(fields[index].$1))
             _dateField(_fields[fields[index].$1]!, fields[index].$2)
           else

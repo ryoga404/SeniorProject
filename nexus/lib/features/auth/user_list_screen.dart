@@ -430,6 +430,27 @@ class _UserListCard extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 8),
+            if (user.enrollmentStatusLabel != null) ...[
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  color: user.isWithdrawn
+                      ? scheme.errorContainer
+                      : scheme.tertiaryContainer,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  user.enrollmentStatusLabel!,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: user.isWithdrawn
+                        ? scheme.onErrorContainer
+                        : scheme.onTertiaryContainer,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+            ],
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
               decoration: BoxDecoration(
@@ -607,6 +628,12 @@ class _UserDetailSheet extends StatelessWidget {
                     context,
                     [
                       _buildInfoTile(context, 'ロール', user.role.label),
+                      if (user.enrollmentStatusLabel != null)
+                        _buildInfoTile(
+                          context,
+                          '在籍状態',
+                          user.enrollmentStatusLabel!,
+                        ),
                       if (user.number != null && user.number!.isNotEmpty)
                         _buildInfoTile(
                           context,

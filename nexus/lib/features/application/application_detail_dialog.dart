@@ -240,6 +240,10 @@ class ApplicationDetailDialog extends StatelessWidget {
   static String _two(int n) => n.toString().padLeft(2, '0');
 
   String _label(String key) {
+    if (application.type == 'leave_of_absence') {
+      if (key == 'periodStart') return '休学開始日';
+      if (key == 'periodEnd') return '休学終了日';
+    }
     const labels = {
       'title': '件名',
       'absenceDate': '欠席日',
@@ -267,6 +271,8 @@ class ApplicationDetailDialog extends StatelessWidget {
       'route': '使用区間',
       'periodStart': '使用開始日',
       'periodEnd': '使用終了日',
+      'returnDate': '復学日',
+      'withdrawalDate': '退学希望日',
       'ticketCount': '使用枚数',
       'desiredJob': '希望職種名',
       'implementationDate': '実施日',
