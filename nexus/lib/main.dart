@@ -664,16 +664,30 @@ class NexusApp extends StatelessWidget {
       child: ListenableBuilder(
         listenable: themeColorSettings,
         builder: (context, _) => MaterialApp(
-          builder: (context, child) => Overlay(
-            initialEntries: [
-              OverlayEntry(
-                builder: (context) => LiveNotificationToasts(
-                  center: notificationCenter,
-                  child: child ?? const SizedBox.shrink(),
-                ),
+          builder: (context, child) {
+            // 端末の文字サイズ設定に、アプリの「文字の大きさ」を掛け合わせる
+            final media = MediaQuery.of(context);
+            final textScale = themeColorSettings.textScale;
+            return MediaQuery(
+              data: textScale == 1.0
+                  ? media
+                  : media.copyWith(
+                      textScaler: TextScaler.linear(
+                        media.textScaler.scale(14) / 14 * textScale,
+                      ),
+                    ),
+              child: Overlay(
+                initialEntries: [
+                  OverlayEntry(
+                    builder: (context) => LiveNotificationToasts(
+                      center: notificationCenter,
+                      child: child ?? const SizedBox.shrink(),
+                    ),
+                  ),
+                ],
               ),
-            ],
-          ),
+            );
+          },
           scaffoldMessengerKey: scaffoldMessengerKey,
           title: 'NEXUS',
           locale: const Locale('ja', 'JP'),

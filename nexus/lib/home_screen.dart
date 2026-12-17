@@ -925,7 +925,10 @@ class _HomeScreenState extends State<HomeScreen> {
     return [
       if (widget.chatSettings != null && _isDesktopClient && !adminRole)
         SettingsSection.chat,
-      if (widget.themeColorSettings != null) SettingsSection.themeColor,
+      if (widget.themeColorSettings != null) ...[
+        SettingsSection.themeColor,
+        SettingsSection.textSize,
+      ],
       if (!(user?.role.isStudent ?? false) && !adminRole)
         SettingsSection.features,
       if (isAdmin) ...[
@@ -1726,6 +1729,7 @@ IconData _settingsIcon(SettingsSection section) => switch (section) {
   SettingsSection.approval => CupertinoIcons.arrow_branch,
   SettingsSection.chat => CupertinoIcons.chat_bubble_text,
   SettingsSection.themeColor => Icons.palette_outlined,
+  SettingsSection.textSize => Icons.format_size,
 };
 
 class _MobileNavItem {

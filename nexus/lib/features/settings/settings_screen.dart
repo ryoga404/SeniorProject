@@ -67,7 +67,8 @@ enum SettingsSection {
   timetable('時間割'),
   approval('承認ルート'),
   chat('チャット'),
-  themeColor('テーマカラー');
+  themeColor('テーマカラー'),
+  textSize('文字の大きさ');
 
   const SettingsSection(this.label);
 
@@ -81,7 +82,7 @@ enum SettingsSection {
 /// 省略すると、下記のようにタブで切り替える。
 ///
 /// 管理者には機能・出席・成績・学期/学年・時間割・承認ルートを出す。
-/// 全ユーザーに端末内だけで保存するテーマカラー設定を出す。
+/// 全ユーザーに端末内だけで保存するテーマカラー設定と文字の大きさの設定を出す。
 /// - 機能追加: ホーム画面に出す機能ボタンを、機能ごとに有効／無効にする
 /// - 学期・学年: 前期・後期、夏期・冬期などの学期と、学年の数・名前を自由に決める
 /// - 出席設定: 「◯回の遅刻・早退で1欠課」「◯回の欠課で1欠席」の換算ルール（公欠は数えない）
@@ -264,6 +265,11 @@ class SettingsScreen extends StatelessWidget {
         (
           SettingsSection.themeColor,
           _ThemeColorSettingsView(settings: themeColors),
+        ),
+      if (themeColors != null)
+        (
+          SettingsSection.textSize,
+          _TextSizeSettingsView(settings: themeColors),
         ),
     ];
     // 項目を指定されたときは、その項目だけを表示する
@@ -458,6 +464,94 @@ class _ThemeColorSettingsView extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// 「文字の大きさ」: スライダーでアプリ全体の文字の倍率を変える。
+/// ドラッグ中は見本だけが変わり、指を離すと全体に反映して保存する
+class _TextSizeSettingsView extends StatefulWidget {
+  const _TextSizeSettingsView({required this.settings});
+
+  final ThemeColorSettings settings;
+
+  @override
+  State<_TextSizeSettingsView> createState() => _TextSizeSettingsViewState();
+}
+
+class _TextSizeSettingsViewState extends State<_TextSizeSettingsView> {
+  /// ドラッグ中の倍率。操作していないときは null
+  double? _draft;
+
+  Future<void> _apply(double value) async {
+    final saved = await widget.settings.setTextScale(value);
+    if (!mounted) return;
+    setState(() => _draft = null);
+    if (!saved) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('文字の大きさを保存できませんでした')),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return ListenableBuilder(
+      listenable: widget.settings,
+      builder: (context, _) {
+        final applied = widget.settings.textScale;
+        final value = _draft ?? applied;
+        final percent = '${(value * 100).round()}%';
+        // いまの画面の倍率から適用中の分を除いて、選んでいる倍率を掛け直す（見本用）
+        final deviceScale =
+            MediaQuery.textScalerOf(context).scale(14) / 14 / applied;
+        return ListView(
+          padding: const EdgeInsets.all(20),
+          children: [
+            Row(
+              children: [
+                Icon(Icons.format_size, color: theme.colorScheme.onSurface),
+                const SizedBox(width: 10),
+                Text('文字の大きさ', style: theme.textTheme.titleMedium),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'この設定はこの端末内だけに保存され、AWSには送信されません。',
+              style: theme.textTheme.bodySmall,
+            ),
+            const SizedBox(height: 16),
+            Slider(
+              key: const ValueKey('text_scale_slider'),
+              min: kMinTextScale,
+              max: kMaxTextScale,
+              divisions: kTextScaleDivisions,
+              value: value,
+              label: percent,
+              semanticFormatterCallback: (v) => '${(v * 100).round()}%',
+              onChanged: (v) => setState(() => _draft = v),
+              onChangeEnd: _apply,
+            ),
+            Text(percent, textAlign: TextAlign.center),
+            const SizedBox(height: 16),
+            Text(
+              '見本：クラスルームの投稿や時間割の文字は、このくらいの大きさになります。',
+              style: theme.textTheme.bodyMedium,
+              textScaler: TextScaler.linear(deviceScale * value),
+            ),
+            const SizedBox(height: 16),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                key: const ValueKey('text_scale_reset'),
+                onPressed: applied == 1.0 ? null : () => _apply(1.0),
+                child: const Text('標準に戻す'),
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 }

@@ -14,12 +14,22 @@ enum ThemeColorOption {
   final Color color;
 }
 
-/// 端末内だけで使うテーマカラー設定。
+/// 文字の大きさの倍率の範囲（1.0 が標準）と、スライダーの目盛りの数（0.1刻み）
+const double kMinTextScale = 0.8;
+const double kMaxTextScale = 2.0;
+const int kTextScaleDivisions = 12;
+
+/// 端末内だけで使う表示の個人設定（テーマカラー・ダークモード・文字の大きさ）。
 class ThemeColorSettings extends ChangeNotifier {
   ThemeColorSettings({SharedPreferences? preferences})
-    : this._(ThemeColorOption.blue, false, preferences);
+    : this._(ThemeColorOption.blue, false, 1.0, preferences);
 
-  ThemeColorSettings._(this._color, this._isDarkMode, this._preferences);
+  ThemeColorSettings._(
+    this._color,
+    this._isDarkMode,
+    this._textScale,
+    this._preferences,
+  );
 
   static Future<ThemeColorSettings> load() async {
     final preferences = await SharedPreferences.getInstance();
@@ -35,6 +45,7 @@ class ThemeColorSettings extends ChangeNotifier {
     return ThemeColorSettings._(
       color,
       preferences.getBool(darkModeStorageKey) ?? false,
+      _normalizeTextScale(preferences.getDouble(textScaleStorageKey) ?? 1.0),
       preferences,
     );
   }
@@ -45,12 +56,34 @@ class ThemeColorSettings extends ChangeNotifier {
   @visibleForTesting
   static const darkModeStorageKey = 'theme_dark_mode';
 
+  @visibleForTesting
+  static const textScaleStorageKey = 'text_scale';
+
+  /// 範囲内に収めて、0.1刻みにそろえる
+  static double _normalizeTextScale(double value) =>
+      (value.clamp(kMinTextScale, kMaxTextScale) * 10).round() / 10;
+
   ThemeColorOption _color;
   bool _isDarkMode;
+  double _textScale;
   final SharedPreferences? _preferences;
 
   ThemeColorOption get color => _color;
   bool get isDarkMode => _isDarkMode;
+
+  /// 文字の大きさの倍率。端末の文字サイズ設定に掛け合わせて使う
+  double get textScale => _textScale;
+
+  Future<bool> setTextScale(double value) async {
+    final next = _normalizeTextScale(value);
+    if (_textScale == next) return true;
+    final saved =
+        await _preferences?.setDouble(textScaleStorageKey, next) ?? true;
+    if (!saved) return false;
+    _textScale = next;
+    notifyListeners();
+    return true;
+  }
 
   Future<bool> setColor(ThemeColorOption value) async {
     if (_color == value) return true;

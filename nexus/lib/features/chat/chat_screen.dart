@@ -566,31 +566,39 @@ class _ChatScreenState extends State<ChatScreen> {
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
       ),
-      trailing: Column(
-        mainAxisSize: MainAxisSize.min,
-        mainAxisAlignment: MainAxisAlignment.center,
-        crossAxisAlignment: CrossAxisAlignment.end,
-        children: [
-          Text(_listTime(last.sentAt), style: theme.textTheme.bodySmall),
-          if (unread > 0) ...[
-            const SizedBox(height: 4),
-            Container(
-              key: ValueKey('chat_unread_${room.roomId}'),
-              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-              decoration: BoxDecoration(
-                color: theme.colorScheme.primary,
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Text(
-                '$unread',
-                style: TextStyle(
-                  fontSize: 12,
-                  color: theme.colorScheme.onPrimary,
+      // 文字を大きくしても ListTile の高さからはみ出ないよう、入りきらないときだけ縮める
+      trailing: FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: Alignment.centerRight,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Text(_listTime(last.sentAt), style: theme.textTheme.bodySmall),
+            if (unread > 0) ...[
+              const SizedBox(height: 4),
+              Container(
+                key: ValueKey('chat_unread_${room.roomId}'),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 7,
+                  vertical: 2,
+                ),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.primary,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  '$unread',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: theme.colorScheme.onPrimary,
+                  ),
                 ),
               ),
-            ),
+            ],
           ],
-        ],
+        ),
       ),
       onTap: () => setState(() => _selectedRoomId = room.roomId),
       onLongPress: () => _hideRoom(room.roomId),

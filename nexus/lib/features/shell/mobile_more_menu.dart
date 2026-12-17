@@ -195,9 +195,16 @@ class _MobileMoreMenuState extends State<MobileMoreMenu>
         SliverPadding(
           padding: const EdgeInsets.symmetric(horizontal: 12),
           sliver: SliverGrid(
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
               crossAxisCount: 3,
-              mainAxisExtent: 112,
+              // 文字を大きくした分だけ、名前（2行まで）が入るように高くする
+              mainAxisExtent:
+                  112 +
+                  (MediaQuery.textScalerOf(context).scale(11) - 11).clamp(
+                        0.0,
+                        double.infinity,
+                      ) *
+                      3,
             ),
             delegate: SliverChildBuilderDelegate(
               (context, index) => _MoreTile(item: section.items[index]),

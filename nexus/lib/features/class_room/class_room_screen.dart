@@ -852,7 +852,14 @@ class _ClassRoomScreenState extends State<ClassRoomScreen> {
         child: SafeArea(
           top: false,
           child: SizedBox(
-            height: 60,
+            // 文字を大きくした分だけ高くする
+            height:
+                60 +
+                (MediaQuery.textScalerOf(context).scale(12) - 12).clamp(
+                      0.0,
+                      double.infinity,
+                    ) *
+                    1.5,
             child: Row(
               children: [
                 item(
