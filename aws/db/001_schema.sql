@@ -36,6 +36,19 @@ CREATE INDEX IF NOT EXISTS idx_classes_course ON classes (course_id);
 -- 2. Users, Masters, Roles, OTP, Emails, Tags, Icons
 -- ============================================================================
 
+CREATE TABLE IF NOT EXISTS institutions (
+  institution_code TEXT PRIMARY KEY,
+  name             TEXT NOT NULL,
+  enabled          BOOLEAN NOT NULL DEFAULT TRUE,
+  sort_order       INTEGER NOT NULL DEFAULT 0,
+  created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CHECK (
+    institution_code = UPPER(TRIM(institution_code))
+    AND institution_code ~ '^[A-Z0-9]+$'
+  )
+);
+
 CREATE TABLE IF NOT EXISTS roles (
   role_id   TEXT PRIMARY KEY,
   role_name TEXT NOT NULL
@@ -50,11 +63,14 @@ CREATE TABLE IF NOT EXISTS users (
     'teacher_clerk', 'teacher_publicity', 'student'
   )),
   display_name      TEXT NOT NULL DEFAULT '',
+  institution_code  TEXT NOT NULL REFERENCES institutions (institution_code),
   created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   active_session_id TEXT
 );
 ALTER TABLE users ADD COLUMN IF NOT EXISTS active_session_id TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS display_name TEXT NOT NULL DEFAULT '';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS institution_code TEXT REFERENCES institutions (institution_code);
+CREATE INDEX IF NOT EXISTS idx_users_institution ON users (institution_code);
 
 CREATE TABLE IF NOT EXISTS admin_masters (
   user_id    TEXT PRIMARY KEY REFERENCES users (user_id) ON DELETE CASCADE,

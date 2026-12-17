@@ -152,6 +152,8 @@ class AppUser {
     required this.role,
     required this.displayName,
     this.number,
+    this.institutionCode,
+    this.institutionName,
   });
 
   /// 固有識別子（users.user_id）
@@ -167,6 +169,12 @@ class AppUser {
   /// 学籍番号（学生）／教員番号（教員）。管理者は null
   final String? number;
 
+  /// 所属する教育機関コード（DB の users.institution_code）
+  final String? institutionCode;
+
+  /// 所属する教育機関名（DB の institutions.name）
+  final String? institutionName;
+
   @override
   bool operator ==(Object other) {
     return identical(this, other) ||
@@ -175,11 +183,21 @@ class AppUser {
             other.email == email &&
             other.role == role &&
             other.displayName == displayName &&
-            other.number == number;
+            other.number == number &&
+            other.institutionCode == institutionCode &&
+            other.institutionName == institutionName;
   }
 
   @override
-  int get hashCode => Object.hash(id, email, role, displayName, number);
+  int get hashCode => Object.hash(
+    id,
+    email,
+    role,
+    displayName,
+    number,
+    institutionCode,
+    institutionName,
+  );
 
   @override
   String toString() => 'AppUser(id: $id, role: ${role.dbValue}, email: $email)';

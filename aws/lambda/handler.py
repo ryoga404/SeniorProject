@@ -29,6 +29,8 @@ from routes import (
 
 _PUBLIC_ROUTES = {
     ("GET", "/health"),
+    ("GET", "/institutions"),
+    ("POST", "/institutions/verify"),
     ("GET", "/auth/status"),
     ("POST", "/auth/initial-admin"),
     ("POST", "/auth/login-destinations"),
@@ -87,13 +89,22 @@ def _authenticate(event: dict[str, Any]) -> dict[str, Any]:
     token = auth_header[7:].strip()
     claims = auth_jwt.decode_jwt(token)
     uid = claims["sub"]
-    # Verify latest role and active session from DB (never trust stale claim alone)
+    # Verify latest role, institution status, and active session from DB (never trust stale claim alone)
     row = db.query_one(
-        "SELECT user_id, role, active_session_id FROM users WHERE user_id = :uid LIMIT 1",
+        """
+        SELECT u.user_id, u.role, u.active_session_id, u.institution_code,
+               i.enabled AS institution_enabled
+        FROM users u
+        LEFT JOIN institutions i ON i.institution_code = u.institution_code
+        WHERE u.user_id = :uid
+        LIMIT 1
+        """,
         {"uid": uid},
     )
     if not row:
         raise ApiError(401, "INVALID_CREDENTIALS", "ユーザーが存在しません")
+    if row.get("institution_enabled") is False:
+        raise ApiError(401, "INVALID_CREDENTIALS", "所属する教育機関が利用できません")
     if row["role"] != "student":
         active_sid = row.get("active_session_id")
         if active_sid and claims.get("sid") != active_sid:
@@ -102,7 +113,11 @@ def _authenticate(event: dict[str, Any]) -> dict[str, Any]:
                 "SESSION_REPLACED",
                 "別の端末でログインされたため、ログアウトしました",
             )
-    return {"user_id": row["user_id"], "role": row["role"]}
+    return {
+        "user_id": row["user_id"],
+        "role": row["role"],
+        "institution_code": row.get("institution_code"),
+    }
 
 
 def _handle_admin_invoke(event: dict[str, Any]) -> dict[str, Any]:

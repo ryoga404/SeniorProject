@@ -853,8 +853,8 @@ class _LoadingLettersState extends State<_LoadingLetters>
 bool _homeLibraryLoaded = false;
 Future<void>? _homeLibraryFuture;
 
-/// ログインの前に教育機関を選び、その選択をログアウト後もこの起動中は保つ。
-class _InstitutionAuthGate extends StatefulWidget {
+/// ログインの前に教育機関を選び、その選択を AuthSession / 端末保存を通じて保つ。
+class _InstitutionAuthGate extends StatelessWidget {
   const _InstitutionAuthGate({
     required this.session,
     required this.homeBuilder,
@@ -864,17 +864,10 @@ class _InstitutionAuthGate extends StatefulWidget {
   final Widget Function(String? institutionName) homeBuilder;
 
   @override
-  State<_InstitutionAuthGate> createState() => _InstitutionAuthGateState();
-}
-
-class _InstitutionAuthGateState extends State<_InstitutionAuthGate> {
-  String? _institutionName;
-
-  @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: widget.session,
+    listenable: session,
     builder: (context, _) {
-      final auth = widget.session;
+      final auth = session;
       if (!auth.ready) {
         if (auth.initError != null) {
           return Scaffold(
@@ -905,17 +898,22 @@ class _InstitutionAuthGateState extends State<_InstitutionAuthGate> {
         }
         return const Scaffold(body: Center(child: _LoadingLetters()));
       }
-      final institution = _institutionName;
-      if (institution == null) {
-        return InstitutionCodeScreen(
-          onAccepted: (name) => setState(() => _institutionName = name),
+      final institution = auth.selectedInstitution;
+      if (auth.currentUser != null) {
+        return homeBuilder(
+          institution?.name ?? auth.currentUser?.institutionName,
         );
       }
-      if (auth.currentUser != null) return widget.homeBuilder(institution);
+      if (institution == null) {
+        return InstitutionCodeScreen(
+          onVerifyCode: auth.selectInstitutionCode,
+          onLoadInstitutions: auth.loadInstitutions,
+        );
+      }
       return LoginScreen(
         session: auth,
-        institutionName: institution,
-        onChangeInstitution: () => setState(() => _institutionName = null),
+        institutionName: institution.name,
+        onChangeInstitution: () => unawaited(auth.clearInstitution()),
       );
     },
   );

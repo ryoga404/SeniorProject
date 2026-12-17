@@ -1,5 +1,11 @@
 -- Nexus Master Seeds (idempotent, run inside a single transaction for deferred FK)
 
+-- Institutions
+INSERT INTO institutions (institution_code, name, enabled, sort_order) VALUES
+  ('EDCKCS01', 'KCS北九州情報専門学校', TRUE, 1),
+  ('EDCKCS02', 'KCS福岡情報専門学校', TRUE, 2)
+ON CONFLICT (institution_code) DO NOTHING;
+
 -- Roles
 INSERT INTO roles (role_id, role_name) VALUES
   ('admin', '管理者'),

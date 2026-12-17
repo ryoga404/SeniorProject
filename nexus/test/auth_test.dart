@@ -835,6 +835,55 @@ void main() {
         throwsA(isA<OtpTooSoonException>()),
       );
     });
+
+    test('別機関に所属するアカウントではログインできない', () async {
+      final repo = InMemoryAuthRepository();
+      await repo.createUser(
+        creatorRole: UserRole.teacher,
+        user: const NewUser(
+          role: UserRole.student,
+          email: 'kitakyushu@example.com',
+          lastName: '山田',
+          firstName: '太郎',
+          lastNameKana: 'やまだ',
+          firstNameKana: 'たろう',
+          number: 'S001',
+          gender: '男性',
+          address: '福岡県北九州市小倉北区1-1-1',
+          birthDate: '20050401',
+          phone2: '09012345678',
+          institutionCode: 'EDCKCS01',
+        ),
+      );
+
+      final sender = _CapturingSender();
+      final session = AuthSession(repo, sender: sender);
+      await session.initialize();
+      await session.selectInstitutionCode('EDCKCS02');
+
+      expect(
+        () => session.loginDestinations('kitakyushu@example.com'),
+        throwsA(isA<InvalidCredentialsException>()),
+      );
+      expect(
+        () => session.sendLoginCode('kitakyushu@example.com', EmailKind.login),
+        throwsA(isA<InvalidCredentialsException>()),
+      );
+      expect(
+        () => session.loginWithEmail('kitakyushu@example.com'),
+        throwsA(isA<InvalidCredentialsException>()),
+      );
+
+      await session.selectInstitutionCode('EDCKCS01');
+      final destinations = await session.loginDestinations(
+        'kitakyushu@example.com',
+      );
+      expect(destinations, hasLength(1));
+      await session.sendLoginCode('kitakyushu@example.com', EmailKind.login);
+      await session.verifyLoginCode('kitakyushu@example.com', sender.lastCode!);
+      expect(session.currentUser?.institutionCode, 'EDCKCS01');
+      expect(session.currentUser?.institutionName, 'KCS北九州情報専門学校');
+    });
   });
 
   group('画面', () {
@@ -847,6 +896,7 @@ void main() {
       sender = _CapturingSender();
       final session = AuthSession(repo, sender: sender);
       await session.initialize();
+      await session.selectInstitutionCode('EDCKCS01');
       await tester.pumpWidget(
         NexusApp(
           subjectRepository: InMemorySubjectRepository(),
@@ -990,6 +1040,7 @@ void main() {
         sender: _FailingSender(const OtpSendException()),
       );
       await session.initialize();
+      await session.selectInstitutionCode('EDCKCS01');
       await tester.pumpWidget(
         NexusApp(
           subjectRepository: InMemorySubjectRepository(),

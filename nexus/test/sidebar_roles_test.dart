@@ -48,6 +48,7 @@ Future<void> _loginAs(WidgetTester tester, NewUser user) async {
   final sender = _CapturingSender();
   final session = AuthSession(repo, sender: sender);
   await session.initialize();
+  await session.selectInstitutionCode('EDCKCS01');
   await tester.pumpWidget(
     NexusApp(subjectRepository: InMemorySubjectRepository(), session: session),
   );

@@ -28,10 +28,11 @@ def main() -> int:
             "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'"
         )
         print(f"[OK] Public tables: {table_count}")
-        assert table_count == 68, f"Expected 68 tables, found {table_count}"
+        assert table_count == 69, f"Expected 69 tables, found {table_count}"
 
         # 2. Master seed counts
         expected_seeds = {
+            "institutions": 2,
             "roles": 7,
             "student_events": 8,
             "notification_events": 9,
@@ -49,8 +50,8 @@ def main() -> int:
         conn.run("BEGIN")
         try:
             conn.run(
-                "INSERT INTO users (user_id, email, password_hash, role, created_at) "
-                "VALUES ('_test_t1', 'TestTeacher@Example.com', 'hash', 'teacher', '2026-04-01T00:00:00Z')"
+                "INSERT INTO users (user_id, email, password_hash, role, institution_code, created_at) "
+                "VALUES ('_test_t1', 'TestTeacher@Example.com', 'hash', 'teacher', 'EDCKCS01', '2026-04-01T00:00:00Z')"
             )
             assert scalar("SELECT COUNT(*) FROM users WHERE email = 'testteacher@example.com'") == 1
             print("[OK] CITEXT case-insensitive email lookup verified")
@@ -66,8 +67,8 @@ def main() -> int:
             print("[OK] trg_users_role_changed verified")
 
             conn.run(
-                "INSERT INTO users (user_id, email, password_hash, role, created_at) "
-                "VALUES ('_test_s1', 'student1@example.com', '', 'student', '2026-04-01T00:00:00Z')"
+                "INSERT INTO users (user_id, email, password_hash, role, institution_code, created_at) "
+                "VALUES ('_test_s1', 'student1@example.com', '', 'student', 'EDCKCS01', '2026-04-01T00:00:00Z')"
             )
             conn.run("INSERT INTO student_masters (user_id, last_name, first_name) VALUES ('_test_s1', '佐藤', '花子')")
             conn.run("INSERT INTO students (user_id, last_name, first_name, student_number) VALUES ('_test_s1', '佐藤', '花子', 'S99999')")

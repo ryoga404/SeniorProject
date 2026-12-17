@@ -242,10 +242,10 @@ class HandlerRoutingAndAuthTest(unittest.TestCase):
             db,
             "query_one",
             side_effect=[
-                {"user_id": "u-admin", "email": "admin@example.com", "password_hash": "", "role": "admin"},
+                {"user_id": "u-admin", "email": "admin@example.com", "password_hash": "", "role": "admin", "institution_code": "EDCKCS01", "institution_name": "KCS北九州情報専門学校"},
             ],
         ), mock.patch.object(db, "execute", side_effect=fake_exec):
-            status, body = auth_routes.handle("POST", "/auth/dev-login", {"email": "admin@example.com"}, {}, None)  # type: ignore[misc]
+            status, body = auth_routes.handle("POST", "/auth/dev-login", {"email": "admin@example.com", "institutionCode": "EDCKCS01"}, {}, None)  # type: ignore[misc]
         self.assertEqual(status, 200)
         claims = auth_jwt.decode_jwt(body["token"])
         self.assertTrue(claims.get("sid"))
@@ -258,11 +258,11 @@ class HandlerRoutingAndAuthTest(unittest.TestCase):
             db,
             "query_one",
             side_effect=[
-                {"user_id": "u-stu", "email": "stu@example.com", "password_hash": "", "role": "student"},
+                {"user_id": "u-stu", "email": "stu@example.com", "password_hash": "", "role": "student", "institution_code": "EDCKCS01", "institution_name": "KCS北九州情報専門学校"},
                 {"last_name": "山田", "first_name": "太郎", "student_number": "S001"},
             ],
         ), mock.patch.object(db, "execute", side_effect=fake_exec):
-            status, body = auth_routes.handle("POST", "/auth/dev-login", {"email": "stu@example.com"}, {}, None)  # type: ignore[misc]
+            status, body = auth_routes.handle("POST", "/auth/dev-login", {"email": "stu@example.com", "institutionCode": "EDCKCS01"}, {}, None)  # type: ignore[misc]
         self.assertEqual(status, 200)
         self.assertNotIn("sid", auth_jwt.decode_jwt(body["token"]))
         self.assertEqual(exec_calls, [])
@@ -279,6 +279,7 @@ class AuthRoutesTest(unittest.TestCase):
             "birthDate": "19800102",
             "phone1": "0312345678",
             "phone2": "09012345678",
+            "institutionCode": "EDCKCS01",
         }
         user = {
             "id": "u-admin",
@@ -286,6 +287,8 @@ class AuthRoutesTest(unittest.TestCase):
             "role": "admin",
             "displayName": body["displayName"],
             "number": None,
+            "institutionCode": "EDCKCS01",
+            "institutionName": "KCS北九州情報専門学校",
         }
         with mock.patch.object(
             auth_routes, "_create_user_internal", return_value=user
@@ -326,19 +329,28 @@ class AuthRoutesTest(unittest.TestCase):
             "birthDate": "19800102",
             "phone1": "0312345678",
             "phone2": "09012345678",
+            "institutionCode": "EDCKCS01",
         }
+
+        def fake_query(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
+            if "FROM institutions" in sql:
+                return {"institution_code": "EDCKCS01", "name": "KCS北九州情報専門学校"}
+            return None
+
         with mock.patch.object(db, "transaction", _fake_tx), mock.patch.object(
-            db, "query_one", return_value=None
+            db, "query_one", side_effect=fake_query
         ), mock.patch.object(db, "execute") as execute:
             user = auth_routes._create_user_internal(body, initial_setup=True)
 
         self.assertEqual(user["displayName"], "管理者 太郎")
+        self.assertEqual(user["institutionCode"], "EDCKCS01")
         statements = [call.args for call in execute.call_args_list]
         user_insert = next(args for args in statements if "INSERT INTO users" in args[0])
         admin_insert = next(
             args for args in statements if "INSERT INTO admin_masters" in args[0]
         )
         self.assertEqual(user_insert[1]["display_name"], "管理者 太郎")
+        self.assertEqual(user_insert[1]["institution_code"], "EDCKCS01")
         self.assertEqual(admin_insert[1]["gender"], "男性")
         self.assertEqual(admin_insert[1]["addr"], "東京都千代田区1-2-3")
         self.assertEqual(admin_insert[1]["bd"], "19800102")
@@ -390,7 +402,7 @@ class AuthRoutesTest(unittest.TestCase):
         self.assertIn("s3.ap-southeast-2.amazonaws.com", body["uploadUrl"])
 
     def test_student_course_ids_create_update_and_profile(self) -> None:
-        admin = {"user_id": "u-admin", "role": "admin"}
+        admin = {"user_id": "u-admin", "role": "admin", "institution_code": "EDCKCS01"}
 
         # 1. POST /users saves ordered deduplicated courseIds
         exec_calls: list[tuple[str, dict[str, Any]]] = []
@@ -400,6 +412,8 @@ class AuthRoutesTest(unittest.TestCase):
             return 1
 
         def fake_create_query_one(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
+            if "FROM institutions" in sql:
+                return {"institution_code": "EDCKCS01", "name": "KCS北九州情報専門学校"}
             if "FROM courses" in sql:
                 assert params is not None
                 return {"course_id": params["cid"]} if params["cid"] in ("IS", "AI") else None
@@ -452,8 +466,10 @@ class AuthRoutesTest(unittest.TestCase):
         exec_calls.clear()
 
         def fake_update_query_one(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
+            if "FROM institutions" in sql:
+                return {"institution_code": "EDCKCS01", "name": "KCS北九州情報専門学校"}
             if "FROM users WHERE user_id" in sql:
-                return {"user_id": "u-stu", "role": "student"}
+                return {"user_id": "u-stu", "role": "student", "institution_code": "EDCKCS01"}
             if "FROM courses" in sql:
                 assert params is not None
                 return {"course_id": params["cid"]}
@@ -519,8 +535,8 @@ class AuthRoutesTest(unittest.TestCase):
         self.assertEqual(body["profile"]["courseIds"], ["AI", "IS"])
 
     def test_create_additional_admin_enforces_limit_of_three(self) -> None:
-        admin = {"user_id": "u-admin-1", "role": "admin"}
-        senior = {"user_id": "u-senior", "role": "teacher_senior"}
+        admin = {"user_id": "u-admin-1", "role": "admin", "institution_code": "EDCKCS01"}
+        senior = {"user_id": "u-senior", "role": "teacher_senior", "institution_code": "EDCKCS01"}
         body = {
             "role": "admin",
             "email": "admin2@example.com",
@@ -538,6 +554,8 @@ class AuthRoutesTest(unittest.TestCase):
         exec_calls: list[str] = []
 
         def fake_query_ok(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
+            if "FROM institutions" in sql:
+                return {"institution_code": "EDCKCS01", "name": "KCS北九州情報専門学校"}
             if "COUNT(*) AS count FROM users WHERE role = 'admin'" in sql:
                 return {"count": 2}
             return None
@@ -553,6 +571,8 @@ class AuthRoutesTest(unittest.TestCase):
 
         # 3. Admin creation fails with 409 ADMIN_LIMIT_REACHED when 3 admins already exist
         def fake_query_full(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
+            if "FROM institutions" in sql:
+                return {"institution_code": "EDCKCS01", "name": "KCS北九州情報専門学校"}
             if "COUNT(*) AS count FROM users WHERE role = 'admin'" in sql:
                 return {"count": 3}
             return None
@@ -567,14 +587,16 @@ class AuthRoutesTest(unittest.TestCase):
         self.assertFalse(any("INSERT INTO users" in call.args[0] for call in mock_exec.call_args_list))
 
     def test_update_user_role_change_permissions(self) -> None:
-        admin = {"user_id": "u-admin", "role": "admin"}
-        senior = {"user_id": "u-senior", "role": "teacher_senior"}
-        teacher = {"user_id": "u-teacher", "role": "teacher"}
+        admin = {"user_id": "u-admin", "role": "admin", "institution_code": "EDCKCS01"}
+        senior = {"user_id": "u-senior", "role": "teacher_senior", "institution_code": "EDCKCS01"}
+        teacher = {"user_id": "u-teacher", "role": "teacher", "institution_code": "EDCKCS01"}
 
         # 1. Teacher can change role between subordinate teacher roles (teacher_clerk -> teacher_publicity)
         def fake_update_clerk(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
+            if "FROM institutions" in sql:
+                return {"institution_code": "EDCKCS01", "name": "KCS北九州情報専門学校"}
             if "FROM users WHERE user_id" in sql:
-                return {"user_id": "u-clerk", "role": "teacher_clerk"}
+                return {"user_id": "u-clerk", "role": "teacher_clerk", "institution_code": "EDCKCS01"}
             return None
 
         with mock.patch.object(db, "transaction", _fake_tx), \
@@ -605,7 +627,7 @@ class AuthRoutesTest(unittest.TestCase):
             (admin, "u-t", "teacher", "student"),
         ]
         for actor, target_uid, cur_role, next_role in denied_cases:
-            with mock.patch.object(db, "query_one", return_value={"user_id": target_uid, "role": cur_role}):
+            with mock.patch.object(db, "query_one", return_value={"user_id": target_uid, "role": cur_role, "institution_code": "EDCKCS01"}):
                 with self.assertRaises(ApiError) as ctx:
                     auth_routes.handle(
                         "PUT",
@@ -626,8 +648,10 @@ class AuthRoutesTest(unittest.TestCase):
 
         # 3. Admin can update another admin without changing role
         def fake_update_admin(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
+            if "FROM institutions" in sql:
+                return {"institution_code": "EDCKCS01", "name": "KCS北九州情報専門学校"}
             if "FROM users WHERE user_id" in sql:
-                return {"user_id": "u-admin-2", "role": "admin"}
+                return {"user_id": "u-admin-2", "role": "admin", "institution_code": "EDCKCS01"}
             return None
 
         with mock.patch.object(db, "transaction", _fake_tx), \
@@ -647,6 +671,231 @@ class AuthRoutesTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(resp["user"]["role"], "admin")
         self.assertEqual(resp["user"]["displayName"], "管理者 二郎（更新）")
+
+    def test_public_institutions_list_and_verify(self) -> None:
+        with mock.patch.object(
+            db,
+            "query",
+            return_value=[
+                {"institution_code": "EDCKCS01", "name": "KCS北九州情報専門学校"},
+                {"institution_code": "EDCKCS02", "name": "KCS福岡情報専門学校"},
+            ],
+        ):
+            res_list = handler.lambda_handler(_make_event("GET", "/institutions"), None)
+        self.assertEqual(res_list["statusCode"], 200)
+        self.assertEqual(
+            json.loads(res_list["body"]),
+            {
+                "institutions": [
+                    {"code": "EDCKCS01", "name": "KCS北九州情報専門学校"},
+                    {"code": "EDCKCS02", "name": "KCS福岡情報専門学校"},
+                ]
+            },
+        )
+
+        def fake_verify_query_one(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
+            assert params is not None
+            if params.get("code") == "EDCKCS01":
+                return {"institution_code": "EDCKCS01", "name": "KCS北九州情報専門学校"}
+            return None
+
+        with mock.patch.object(db, "query_one", side_effect=fake_verify_query_one):
+            res_ok = handler.lambda_handler(
+                _make_event("POST", "/institutions/verify", body={"code": " edckcs01 "}),
+                None,
+            )
+            self.assertEqual(res_ok["statusCode"], 200)
+            self.assertEqual(
+                json.loads(res_ok["body"]),
+                {"institution": {"code": "EDCKCS01", "name": "KCS北九州情報専門学校"}},
+            )
+
+            res_missing = handler.lambda_handler(
+                _make_event("POST", "/institutions/verify", body={"code": "UNKNOWN99"}),
+                None,
+            )
+            self.assertEqual(res_missing["statusCode"], 404)
+            self.assertEqual(json.loads(res_missing["body"])["code"], "INSTITUTION_NOT_FOUND")
+
+            res_invalid = handler.lambda_handler(
+                _make_event("POST", "/institutions/verify", body={"code": ""}),
+                None,
+            )
+            self.assertEqual(res_invalid["statusCode"], 400)
+            self.assertEqual(json.loads(res_invalid["body"])["code"], "INVALID_USER_INPUT")
+
+    def test_cross_institution_login_is_rejected_without_enumeration(self) -> None:
+        # Simulate user existing in EDCKCS01 only; queries for EDCKCS02 return None.
+        def fake_user_query(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
+            if params and params.get("inst") == "EDCKCS01":
+                return {
+                    "user_id": "u-1",
+                    "email": "s1@example.com",
+                    "password_hash": "",
+                    "role": "student",
+                    "institution_code": "EDCKCS01",
+                    "institution_name": "KCS北九州情報専門学校",
+                }
+            return None
+
+        with mock.patch.object(db, "query_one", side_effect=fake_user_query):
+            with self.assertRaises(ApiError) as ctx_dest:
+                auth_routes.handle(
+                    "POST",
+                    "/auth/login-destinations",
+                    {"email": "s1@example.com", "institutionCode": "EDCKCS02"},
+                    {},
+                    None,
+                )
+            self.assertEqual(ctx_dest.exception.status_code, 401)
+            self.assertEqual(ctx_dest.exception.code, "INVALID_CREDENTIALS")
+
+            status_issue, body_issue = auth_routes.handle(
+                "POST",
+                "/auth/otp/issue",
+                {"email": "s1@example.com", "kind": "login", "institutionCode": "EDCKCS02"},
+                {},
+                None,
+            )  # type: ignore[misc]
+            self.assertEqual(status_issue, 200)
+            self.assertIsNone(body_issue["issued"])
+
+            status_discard, body_discard = auth_routes.handle(
+                "POST",
+                "/auth/otp/discard",
+                {"email": "s1@example.com", "institutionCode": "EDCKCS02"},
+                {},
+                None,
+            )  # type: ignore[misc]
+            self.assertEqual(status_discard, 200)
+            self.assertEqual(body_discard, {"ok": True})
+
+            with self.assertRaises(ApiError) as ctx_verify:
+                auth_routes.handle(
+                    "POST",
+                    "/auth/otp/verify",
+                    {"email": "s1@example.com", "code": "123456", "institutionCode": "EDCKCS02"},
+                    {},
+                    None,
+                )
+            self.assertEqual(ctx_verify.exception.status_code, 401)
+            self.assertEqual(ctx_verify.exception.code, "INVALID_LOGIN_CODE")
+
+            with self.assertRaises(ApiError) as ctx_dev:
+                auth_routes.handle(
+                    "POST",
+                    "/auth/dev-login",
+                    {"email": "s1@example.com", "institutionCode": "EDCKCS02"},
+                    {},
+                    None,
+                )
+            self.assertEqual(ctx_dev.exception.status_code, 401)
+            self.assertEqual(ctx_dev.exception.code, "INVALID_CREDENTIALS")
+
+    def test_initial_admin_requires_valid_institution_code(self) -> None:
+        with mock.patch.object(db, "transaction", _fake_tx), \
+             mock.patch.object(db, "query_one", return_value=None):
+            with self.assertRaises(ApiError) as ctx_empty:
+                auth_routes.handle(
+                    "POST",
+                    "/auth/initial-admin",
+                    {"email": "a@example.com", "password": "password1", "institutionCode": ""},
+                    {},
+                    None,
+                )
+            self.assertEqual(ctx_empty.exception.status_code, 400)
+
+            with self.assertRaises(ApiError) as ctx_missing:
+                auth_routes.handle(
+                    "POST",
+                    "/auth/initial-admin",
+                    {"email": "a@example.com", "password": "password1", "institutionCode": "NOPE01"},
+                    {},
+                    None,
+                )
+            self.assertEqual(ctx_missing.exception.status_code, 404)
+            self.assertEqual(ctx_missing.exception.code, "INSTITUTION_NOT_FOUND")
+
+    def test_user_creation_inherits_institution_and_blocks_cross_institution_for_non_admin(self) -> None:
+        teacher = {"user_id": "u-t1", "role": "teacher", "institution_code": "EDCKCS01"}
+        admin = {"user_id": "u-a1", "role": "admin", "institution_code": "EDCKCS01"}
+
+        with self.assertRaises(ApiError) as ctx_cross:
+            auth_routes.handle(
+                "POST",
+                "/users",
+                {
+                    "role": "student",
+                    "email": "s1@example.com",
+                    "lastName": "山田",
+                    "firstName": "太郎",
+                    "number": "S001",
+                    "institutionCode": "EDCKCS02",
+                },
+                {},
+                teacher,
+            )
+        self.assertEqual(ctx_cross.exception.status_code, 403)
+        self.assertEqual(ctx_cross.exception.code, "USER_PERMISSION_DENIED")
+
+        def fake_query(sql: str, params: dict[str, Any] | None = None, tx_id: str | None = None):
+            if "FROM institutions" in sql:
+                code = (params or {}).get("code")
+                return {"institution_code": code, "name": "KCS福岡情報専門学校"}
+            return None
+
+        with mock.patch.object(db, "transaction", _fake_tx), \
+             mock.patch.object(db, "query_one", side_effect=fake_query), \
+             mock.patch.object(db, "execute", return_value=1):
+            status_t, resp_t = auth_routes.handle(
+                "POST",
+                "/users",
+                {
+                    "role": "student",
+                    "email": "s1@example.com",
+                    "lastName": "山田",
+                    "firstName": "太郎",
+                    "number": "S001",
+                },
+                {},
+                teacher,
+            )  # type: ignore[misc]
+            self.assertEqual(status_t, 201)
+            self.assertEqual(resp_t["user"]["institutionCode"], "EDCKCS01")
+
+            status_a, resp_a = auth_routes.handle(
+                "POST",
+                "/users",
+                {
+                    "role": "student",
+                    "email": "s2@example.com",
+                    "lastName": "佐藤",
+                    "firstName": "花子",
+                    "number": "S002",
+                    "institutionCode": "EDCKCS02",
+                },
+                {},
+                admin,
+            )  # type: ignore[misc]
+            self.assertEqual(status_a, 201)
+            self.assertEqual(resp_a["user"]["institutionCode"], "EDCKCS02")
+
+    def test_authenticate_rejects_disabled_institution_token(self) -> None:
+        token = auth_jwt.encode_jwt("u-stu", "student")
+        with mock.patch.object(
+            db,
+            "query_one",
+            return_value={
+                "user_id": "u-stu",
+                "role": "student",
+                "active_session_id": None,
+                "institution_code": "EDCKCS02",
+                "institution_enabled": False,
+            },
+        ):
+            res = handler.lambda_handler(_make_event("GET", "/courses", token=token), None)
+        self.assertEqual(res["statusCode"], 401)
+        self.assertEqual(json.loads(res["body"])["code"], "INVALID_CREDENTIALS")
 
 
 class SchoolClassRoutesTest(unittest.TestCase):

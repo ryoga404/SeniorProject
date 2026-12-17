@@ -425,8 +425,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                   child: const Text('メールアドレスを入力し直す'),
                                 ),
                               if (widget.onChangeInstitution != null &&
-                                  _step == _Step.email &&
-                                  !setup)
+                                  _step == _Step.email)
                                 TextButton(
                                   onPressed: _busy
                                       ? null

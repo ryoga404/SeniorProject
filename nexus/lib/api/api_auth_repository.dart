@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import '../features/auth/auth_repository.dart';
+import '../features/auth/institution.dart';
 import '../features/auth/otp.dart';
 import '../features/auth/user.dart';
 import 'api_client.dart';
@@ -46,6 +47,8 @@ class ApiAuthRepository implements AuthRepository {
         throw AuthException(e.message);
       case 'INITIAL_SETUP_ALREADY_DONE':
         throw const InitialSetupAlreadyDoneException();
+      case 'INSTITUTION_NOT_FOUND':
+        throw const InstitutionNotFoundException();
       case 'INVALID_USER_INPUT':
         throw InvalidUserInputException(e.message);
       default:
@@ -65,6 +68,46 @@ class ApiAuthRepository implements AuthRepository {
   }
 
   @override
+  Future<List<Institution>> institutions() async {
+    try {
+      final data = await _client.getJson('/institutions');
+      final list = data['institutions'] as List<dynamic>? ?? const [];
+      return [
+        for (final item in list.cast<Map<String, dynamic>>())
+          Institution(
+            code: item['code'] as String,
+            name: item['name'] as String,
+          ),
+      ];
+    } on ApiException catch (e) {
+      _rethrowAuth(e);
+    }
+  }
+
+  @override
+  Future<Institution?> verifyInstitutionCode(String code) async {
+    final normalized = normalizeInstitutionCode(code);
+    if (normalized.isEmpty) return null;
+    try {
+      final data = await _client.postJson(
+        '/institutions/verify',
+        body: {'code': normalized},
+      );
+      final inst = data['institution'] as Map<String, dynamic>?;
+      if (inst == null) return null;
+      return Institution(
+        code: inst['code'] as String,
+        name: inst['name'] as String,
+      );
+    } on ApiException catch (e) {
+      if (e.code == 'INSTITUTION_NOT_FOUND' || e.statusCode == 404) {
+        return null;
+      }
+      _rethrowAuth(e);
+    }
+  }
+
+  @override
   Future<bool> hasUsers() async {
     final data = await _client.getJson('/auth/status');
     return data['hasUsers'] as bool? ?? false;
@@ -80,6 +123,7 @@ class ApiAuthRepository implements AuthRepository {
     String birthDate = '',
     String phone1 = '',
     String phone2 = '',
+    String? institutionCode,
   }) async {
     try {
       final data = await _client.postJson(
@@ -93,6 +137,8 @@ class ApiAuthRepository implements AuthRepository {
           'birthDate': birthDate,
           'phone1': phone1,
           'phone2': phone2,
+          if (institutionCode != null && institutionCode.trim().isNotEmpty)
+            'institutionCode': normalizeInstitutionCode(institutionCode),
         },
       );
       return await _acceptAuthResponse(data);
@@ -130,6 +176,9 @@ class ApiAuthRepository implements AuthRepository {
           'contactEmail': user.contactEmail,
           // 所属学科（学生のみ。登録順で、先頭が主となる学科）
           if (user.role.isStudent) 'courseIds': user.courseIds,
+          if (user.institutionCode != null &&
+              user.institutionCode!.trim().isNotEmpty)
+            'institutionCode': normalizeInstitutionCode(user.institutionCode!),
         },
       );
       return _parseUser(data['user'] as Map<String, dynamic>);
@@ -169,6 +218,9 @@ class ApiAuthRepository implements AuthRepository {
           // null のときは送らない（サーバーは現在の登録を変えない）。送ると「この順で置き換える」
           if (data.role.isStudent && data.courseIds != null)
             'courseIds': data.courseIds,
+          if (data.institutionCode != null &&
+              data.institutionCode!.trim().isNotEmpty)
+            'institutionCode': normalizeInstitutionCode(data.institutionCode!),
         },
       );
       return _parseUser(resp['user'] as Map<String, dynamic>);
@@ -178,11 +230,18 @@ class ApiAuthRepository implements AuthRepository {
   }
 
   @override
-  Future<List<LoginDestination>> loginDestinations(String email) async {
+  Future<List<LoginDestination>> loginDestinations(
+    String email, {
+    String? institutionCode,
+  }) async {
     try {
       final data = await _client.postJson(
         '/auth/login-destinations',
-        body: {'email': email},
+        body: {
+          'email': email,
+          if (institutionCode != null && institutionCode.trim().isNotEmpty)
+            'institutionCode': normalizeInstitutionCode(institutionCode),
+        },
       );
       final list = data['destinations'] as List<dynamic>? ?? const [];
       return [
@@ -199,11 +258,18 @@ class ApiAuthRepository implements AuthRepository {
   }
 
   @override
-  Future<AppUser> loginWithEmail(String email) async {
+  Future<AppUser> loginWithEmail(
+    String email, {
+    String? institutionCode,
+  }) async {
     try {
       final data = await _client.postJson(
         '/auth/dev-login',
-        body: {'email': email},
+        body: {
+          'email': email,
+          if (institutionCode != null && institutionCode.trim().isNotEmpty)
+            'institutionCode': normalizeInstitutionCode(institutionCode),
+        },
       );
       return await _acceptAuthResponse(data);
     } on ApiException catch (e) {
@@ -215,11 +281,17 @@ class ApiAuthRepository implements AuthRepository {
   Future<IssuedCode?> issueLoginCode({
     required String email,
     required EmailKind kind,
+    String? institutionCode,
   }) async {
     try {
       final data = await _client.postJson(
         '/auth/otp/issue',
-        body: {'email': email, 'kind': kind.dbValue},
+        body: {
+          'email': email,
+          'kind': kind.dbValue,
+          if (institutionCode != null && institutionCode.trim().isNotEmpty)
+            'institutionCode': normalizeInstitutionCode(institutionCode),
+        },
       );
       final issued = data['issued'] as Map<String, dynamic>?;
       if (issued == null) return null;
@@ -233,9 +305,19 @@ class ApiAuthRepository implements AuthRepository {
   }
 
   @override
-  Future<void> discardLoginCode(String email) async {
+  Future<void> discardLoginCode(
+    String email, {
+    String? institutionCode,
+  }) async {
     try {
-      await _client.postJson('/auth/otp/discard', body: {'email': email});
+      await _client.postJson(
+        '/auth/otp/discard',
+        body: {
+          'email': email,
+          if (institutionCode != null && institutionCode.trim().isNotEmpty)
+            'institutionCode': normalizeInstitutionCode(institutionCode),
+        },
+      );
     } on ApiException catch (e) {
       _rethrowAuth(e);
     }
@@ -245,11 +327,17 @@ class ApiAuthRepository implements AuthRepository {
   Future<AppUser> verifyLoginCode({
     required String email,
     required String code,
+    String? institutionCode,
   }) async {
     try {
       final data = await _client.postJson(
         '/auth/otp/verify',
-        body: {'email': email, 'code': code},
+        body: {
+          'email': email,
+          'code': code,
+          if (institutionCode != null && institutionCode.trim().isNotEmpty)
+            'institutionCode': normalizeInstitutionCode(institutionCode),
+        },
       );
       return await _acceptAuthResponse(data);
     } on ApiException catch (e) {
@@ -389,5 +477,7 @@ class ApiAuthRepository implements AuthRepository {
     role: UserRole.fromDbValue(map['role'] as String),
     displayName: map['displayName'] as String,
     number: map['number'] as String?,
+    institutionCode: map['institutionCode'] as String?,
+    institutionName: map['institutionName'] as String?,
   );
 }

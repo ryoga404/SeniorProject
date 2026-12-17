@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import os
+import re
 import secrets
 from typing import Any
 
@@ -29,15 +30,50 @@ from routes.common import (
 OTP_LIFETIME = dt.timedelta(minutes=10)
 OTP_RESEND_INTERVAL = dt.timedelta(seconds=30)
 OTP_MAX_ATTEMPTS = 5
+_INSTITUTION_CODE_RE = re.compile(r"^[A-Z0-9]+$")
+
+
+def _normalize_institution_code(raw: Any) -> str:
+    code = str(raw or "").strip().upper()
+    if not code or not _INSTITUTION_CODE_RE.match(code):
+        raise ApiError(400, "INVALID_USER_INPUT", "教育機関コードを入力してください")
+    return code
+
+
+def _require_active_institution(raw_code: Any, tx_id: str | None = None) -> dict[str, Any]:
+    code = _normalize_institution_code(raw_code)
+    row = db.query_one(
+        """
+        SELECT institution_code, name
+        FROM institutions
+        WHERE institution_code = :code AND enabled = TRUE
+        LIMIT 1
+        """,
+        {"code": code},
+        tx_id=tx_id,
+    )
+    if not row:
+        raise ApiError(404, "INSTITUTION_NOT_FOUND", "教育機関コードを確認してください")
+    return row
 
 
 def _load_app_user(user_row: dict[str, Any], tx_id: str | None = None) -> dict[str, Any]:
     uid = user_row["user_id"]
     email = user_row["email"]
     role = user_row["role"]
+    inst_code = user_row.get("institution_code")
+    inst_name = user_row.get("institution_name")
     if is_admin(role):
         name = str(user_row.get("display_name") or "").strip() or email
-        return {"id": uid, "email": email, "role": role, "displayName": name, "number": None}
+        return {
+            "id": uid,
+            "email": email,
+            "role": role,
+            "displayName": name,
+            "number": None,
+            "institutionCode": inst_code,
+            "institutionName": inst_name,
+        }
 
     if is_student(role):
         row = db.query_one(
@@ -53,6 +89,8 @@ def _load_app_user(user_row: dict[str, Any], tx_id: str | None = None) -> dict[s
             "role": role,
             "displayName": f"{row['last_name']} {row['first_name']}",
             "number": row["student_number"],
+            "institutionCode": inst_code,
+            "institutionName": inst_name,
         }
 
     row = db.query_one(
@@ -68,19 +106,34 @@ def _load_app_user(user_row: dict[str, Any], tx_id: str | None = None) -> dict[s
         "role": role,
         "displayName": f"{row['last_name']} {row['first_name']}",
         "number": row["teacher_number"],
+        "institutionCode": inst_code,
+        "institutionName": inst_name,
     }
 
 
-def _user_by_email(email: str, tx_id: str | None = None) -> dict[str, Any] | None:
+def _user_by_email(
+    email: str,
+    institution_code: str | None = None,
+    tx_id: str | None = None,
+) -> dict[str, Any] | None:
+    params: dict[str, Any] = {"email": email.strip()}
+    inst_filter = ""
+    if institution_code is not None:
+        inst_filter = "AND u.institution_code = :inst"
+        params["inst"] = institution_code
     return db.query_one(
-        """
-        SELECT u.user_id, u.email, u.password_hash, u.role, u.created_at, u.display_name
+        f"""
+        SELECT u.user_id, u.email, u.password_hash, u.role, u.created_at, u.display_name,
+               u.institution_code, i.name AS institution_name
         FROM user_emails e
         JOIN users u ON u.user_id = e.user_id
+        JOIN institutions i ON i.institution_code = u.institution_code
         WHERE e.email = :email
+          AND i.enabled = TRUE
+          {inst_filter}
         LIMIT 1
         """,
-        {"email": email.strip()},
+        params,
         tx_id=tx_id,
     )
 
@@ -204,6 +257,10 @@ def _create_user_internal(data: dict[str, Any], initial_setup: bool = False) -> 
     now_ts = auth_jwt.now_iso()
 
     with db.transaction() as tx:
+        inst = _require_active_institution(data.get("institutionCode"), tx_id=tx)
+        inst_code = str(inst["institution_code"])
+        inst_name = str(inst["name"])
+
         if initial_setup:
             existing_any = db.query_one("SELECT user_id FROM users LIMIT 1", tx_id=tx)
             if existing_any:
@@ -244,8 +301,8 @@ def _create_user_internal(data: dict[str, Any], initial_setup: bool = False) -> 
 
         db.execute(
             """
-            INSERT INTO users (user_id, email, password_hash, role, display_name, created_at)
-            VALUES (:uid, :email, :pw, :role, :display_name, CAST(:created_at AS TIMESTAMPTZ))
+            INSERT INTO users (user_id, email, password_hash, role, display_name, institution_code, created_at)
+            VALUES (:uid, :email, :pw, :role, :display_name, :institution_code, CAST(:created_at AS TIMESTAMPTZ))
             """,
             {
                 "uid": uid,
@@ -253,6 +310,7 @@ def _create_user_internal(data: dict[str, Any], initial_setup: bool = False) -> 
                 "pw": password_hash,
                 "role": role,
                 "display_name": display_name if is_admin(role) else "",
+                "institution_code": inst_code,
                 "created_at": now_ts,
             },
             tx_id=tx,
@@ -365,6 +423,8 @@ def _create_user_internal(data: dict[str, Any], initial_setup: bool = False) -> 
         "role": role,
         "displayName": display_name if is_admin(role) else f"{last_name} {first_name}",
         "number": None if is_admin(role) else number,
+        "institutionCode": inst_code,
+        "institutionName": inst_name,
     }
 
 
@@ -381,7 +441,32 @@ def _issue_session_token(user: dict[str, Any]) -> str:
 
 
 def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], caller: dict[str, Any] | None) -> tuple[int, Any] | None:
-    # Public auth endpoints
+    # Public institution & auth endpoints
+    if method == "GET" and path == "/institutions":
+        rows = db.query(
+            """
+            SELECT institution_code, name
+            FROM institutions
+            WHERE enabled = TRUE
+            ORDER BY sort_order ASC, institution_code ASC
+            """
+        )
+        return 200, {
+            "institutions": [
+                {"code": r["institution_code"], "name": r["name"]}
+                for r in rows
+            ]
+        }
+
+    if method == "POST" and path == "/institutions/verify":
+        inst = _require_active_institution(body.get("code"))
+        return 200, {
+            "institution": {
+                "code": inst["institution_code"],
+                "name": inst["name"],
+            }
+        }
+
     if method == "GET" and path == "/auth/status":
         row = db.query_one("SELECT user_id FROM users LIMIT 1")
         return 200, {"hasUsers": row is not None}
@@ -398,6 +483,7 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
                 "birthDate": body.get("birthDate", ""),
                 "phone1": body.get("phone1", ""),
                 "phone2": body.get("phone2", ""),
+                "institutionCode": body.get("institutionCode", ""),
             },
             initial_setup=True,
         )
@@ -405,8 +491,9 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
         return 201, {"user": user, "token": token}
 
     if method == "POST" and path == "/auth/login-destinations":
+        inst_code = _normalize_institution_code(body.get("institutionCode"))
         typed = str(body.get("email") or "").strip()
-        user_row = _user_by_email(typed)
+        user_row = _user_by_email(typed, institution_code=inst_code)
         if not user_row:
             raise ApiError(401, "INVALID_CREDENTIALS", "ログインできません")
         rows = db.query(
@@ -427,8 +514,9 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
     if method == "POST" and path == "/auth/dev-login":
         if os.environ.get("ALLOW_DEV_EMAIL_LOGIN", "false").lower() != "true":
             raise ApiError(403, "DEV_LOGIN_DISABLED", "開発用ログインは無効です")
+        inst_code = _normalize_institution_code(body.get("institutionCode"))
         typed = str(body.get("email") or "").strip()
-        user_row = _user_by_email(typed)
+        user_row = _user_by_email(typed, institution_code=inst_code)
         if not user_row:
             raise ApiError(401, "INVALID_CREDENTIALS", "ログインできません")
         user = _load_app_user(user_row)
@@ -436,9 +524,10 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
         return 200, {"user": user, "token": token}
 
     if method == "POST" and path == "/auth/otp/issue":
+        inst_code = _normalize_institution_code(body.get("institutionCode"))
         typed = str(body.get("email") or "").strip()
         kind = str(body.get("kind") or "")
-        user_row = _user_by_email(typed)
+        user_row = _user_by_email(typed, institution_code=inst_code)
         if not user_row:
             return 200, {"issued": None}
         uid = user_row["user_id"]
@@ -488,8 +577,9 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
             return 200, {"issued": {"code": code, "to": target["email"]}}
 
     if method == "POST" and path == "/auth/otp/discard":
+        inst_code = _normalize_institution_code(body.get("institutionCode"))
         typed = str(body.get("email") or "").strip()
-        user_row = _user_by_email(typed)
+        user_row = _user_by_email(typed, institution_code=inst_code)
         if user_row:
             db.execute(
                 "UPDATE one_time_passwords SET is_used = TRUE WHERE user_id = :uid AND is_used = FALSE",
@@ -498,9 +588,10 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
         return 200, {"ok": True}
 
     if method == "POST" and path == "/auth/otp/verify":
+        inst_code = _normalize_institution_code(body.get("institutionCode"))
         typed = str(body.get("email") or "").strip()
         code = str(body.get("code") or "").strip()
-        user_row = _user_by_email(typed)
+        user_row = _user_by_email(typed, institution_code=inst_code)
         if not user_row:
             raise ApiError(401, "INVALID_LOGIN_CODE", "認証コードが正しくありません")
         uid = user_row["user_id"]
@@ -560,9 +651,11 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
         if role_filter == "student":
             rows = db.query(
                 """
-                SELECT u.user_id, u.email, s.last_name, s.first_name, s.student_number
+                SELECT u.user_id, u.email, u.institution_code, i.name AS institution_name,
+                       s.last_name, s.first_name, s.student_number
                 FROM students s
                 JOIN users u ON u.user_id = s.user_id
+                LEFT JOIN institutions i ON i.institution_code = u.institution_code
                 ORDER BY s.student_number ASC
                 """
             )
@@ -574,6 +667,8 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
                         "role": "student",
                         "displayName": f"{r['last_name']} {r['first_name']}",
                         "number": r["student_number"],
+                        "institutionCode": r.get("institution_code"),
+                        "institutionName": r.get("institution_name"),
                     }
                     for r in rows
                 ]
@@ -582,9 +677,11 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
         rows = db.query(
             """
             SELECT u.user_id, u.email, u.role, u.display_name,
+                   u.institution_code, i.name AS institution_name,
                    s.last_name AS s_last, s.first_name AS s_first, s.student_number,
                    t.last_name AS t_last, t.first_name AS t_first, t.teacher_number
             FROM users u
+            LEFT JOIN institutions i ON i.institution_code = u.institution_code
             LEFT JOIN students s ON s.user_id = u.user_id
             LEFT JOIN teachers t ON t.user_id = u.user_id
             ORDER BY u.created_at ASC
@@ -600,6 +697,8 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
                     "role": role,
                     "displayName": str(r.get("display_name") or "").strip() or r["email"],
                     "number": None,
+                    "institutionCode": r.get("institution_code"),
+                    "institutionName": r.get("institution_name"),
                 })
             elif is_student(role):
                 users.append({
@@ -608,6 +707,8 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
                     "role": role,
                     "displayName": f"{r.get('s_last') or ''} {r.get('s_first') or ''}".strip(),
                     "number": r.get("student_number"),
+                    "institutionCode": r.get("institution_code"),
+                    "institutionName": r.get("institution_name"),
                 })
             else:
                 users.append({
@@ -616,6 +717,8 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
                     "role": role,
                     "displayName": f"{r.get('t_last') or ''} {r.get('t_first') or ''}".strip(),
                     "number": r.get("teacher_number"),
+                    "institutionCode": r.get("institution_code"),
+                    "institutionName": r.get("institution_name"),
                 })
         users.sort(key=lambda u: (-ROLE_LEVEL.get(u["role"], 0), u["number"] or u["displayName"]))
         return 200, {"users": users}
@@ -630,7 +733,15 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
                 "このロールのユーザーを作成する権限がありません",
                 {"creatorRole": caller["role"], "targetRole": target_role},
             )
-        user = _create_user_internal(body, initial_setup=False)
+        caller_inst = str(caller.get("institution_code") or "").strip().upper()
+        raw_inst = body.get("institutionCode")
+        if raw_inst is not None and str(raw_inst).strip():
+            target_inst = _normalize_institution_code(raw_inst)
+            if not is_admin(caller["role"]) and target_inst != caller_inst:
+                raise ApiError(403, "USER_PERMISSION_DENIED", "他の教育機関のユーザーは作成できません")
+        else:
+            target_inst = caller_inst
+        user = _create_user_internal({**body, "institutionCode": target_inst}, initial_setup=False)
         return 201, {"user": user}
 
     if path.startswith("/users/"):
@@ -640,9 +751,17 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
 
         # PUT /users/{id}
         if len(parts) == 2 and method == "PUT":
-            existing = db.query_one("SELECT user_id, role FROM users WHERE user_id = :uid LIMIT 1", {"uid": target_uid})
+            existing = db.query_one(
+                "SELECT user_id, role, institution_code FROM users WHERE user_id = :uid LIMIT 1",
+                {"uid": target_uid},
+            )
             if not existing:
                 raise ApiError(404, "INVALID_CREDENTIALS", "ユーザーが見つかりません")
+
+            caller_inst = str(caller.get("institution_code") or "").strip().upper()
+            existing_inst = str(existing.get("institution_code") or "").strip().upper()
+            if not is_admin(caller["role"]) and caller_inst and existing_inst and existing_inst != caller_inst:
+                raise ApiError(403, "USER_PERMISSION_DENIED", "他の教育機関のユーザーは更新できません")
 
             new_role = str(body.get("role") or "")
             if new_role not in ROLE_LEVEL:
@@ -661,6 +780,14 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
                     "このユーザーを更新する権限がありません",
                     {"creatorRole": caller["role"], "targetRole": new_role},
                 )
+
+            raw_inst = body.get("institutionCode")
+            if raw_inst is not None and str(raw_inst).strip():
+                target_inst_code = _normalize_institution_code(raw_inst)
+                if not is_admin(caller["role"]) and target_inst_code != existing_inst:
+                    raise ApiError(403, "USER_PERMISSION_DENIED", "教育機関を変更できるのは管理者のみです")
+            else:
+                target_inst_code = existing_inst
 
             emails = _extract_emails(new_role, body)
             _validate_emails(emails)
@@ -681,6 +808,10 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
                 raise ApiError(400, "INVALID_USER_INPUT", "パスワードは6文字以上で入力してください")
 
             with db.transaction() as tx:
+                inst = _require_active_institution(target_inst_code, tx_id=tx)
+                inst_code = str(inst["institution_code"])
+                inst_name = str(inst["name"])
+
                 for _, addr in emails:
                     same = db.query_one(
                         "SELECT user_id FROM user_emails WHERE email = :email AND user_id <> :uid LIMIT 1",
@@ -705,12 +836,13 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
                     db.execute(
                         """
                         UPDATE users SET email = :email, role = :role, display_name = :display_name,
-                          password_hash = :pw WHERE user_id = :uid
+                          institution_code = :institution_code, password_hash = :pw WHERE user_id = :uid
                         """,
                         {
                             "email": primary_email,
                             "role": new_role,
                             "display_name": display_name if is_admin(new_role) else "",
+                            "institution_code": inst_code,
                             "pw": auth_jwt.hash_for_storage(password),
                             "uid": target_uid,
                         },
@@ -719,13 +851,15 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
                 else:
                     db.execute(
                         """
-                        UPDATE users SET email = :email, role = :role, display_name = :display_name
+                        UPDATE users SET email = :email, role = :role, display_name = :display_name,
+                          institution_code = :institution_code
                         WHERE user_id = :uid
                         """,
                         {
                             "email": primary_email,
                             "role": new_role,
                             "display_name": display_name if is_admin(new_role) else "",
+                            "institution_code": inst_code,
                             "uid": target_uid,
                         },
                         tx_id=tx,
@@ -833,13 +967,22 @@ def handle(method: str, path: str, body: dict[str, Any], query: dict[str, str], 
                     "role": new_role,
                     "displayName": display_name if is_admin(new_role) else f"{last_name} {first_name}",
                     "number": None if is_admin(new_role) else number,
+                    "institutionCode": inst_code,
+                    "institutionName": inst_name,
                 }
             }
 
         # GET /users/{id}/profile
         if len(parts) == 3 and parts[2] == "profile" and method == "GET":
             user_row = db.query_one(
-                "SELECT user_id, email, role, display_name FROM users WHERE user_id = :uid LIMIT 1",
+                """
+                SELECT u.user_id, u.email, u.role, u.display_name,
+                       u.institution_code, i.name AS institution_name
+                FROM users u
+                LEFT JOIN institutions i ON i.institution_code = u.institution_code
+                WHERE u.user_id = :uid
+                LIMIT 1
+                """,
                 {"uid": target_uid},
             )
             if not user_row:

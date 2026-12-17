@@ -18,14 +18,24 @@ abstract class SessionStore {
 
   /// API 認証トークン（JWT）を保存する
   Future<void> saveToken(String token) async {}
+
+  /// 端末に記憶している教育機関コード。なければ null
+  Future<String?> loadInstitutionCode() async => null;
+
+  /// 選択した教育機関コードを端末に保存する
+  Future<void> saveInstitutionCode(String code) async {}
+
+  /// 端末に記憶している教育機関コードを消す
+  Future<void> clearInstitutionCode() async {}
 }
 
 /// メモリ上だけに持つ実装（アプリ終了で消える）。テスト用
 class InMemorySessionStore implements SessionStore {
-  InMemorySessionStore([this._userId, this._token]);
+  InMemorySessionStore([this._userId, this._token, this._institutionCode]);
 
   String? _userId;
   String? _token;
+  String? _institutionCode;
 
   @override
   Future<String?> load() async => _userId;
@@ -44,6 +54,16 @@ class InMemorySessionStore implements SessionStore {
 
   @override
   Future<void> saveToken(String token) async => _token = token;
+
+  @override
+  Future<String?> loadInstitutionCode() async => _institutionCode;
+
+  @override
+  Future<void> saveInstitutionCode(String code) async =>
+      _institutionCode = code;
+
+  @override
+  Future<void> clearInstitutionCode() async => _institutionCode = null;
 }
 
 /// 端末内（shared_preferences）に保存する実装
@@ -53,6 +73,7 @@ class SharedPreferencesSessionStore implements SessionStore {
   /// 保存に使うキー
   static const String storageKey = 'auth.current_user_id';
   static const String tokenStorageKey = 'auth.access_token';
+  static const String institutionCodeStorageKey = 'auth.institution_code';
 
   @override
   Future<String?> load() async {
@@ -83,5 +104,23 @@ class SharedPreferencesSessionStore implements SessionStore {
   Future<void> saveToken(String token) async {
     final preferences = await SharedPreferences.getInstance();
     await preferences.setString(tokenStorageKey, token);
+  }
+
+  @override
+  Future<String?> loadInstitutionCode() async {
+    final preferences = await SharedPreferences.getInstance();
+    return preferences.getString(institutionCodeStorageKey);
+  }
+
+  @override
+  Future<void> saveInstitutionCode(String code) async {
+    final preferences = await SharedPreferences.getInstance();
+    await preferences.setString(institutionCodeStorageKey, code);
+  }
+
+  @override
+  Future<void> clearInstitutionCode() async {
+    final preferences = await SharedPreferences.getInstance();
+    await preferences.remove(institutionCodeStorageKey);
   }
 }

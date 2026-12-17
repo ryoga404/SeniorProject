@@ -339,6 +339,100 @@ void main() {
       final prof = await repo.profile('u-stu');
       expect(prof.courseIds, ['AI', 'IS']);
     });
+
+    test('fetches institutions, verifies code, and forwards institutionCode on auth APIs', () async {
+      final captured = <({String method, String path, Map<String, dynamic>? body})>[];
+      final mock = MockClient((request) async {
+        final decodedBody = request.body.isEmpty
+            ? null
+            : jsonDecode(request.body) as Map<String, dynamic>;
+        captured.add((
+          method: request.method,
+          path: request.url.path,
+          body: decodedBody,
+        ));
+        if (request.method == 'GET' && request.url.path == '/institutions') {
+          return _jsonResponse({
+            'institutions': [
+              {'code': 'EDCKCS01', 'name': 'KCS北九州情報専門学校'},
+              {'code': 'EDCKCS02', 'name': 'KCS福岡情報専門学校'},
+            ],
+          });
+        }
+        if (request.method == 'POST' &&
+            request.url.path == '/institutions/verify') {
+          final code = decodedBody?['code'];
+          if (code == 'EDCKCS01') {
+            return _jsonResponse({
+              'institution': {'code': 'EDCKCS01', 'name': 'KCS北九州情報専門学校'},
+            });
+          }
+          return _jsonResponse({
+            'code': 'INSTITUTION_NOT_FOUND',
+            'message': '教育機関コードを確認してください',
+          }, 404);
+        }
+        if (request.method == 'POST' &&
+            request.url.path == '/auth/login-destinations') {
+          return _jsonResponse({
+            'destinations': [
+              {
+                'kind': 'login',
+                'masked': 's1***@example.com',
+                'matchesInput': true,
+              },
+            ],
+          });
+        }
+        if (request.method == 'POST' && request.url.path == '/auth/otp/verify') {
+          return _jsonResponse({
+            'token': 'jwt-inst-1',
+            'user': {
+              'id': 'u-stu',
+              'email': 's1@example.com',
+              'role': 'student',
+              'displayName': '山田 太郎',
+              'number': 'S001',
+              'institutionCode': 'EDCKCS01',
+              'institutionName': 'KCS北九州情報専門学校',
+            },
+          });
+        }
+        return _jsonResponse({}, 404);
+      });
+
+      final client = ApiClient(
+        baseUrl: 'https://api.example.test',
+        httpClient: mock,
+      );
+      final repo = ApiAuthRepository(client);
+
+      final list = await repo.institutions();
+      expect(list.length, 2);
+      expect(list[0].code, 'EDCKCS01');
+      expect(list[1].name, 'KCS福岡情報専門学校');
+
+      final okInst = await repo.verifyInstitutionCode('edckcs01');
+      expect(okInst?.code, 'EDCKCS01');
+
+      final missingInst = await repo.verifyInstitutionCode('UNKNOWN');
+      expect(missingInst, isNull);
+
+      await repo.loginDestinations(
+        's1@example.com',
+        institutionCode: 'EDCKCS01',
+      );
+      final user = await repo.verifyLoginCode(
+        email: 's1@example.com',
+        code: '123456',
+        institutionCode: 'EDCKCS01',
+      );
+      expect(user.institutionCode, 'EDCKCS01');
+      expect(user.institutionName, 'KCS北九州情報専門学校');
+
+      expect(captured[3].body?['institutionCode'], 'EDCKCS01');
+      expect(captured[4].body?['institutionCode'], 'EDCKCS01');
+    });
   });
 
   group('ApiClassRepository', () {

@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import 'auth_repository.dart';
+import 'institution.dart';
 import 'otp.dart';
 import 'session_store.dart';
 import 'user.dart';
@@ -33,12 +34,16 @@ class AuthSession extends ChangeNotifier {
   late final UserIconCache icons = UserIconCache(repository);
 
   AppUser? _currentUser;
+  Institution? _selectedInstitution;
   bool _ready = false;
   bool _needsSetup = false;
   String? _initError;
 
   /// ログイン中のユーザー。ログアウト中は null
   AppUser? get currentUser => _currentUser;
+
+  /// 選択中の教育機関。未選択または無効化された場合は null
+  Institution? get selectedInstitution => _selectedInstitution;
 
   /// [initialize] が終わったか
   bool get ready => _ready;
@@ -49,7 +54,7 @@ class AuthSession extends ChangeNotifier {
   /// [initialize] に失敗したときのエラー内容。正常または初期化中なら null
   String? get initError => _initError;
 
-  /// 起動時に1回呼ぶ。ユーザーがいるかを調べ、覚えているログイン状態があれば復元する
+  /// 起動時に1回呼ぶ。ユーザーがいるかを調べ、記憶している教育機関とログイン状態を復元する
   Future<void> initialize() async {
     if (_initError != null) {
       _initError = null;
@@ -57,7 +62,24 @@ class AuthSession extends ChangeNotifier {
     }
     try {
       _needsSetup = !await repository.hasUsers();
-      if (!_needsSetup) _currentUser = await _restoreUser();
+      _selectedInstitution = await _restoreInstitution();
+      if (!_needsSetup) {
+        _currentUser = await _restoreUser();
+        final user = _currentUser;
+        if (user?.institutionCode != null &&
+            user!.institutionCode!.isNotEmpty) {
+          final synced = Institution(
+            code: user.institutionCode!,
+            name: user.institutionName ?? _selectedInstitution?.name ?? '',
+          );
+          _selectedInstitution = synced;
+          try {
+            await store?.saveInstitutionCode(synced.code);
+          } catch (e, stack) {
+            debugPrint('[教育機関] 同期保存に失敗: $e\n$stack');
+          }
+        }
+      }
       _ready = true;
       notifyListeners();
     } catch (e) {
@@ -65,6 +87,47 @@ class AuthSession extends ChangeNotifier {
       notifyListeners();
       rethrow;
     }
+  }
+
+  Future<Institution?> _restoreInstitution() async {
+    final store = this.store;
+    if (store == null) return null;
+    final savedCode = await store.loadInstitutionCode();
+    if (savedCode == null || savedCode.trim().isEmpty) return null;
+    final verified = await repository.verifyInstitutionCode(savedCode);
+    if (verified == null) {
+      await store.clearInstitutionCode();
+      return null;
+    }
+    return verified;
+  }
+
+  /// 利用可能な教育機関一覧を取得する
+  Future<List<Institution>> loadInstitutions() => repository.institutions();
+
+  /// 教育機関コードを検証し、有効であれば選択して端末へ保存する
+  Future<Institution?> selectInstitutionCode(String code) async {
+    final verified = await repository.verifyInstitutionCode(code);
+    if (verified == null) return null;
+    _selectedInstitution = verified;
+    try {
+      await store?.saveInstitutionCode(verified.code);
+    } catch (e, stack) {
+      debugPrint('[教育機関] 保存に失敗: $e\n$stack');
+    }
+    notifyListeners();
+    return verified;
+  }
+
+  /// 選択中の教育機関をクリアする（「教育機関を変更」ボタン用）
+  Future<void> clearInstitution() async {
+    _selectedInstitution = null;
+    try {
+      await store?.clearInstitutionCode();
+    } catch (e, stack) {
+      debugPrint('[教育機関] 削除に失敗: $e\n$stack');
+    }
+    notifyListeners();
   }
 
   /// 覚えているユーザーIDから、ログイン中のユーザーを復元する。
@@ -106,24 +169,39 @@ class AuthSession extends ChangeNotifier {
 
   /// 認証コードの送信先の候補（伏せ字）。複数あればログイン画面で選ばせる
   Future<List<LoginDestination>> loginDestinations(String email) =>
-      repository.loginDestinations(email);
+      repository.loginDestinations(
+        email,
+        institutionCode: _selectedInstitution?.code,
+      );
 
   Future<void> loginWithEmail(String email) async {
-    await _signIn(await repository.loginWithEmail(email));
+    await _signIn(
+      await repository.loginWithEmail(
+        email,
+        institutionCode: _selectedInstitution?.code,
+      ),
+    );
   }
 
   /// 認証コードを発行して、選んだ送信先にメールで送る。失敗すると [AuthException]。
   ///
   /// 登録のないアドレスは何も送らず [InvalidCredentialsException]（「ログインできません」）。
   Future<void> sendLoginCode(String email, EmailKind kind) async {
-    final issued = await repository.issueLoginCode(email: email, kind: kind);
+    final issued = await repository.issueLoginCode(
+      email: email,
+      kind: kind,
+      institutionCode: _selectedInstitution?.code,
+    );
     if (issued == null) throw const InvalidCredentialsException();
     try {
       await sender.send(to: issued.to, code: issued.code);
     } catch (e, stack) {
       debugPrint('[認証コード] メール送信に失敗: $e\n$stack');
       // 送れなかったコードを未使用で残すと、再送の間隔制限ですぐにやり直せない
-      await repository.discardLoginCode(email);
+      await repository.discardLoginCode(
+        email,
+        institutionCode: _selectedInstitution?.code,
+      );
       if (e is AuthException) rethrow;
       throw const OtpSendException();
     }
@@ -131,7 +209,13 @@ class AuthSession extends ChangeNotifier {
 
   /// 認証コードを確認してログインする。失敗すると [AuthException]
   Future<void> verifyLoginCode(String email, String code) async {
-    await _signIn(await repository.verifyLoginCode(email: email, code: code));
+    await _signIn(
+      await repository.verifyLoginCode(
+        email: email,
+        code: code,
+        institutionCode: _selectedInstitution?.code,
+      ),
+    );
   }
 
   /// ログイン中のユーザーを管理画面で更新したとき、画面にも新しい情報を反映する。
@@ -164,6 +248,7 @@ class AuthSession extends ChangeNotifier {
       birthDate: birthDate,
       phone1: phone1,
       phone2: phone2,
+      institutionCode: _selectedInstitution?.code,
     );
     _needsSetup = false;
     await _signIn(admin);

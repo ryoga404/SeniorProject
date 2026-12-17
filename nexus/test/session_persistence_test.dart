@@ -33,6 +33,32 @@ void main() {
       expect(second.currentUser?.email, _email);
     });
 
+    test('教育機関コードはログアウト後も保持され、再起動で自動復元・無効コードなら破棄される', () async {
+      final first = AuthSession(repository, store: store);
+      await first.initialize();
+      final selected = await first.selectInstitutionCode('edckcs01');
+      expect(selected?.code, 'EDCKCS01');
+      expect(await store.loadInstitutionCode(), 'EDCKCS01');
+
+      await first.setUpAdmin(_email, _password);
+      first.logout();
+      expect(await store.loadInstitutionCode(), 'EDCKCS01');
+      expect(first.selectedInstitution?.code, 'EDCKCS01');
+
+      // アプリ再起動相当
+      final second = AuthSession(repository, store: store);
+      await second.initialize();
+      expect(second.selectedInstitution?.code, 'EDCKCS01');
+      expect(second.selectedInstitution?.name, 'KCS北九州情報専門学校');
+
+      // DB側で存在しなくなったコードが保存されていた場合はクリアされる
+      await store.saveInstitutionCode('REMOVED01');
+      final third = AuthSession(repository, store: store);
+      await third.initialize();
+      expect(third.selectedInstitution, isNull);
+      expect(await store.loadInstitutionCode(), isNull);
+    });
+
     test('メールアドレスでのログインでも保存される', () async {
       await repository.createInitialAdmin(email: _email, password: _password);
 
@@ -109,6 +135,25 @@ void main() {
       await const SharedPreferencesSessionStore().save('U456');
 
       expect(await const SharedPreferencesSessionStore().load(), 'U456');
+    });
+
+    test('教育機関コードの保存・取得・ログアウト時保持・明示削除ができる', () async {
+      const store = SharedPreferencesSessionStore();
+      await store.save('U123');
+      await store.saveToken('jwt-1');
+      await store.saveInstitutionCode('EDCKCS01');
+
+      expect(await store.loadInstitutionCode(), 'EDCKCS01');
+
+      // ログアウト（clear）では教育機関コードを維持
+      await store.clear();
+      expect(await store.load(), isNull);
+      expect(await store.loadToken(), isNull);
+      expect(await store.loadInstitutionCode(), 'EDCKCS01');
+
+      // 明示変更（clearInstitutionCode）でのみ削除
+      await store.clearInstitutionCode();
+      expect(await store.loadInstitutionCode(), isNull);
     });
   });
 }

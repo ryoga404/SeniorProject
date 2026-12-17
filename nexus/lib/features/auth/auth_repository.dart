@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import '../../util/HashingPassword.dart';
 import 'icon_image.dart' show kMaxIconSourceBytes;
+import 'institution.dart';
 import 'otp.dart';
 import 'user.dart';
 
@@ -86,6 +87,11 @@ class InitialSetupAlreadyDoneException extends AuthException {
   const InitialSetupAlreadyDoneException() : super('初期設定はすでに完了しています');
 }
 
+/// 指定した教育機関コードが未登録または無効
+class InstitutionNotFoundException extends AuthException {
+  const InstitutionNotFoundException() : super('教育機関コードを確認してください');
+}
+
 /// 新しく作るユーザーの入力内容
 class NewUser {
   const NewUser({
@@ -107,6 +113,7 @@ class NewUser {
     this.phone2 = '',
     this.contactEmail = '',
     this.courseIds = const [],
+    this.institutionCode,
   });
 
   final UserRole role;
@@ -158,6 +165,9 @@ class NewUser {
 
   /// 所属学科のID（学生のみ・任意・複数可）。登録順で保存され、先頭が主となる学科。学生以外では使わない
   final List<String> courseIds;
+
+  /// 所属する教育機関コード（省略時は作成者・選択中の機関を引き継ぐ）
+  final String? institutionCode;
 
   /// 登録するメールアドレス（入力があったものだけ。大文字小文字だけが違う重複は除く）。
   ///
@@ -308,6 +318,7 @@ class UpdateUserData {
     this.phone2 = '',
     this.contactEmail = '',
     this.courseIds,
+    this.institutionCode,
   });
 
   final UserRole role;
@@ -338,6 +349,9 @@ class UpdateUserData {
   /// 所属学科のID（学生のみ、登録順）。**null なら現在の登録を変えない**
   /// （学科を選べない画面が、登録済みの学科を消してしまわないようにする）。空リストならすべて外す
   final List<String>? courseIds;
+
+  /// 所属する教育機関コード（null なら変更しない）
+  final String? institutionCode;
 
   /// 登録するメールアドレス
   List<UserEmail> get emails {
@@ -564,6 +578,12 @@ String newUserId() {
 /// ログインは「メールアドレス + 認証コード」。パスワードはログインには使わず、
 /// アカウント情報の変更など重要な操作の前の本人確認（[confirmPassword]）にだけ使う。
 abstract class AuthRepository {
+  /// 利用可能な教育機関一覧を返す（ログイン前でも参照可）
+  Future<List<Institution>> institutions();
+
+  /// 教育機関コードを検証し、有効であれば [Institution] を返す。存在しない・無効なら null
+  Future<Institution?> verifyInstitutionCode(String code);
+
   /// ユーザーが1人でもいるか。いなければ初期管理者の作成から始める
   Future<bool> hasUsers();
 
@@ -577,6 +597,7 @@ abstract class AuthRepository {
     String birthDate = '',
     String phone1 = '',
     String phone2 = '',
+    String? institutionCode,
   });
 
   /// ユーザーを作る。作る人の役割 [creatorRole] が作れない役割（[UserRole.creatableRoles] に無いもの）は
@@ -597,36 +618,41 @@ abstract class AuthRepository {
 
   /// 認証コードの送信先の候補（伏せ字）。[email] は、そのユーザーが登録しているどのアドレスでもよい。
   ///
-  /// 登録のないアドレスは [InvalidCredentialsException]（「ログインできません」）。
-  Future<List<LoginDestination>> loginDestinations(String email);
+  /// 登録のないアドレスや別機関のアカウントは [InvalidCredentialsException]（「ログインできません」）。
+  Future<List<LoginDestination>> loginDestinations(
+    String email, {
+    String? institutionCode,
+  });
 
   /// 開発用のOTP省略ログイン。通常のログインでは呼び出さない。
-  Future<AppUser> loginWithEmail(String email);
+  Future<AppUser> loginWithEmail(String email, {String? institutionCode});
 
   /// 認証コードを発行して返す。送るのは呼び出し側（[OtpSender]）。
   ///
   /// - [email]: ログイン画面で入力されたアドレス
   /// - [kind]: コードを送るアドレスの種類（そのユーザーが登録しているもの）
   ///
-  /// 登録のないアドレスのときは null（呼び出し側 [AuthSession] が「ログインできません」にする）。
+  /// 登録のないアドレスや別機関のときは null（呼び出し側 [AuthSession] が「ログインできません」にする）。
   /// 未使用のコードが残っていて間隔が短いときは [OtpTooSoonException]。
   /// 古い未使用のコードは、新しく発行すると使えなくなる。
   Future<IssuedCode?> issueLoginCode({
     required String email,
     required EmailKind kind,
+    String? institutionCode,
   });
 
   /// 認証コードの送信に失敗したときに、発行したコードを使えなくする。
   ///
   /// 送れなかったコードが「未使用」で残ると、再送の間隔の制限（[kOtpResendInterval]）に
   /// 引っかかり、すぐにやり直せなくなるため。
-  Future<void> discardLoginCode(String email);
+  Future<void> discardLoginCode(String email, {String? institutionCode});
 
   /// 認証コードを確認してログインする。違えば [InvalidLoginCodeException]。
   /// コードは1回しか使えず、期限（[kOtpLifetime]）と間違い回数（[kOtpMaxAttempts]）の制限がある
   Future<AppUser> verifyLoginCode({
     required String email,
     required String code,
+    String? institutionCode,
   });
 
   /// パスワードが合っているか。アカウント情報の変更など、重要な操作の前の本人確認に使う
@@ -658,19 +684,64 @@ abstract class AuthRepository {
 
 /// メモリ上に保持するだけの実装（アプリ終了でデータは消える）
 class InMemoryAuthRepository implements AuthRepository {
+  /// テスト用の既定教育機関マスタ
+  static const List<Institution> defaultInstitutions = [
+    Institution(code: 'EDCKCS01', name: 'KCS北九州情報専門学校'),
+    Institution(code: 'EDCKCS02', name: 'KCS福岡情報専門学校'),
+  ];
+
   /// [now] はテスト用（認証コードの期限・再送間隔の確認に使う）
-  InMemoryAuthRepository({DateTime Function()? now})
-    : _now = now ?? DateTime.now;
+  InMemoryAuthRepository({
+    DateTime Function()? now,
+    List<Institution>? institutions,
+  }) : _now = now ?? DateTime.now,
+       _institutions = List.unmodifiable(institutions ?? defaultInstitutions);
 
   final DateTime Function() _now;
+  final List<Institution> _institutions;
   final Map<String, _StoredUser> _users = {};
 
-  _StoredUser? _byEmail(String email) {
+  Institution _resolveInstitution(String? rawCode) {
+    final normalized = rawCode == null ? '' : normalizeInstitutionCode(rawCode);
+    if (normalized.isEmpty) {
+      if (_institutions.isEmpty) {
+        throw const InstitutionNotFoundException();
+      }
+      return _institutions.first;
+    }
+    for (final inst in _institutions) {
+      if (inst.code == normalized) return inst;
+    }
+    throw const InstitutionNotFoundException();
+  }
+
+  _StoredUser? _byEmail(String email, {String? institutionCode}) {
     final target = email.trim().toLowerCase();
+    final instFilter = institutionCode == null
+        ? null
+        : normalizeInstitutionCode(institutionCode);
     for (final stored in _users.values) {
+      if (instFilter != null &&
+          instFilter.isNotEmpty &&
+          stored.user.institutionCode != instFilter) {
+        continue;
+      }
       if (stored.emails.any((e) => e.address.toLowerCase() == target)) {
         return stored;
       }
+    }
+    return null;
+  }
+
+  @override
+  Future<List<Institution>> institutions() async => _institutions;
+
+  @override
+  Future<Institution?> verifyInstitutionCode(String code) async {
+    final normalized = normalizeInstitutionCode(code);
+    if (normalized.isEmpty) return null;
+    for (final inst in _institutions) {
+      if (inst.code == normalized) return inst;
     }
     return null;
   }
@@ -688,6 +759,7 @@ class InMemoryAuthRepository implements AuthRepository {
     String birthDate = '',
     String phone1 = '',
     String phone2 = '',
+    String? institutionCode,
   }) async {
     if (_users.isNotEmpty) throw const InitialSetupAlreadyDoneException();
     return _add(
@@ -701,6 +773,7 @@ class InMemoryAuthRepository implements AuthRepository {
         birthDate: birthDate,
         phone1: phone1,
         phone2: phone2,
+        institutionCode: institutionCode,
       ),
     );
   }
@@ -758,6 +831,10 @@ class InMemoryAuthRepository implements AuthRepository {
     final newPasswordHash = data.password.isNotEmpty
         ? HashingPassword.hashForStorage(data.password)
         : existing.passwordHash;
+    final inst = data.institutionCode != null &&
+            data.institutionCode!.trim().isNotEmpty
+        ? _resolveInstitution(data.institutionCode)
+        : _resolveInstitution(existing.user.institutionCode);
 
     final updatedUser = AppUser(
       id: userId,
@@ -767,6 +844,8 @@ class InMemoryAuthRepository implements AuthRepository {
           ? data.displayName.trim()
           : '${data.lastName.trim()} ${data.firstName.trim()}',
       number: data.role == UserRole.admin ? null : number,
+      institutionCode: inst.code,
+      institutionName: inst.name,
     );
 
     _users[userId] = _StoredUser(
@@ -816,6 +895,7 @@ class InMemoryAuthRepository implements AuthRepository {
         )) {
       throw DuplicateUserNumberException(number);
     }
+    final inst = _resolveInstitution(input.institutionCode);
     final user = AppUser(
       id: newUserId(),
       email: emails.first.address,
@@ -826,6 +906,8 @@ class InMemoryAuthRepository implements AuthRepository {
                 : input.displayName.trim()
           : '${input.lastName.trim()} ${input.firstName.trim()}',
       number: input.role == UserRole.admin ? null : number,
+      institutionCode: inst.code,
+      institutionName: inst.name,
     );
     _users[user.id] = _StoredUser(
       user,
@@ -852,9 +934,12 @@ class InMemoryAuthRepository implements AuthRepository {
   }
 
   @override
-  Future<List<LoginDestination>> loginDestinations(String email) async {
+  Future<List<LoginDestination>> loginDestinations(
+    String email, {
+    String? institutionCode,
+  }) async {
     final typed = email.trim();
-    final stored = _byEmail(typed);
+    final stored = _byEmail(typed, institutionCode: institutionCode);
     if (stored == null) throw const InvalidCredentialsException();
     return [
       for (final e in stored.emails)
@@ -867,8 +952,11 @@ class InMemoryAuthRepository implements AuthRepository {
   }
 
   @override
-  Future<AppUser> loginWithEmail(String email) async {
-    final stored = _byEmail(email);
+  Future<AppUser> loginWithEmail(
+    String email, {
+    String? institutionCode,
+  }) async {
+    final stored = _byEmail(email, institutionCode: institutionCode);
     if (stored == null) throw const InvalidCredentialsException();
     return stored.user;
   }
@@ -877,8 +965,9 @@ class InMemoryAuthRepository implements AuthRepository {
   Future<IssuedCode?> issueLoginCode({
     required String email,
     required EmailKind kind,
+    String? institutionCode,
   }) async {
-    final stored = _byEmail(email);
+    final stored = _byEmail(email, institutionCode: institutionCode);
     if (stored == null) return null;
 
     final target = stored.emails.where((e) => e.kind == kind);
@@ -903,8 +992,11 @@ class InMemoryAuthRepository implements AuthRepository {
   }
 
   @override
-  Future<void> discardLoginCode(String email) async {
-    final otp = _byEmail(email)?.otp;
+  Future<void> discardLoginCode(
+    String email, {
+    String? institutionCode,
+  }) async {
+    final otp = _byEmail(email, institutionCode: institutionCode)?.otp;
     if (otp != null) otp.used = true;
   }
 
@@ -912,8 +1004,9 @@ class InMemoryAuthRepository implements AuthRepository {
   Future<AppUser> verifyLoginCode({
     required String email,
     required String code,
+    String? institutionCode,
   }) async {
-    final stored = _byEmail(email);
+    final stored = _byEmail(email, institutionCode: institutionCode);
     final otp = stored?.otp;
     if (stored == null || otp == null || otp.used) {
       throw const InvalidLoginCodeException();
